@@ -1,7 +1,7 @@
 /// Going in and out of the level, and what someone hears and has on while they're there.
 module trips
 
-import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_SURVIVAL, GlobalCtx, Location, Player, REGISTRY_DAMAGE_TYPE, REGISTRY_SOUND_EVENT, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, RegistryEntry, Uuid, Vec3, World}
+import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_SURVIVAL, GlobalCtx, Location, Player, REGISTRY_DAMAGE_TYPE, REGISTRY_SOUND_EVENT, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DISCARDED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, RegistryEntry, STATUS_NOT_FOUND, Uuid, Vec3, World}
 import calcite.attrs.{Owner, on, save, session, task}
 import calcite.kit.{Event, Place, TaskOn, Text, from_bytes, str_field, to_bytes}
 import config.{Admin, Config}
@@ -69,6 +69,8 @@ pub struct Trip {
     /// Whether they're on their way in, and until when.
     pub going: bool = false
     pub until: i64 = 0
+    /// Whether the wall behind them has yet to come loose.
+    pub wall: bool = false
     /// Where they last stood free.
     pub free: Place = Place {}
     pub met: bool = false
@@ -107,7 +109,8 @@ pub fn slip_in(ctx: RegionCtx, p: Player) ! Text {
     }
     let slip = slip_at((try Seed.of(ctx)).seed, world, from.x, from.z)
     if trip.pack != LOADED {
-        if not (try push(ctx, p, (try Config.get(ctx)).question)) {
+        // one who was asked at join and has yet to answer needs no second question
+        if trip.pack != ASKED and not (try push(ctx, p, (try Config.get(ctx)).question)) {
             fail Text.plain("The resource pack isn't up, or the server doesn't know its own address. Its owner can set plugin-resource-pack-url.")
         }
         trip.pack = LOADING
@@ -140,20 +143,21 @@ pub fn slip_out(ctx: RegionCtx, p: Player, to: own Place?) ! AbiError {
 
 fn move_in(ctx: RegionCtx, p: Player, slip: u64) ! AbiError {
     let to = landing(slip)
-    let world = try ctx.world_by_name(String(WORLD))
+    // the level can still be on its way, just after the server started
+    let ok(world) = ctx.world_by_name(String(WORLD)) else return
     try ctx.player_teleport(p, Location { world: world.raw, x: f64(to.x + to.dx) + 0.5, y: f64(Landing.y()), z: f64(to.z + to.dz) + 0.5, yaw: to.yaw(), pitch: 0.0f32 })
 }
 
-/// Loosens the wall behind someone who just came in, and notes where it leads.
-fn arrive(ctx: RegionCtx, p: Player, inside: Inside) ! AbiError {
+/// Loosens the wall behind someone who came in, and notes where it leads. False while its chunk isn't loaded.
+fn arrive(ctx: RegionCtx, p: Player, inside: Inside) -> bool ! AbiError {
     let at = landing(inside.slip)
     let world = try ctx.world_by_name(String(WORLD))
-    // or they've gone elsewhere in there already
-    let ok(chunk) = ctx.chunk_at(world, at.x >> 4, at.z >> 4) else return
+    let ok(chunk) = ctx.chunk_at(world, at.x >> 4, at.z >> 4) else return false
     if (try Way.of(ctx, chunk)).slip != inside.slip {
         try loosen(ctx, world, at)
         try (Way { slip: inside.slip, from: inside.from.copy(), owner: try ctx.player_uuid(p) }).put(ctx, chunk)
     }
+    return true
 }
 
 fn loosen(ctx: RegionCtx, world: World, at: Landing) ! AbiError {
@@ -183,7 +187,8 @@ pub fn answered(ctx: RegionCtx, e: Event) ! AbiError {
     let p = e.player("player") else return
     let which = text_of(e, "pack")
     let action: u32? = e.get("action")
-    if which != some(String(ID)) {
+    // it says "discarded" of a pack that was taken off, which can be after the next one was offered
+    if which != some(String(ID)) or action == some(RESOURCE_PACK_ACTION_DISCARDED) {
         return
     }
     var trip = try Trip.of(ctx, p)
@@ -198,11 +203,8 @@ pub fn answered(ctx: RegionCtx, e: Event) ! AbiError {
         }
     } else if did == RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED {
         trip.pack = LOADED
-    } else if did == RESOURCE_PACK_ACTION_DECLINED {
-        trip.pack = REFUSED
-        trip.going = false
-    } else if trip.pack == LOADING or trip.pack == FETCHED {
-        // it won't load, and without it there's only a heap of odd blocks in there
+    } else if did == RESOURCE_PACK_ACTION_DECLINED or trip.pack == LOADING or trip.pack == FETCHED {
+        // they turned it down or it won't load, and without it there's only a heap of odd blocks in there
         trip.pack = REFUSED
         trip.going = false
         if try is_inside(ctx, p) {
@@ -214,6 +216,16 @@ pub fn answered(ctx: RegionCtx, e: Event) ! AbiError {
 
 @task
 pub fn beat(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(e) = look(ctx, captures) {
+        // a chunk that isn't loaded yet, or someone who just left: the next beat looks again
+        if e.code != STATUS_NOT_FOUND {
+            fail e
+        }
+    }
+}
+
+/// Sees where a player is, and does what comes next.
+fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(uuid) = Uuid.from_nbt(try from_bytes(captures)) else return
     let p = try ctx.player_by_uuid(uuid)
     var trip = try Trip.of(ctx, p)
@@ -225,9 +237,12 @@ pub fn beat(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let first = not trip.met
     trip.met = true
     if name == WORLD {
-        if trip.going {
+        if trip.going or first {
             trip.going = false
-            try arrive(ctx, p, inside)
+            trip.wall = inside.inside
+        }
+        if trip.wall {
+            trip.wall = not (try arrive(ctx, p, inside))
         }
         if trip.pack == NONE and (try push(ctx, p, cfg.question)) {
             trip.pack = LOADING
@@ -248,11 +263,11 @@ pub fn beat(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         return
     }
     if trip.going {
-        if trip.pack == LOADED or trip.pack == FETCHED {
-            try move_in(ctx, p, inside.slip)
-        } else if (try ctx.server_tick()) > trip.until {
+        if (try ctx.server_tick()) > trip.until {
             trip.going = false
             try trip.put(ctx, p)
+        } else if trip.pack == LOADED or trip.pack == FETCHED {
+            try move_in(ctx, p, inside.slip)
         }
         return
     }
@@ -273,7 +288,7 @@ pub fn beat(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         trip.back = true
     }
     let feet = BlockPos { x: floor(at.x), y: floor(at.y), z: floor(at.z) }
-    if (try ctx.block_get(world, feet)) == 0 and (try ctx.block_get(world, BlockPos { x: feet.x, y: feet.y + 1, z: feet.z })) == 0 {
+    if is_air(ctx, world, feet) and is_air(ctx, world, BlockPos { x: feet.x, y: feet.y + 1, z: feet.z }) {
         trip.free = Place { world: name.copy(), x: at.x, y: at.y, z: at.z, yaw: at.yaw, pitch: at.pitch }
     }
     let spot = cfg.hidden_spots > 0 and hidden_spot((try Seed.of(ctx)).seed, name, feet.x, feet.z, cfg.hidden_spots)
@@ -283,6 +298,14 @@ pub fn beat(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     try trip.put(ctx, p)
     if slips or (cfg.at_random_hours > 0.0 and not cfg.never_from.contains(name) and f64.nearest((try ctx.random_u64()) >> 11) / 9007199254740992.0 < f64(BEAT) / (cfg.at_random_hours * 72000.0)) {
         _ = slipped(ctx, p)
+    }
+}
+
+/// Whether a block is air. Not where its chunk isn't loaded yet, as around someone who just joined.
+fn is_air(ctx: RegionCtx, world: World, pos: BlockPos) -> bool {
+    return match ctx.block_get(world, pos) {
+        ok(state) => state == 0,
+        err(_) => false,
     }
 }
 
