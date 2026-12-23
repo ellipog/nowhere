@@ -1,16 +1,16 @@
-// Makes the resource pack's texture, models and block states, and the functions that build the map.
+// Makes the resource pack's texture, models and block states, and the blocks and level the plugin builds in.
 //
 //   calx run --release build.calx             everything
 //   calx run --release build.calx -- models   all but the texture, which takes longest
 
 import std.env.{args}
-import std.fs.{make_dir_all, write_text}
+import std.fs.{make_dir_all, write, write_text}
 import std.image.{Image, Kind}
 import std.math.{PI, cos, sin}
 import art.{SIZE, atlas}
 import bake.{bake}
 import place.{enter}
-import level.{CHAIR, FALLEN, FLICKER, FLOOR_Y, HEAD, HIGH, LIT, Level, N, NO_LAMP, OFF, TIPPED, WALL, chance, draw, make}
+import level.{CHAIR, FALLEN, FLICKER, FLOOR_Y, HEAD, HIGH, LIT, Level, N, NO_LAMP, OFF, OPEN, TIPPED, WALL, chance, draw, filled, make}
 
 const ROOT: str = "."
 const SCAN: str = "source/carpet/Carpet011_1K-PNG"
@@ -225,26 +225,77 @@ fn cable() -> String {
     ])
 }
 
-// ---- which block is what: mushroom stems nobody has, wool for the floor, and froglights where it shines
+// ---- the plugin's blocks, and what a client is shown for each
 
-const PLAIN: i32 = 0
-const FOOT: i32 = 1
-const SOCKET: i32 = 2
-const CEILING: i32 = 6
-const DEAD: i32 = 7
-const VENT: i32 = 8
-const MISSING: i32 = 9
-const KINDS_LEN: i32 = 10
-const KINDS: [str; 10] = ["wall", "wall_foot", "wall_socket_north", "wall_socket_east", "wall_socket_south", "wall_socket_west", "ceiling", "lamp", "vent", "missing"]
+/// Mushroom stems with a cap above, none below and pores on some side. They don't grow, and a player only has the pack while in the level.
+const STEMS: [str; 11] = ["wall", "wall_foot", "wall_socket_north", "wall_socket_east", "wall_socket_south", "wall_socket_west", "ceiling", "lamp", "vent", "missing", "carpet"]
 
 fn sides(kind: i32) -> (bool, bool, bool, bool) {
     return (kind & 1 != 0, kind & 2 != 0, kind & 4 != 0, kind & 8 != 0)
 }
 
-/// Mushroom stems with a cap above, none below and pores on some side, which don't grow and nobody can build by hand.
-fn block(kind: i32) -> String {
-    let s = sides(kind)
-    return "minecraft:mushroom_stem[up=true,down=false,north={s.0},east={s.1},south={s.2},west={s.3}]"
+fn stem(look: String) -> String {
+    for (i, name) in STEMS.enumerate() {
+        if name == look {
+            let s = sides(i32.wrap(u32.wrap(i)))
+            return "minecraft:mushroom_stem[up=true,down=false,north={s.0},east={s.1},south={s.2},west={s.3}]"
+        }
+    }
+    panic("no stem for {look}")
+}
+
+const WAYS: [str; 4] = ["north", "east", "south", "west"]
+
+/// Each block's name and its definition, as `registry_register` takes it.
+fn blocks() -> List<(String, String)> {
+    var out: List<(String, String)> = []
+    for (name, look) in [("wall", "wall"), ("skirting", "wall_foot"), ("ceiling", "ceiling"), ("vent", "vent"), ("hole", "missing"), ("carpet", "carpet")] {
+        out.push((String(name), "\{template:\"minecraft:mushroom_stem\",shown:\"{stem(String(look))}\"\}"))
+    }
+    var sockets: List<String> = []
+    for way in WAYS {
+        sockets.push("\{when:\{facing:\"{way}\"\},shown:\"{stem("wall_socket_{way}")}\"\}")
+    }
+    let facing = "properties:\{facing:[\"north\",\"east\",\"south\",\"west\"]\}"
+    out.push((String("socket"), "\{template:\"minecraft:mushroom_stem\",shown:\"{stem(String("wall_socket_north"))}\",{facing},states:[{sockets.join(",")}]\}"))
+    out.push((String("lamp"), "\{template:\"minecraft:mushroom_stem\",shown:\"{stem(String("lamp"))}\",properties:\{state:[\"on\",\"off\",\"flicker\"]\}\}"))
+    // Unlit campfires that say they'd smoke, and iron trapdoors that are powered but shut, which nobody has. A client works out for itself what using one does, so these keep all of its properties.
+    let ways = "facing:[\"north\",\"south\",\"west\",\"east\"]"
+    let either = "[\"true\",\"false\"]"
+    for (name, of) in [("chair", "campfire"), ("tipped_chair", "soul_campfire")] {
+        out.push((String(name), "\{template:\"minecraft:{of}\",properties:\{{ways},lit:{either},signal_fire:{either},waterlogged:{either}\},default:\{facing:\"north\",lit:\"false\",signal_fire:\"true\",waterlogged:\"false\"\}\}"))
+    }
+    // Wall one can walk through: tripwire in a state it's in only for a moment, as it's cut
+    let tripwire = "minecraft:tripwire[attached=true,disarmed=true,powered=true,north=NORTH,east=false,south=false,west=false]"
+    out.push((String("loose_wall"), "\{template:\"minecraft:structure_void\",hardness:0.0f,replaceable:0b,outline:[[0.0d,1.0d,0.0d,16.0d,2.5d,16.0d]],properties:\{part:[\"plain\",\"foot\"]\},states:[\{when:\{part:\"plain\"\},shown:\"{tripwire.replace("NORTH", "false")}\"\},\{when:\{part:\"foot\"\},shown:\"{tripwire.replace("NORTH", "true")}\"\}]\}"))
+    for (name, half) in [("fallen_tile", "bottom"), ("cable", "top")] {
+        out.push((String(name), "\{template:\"minecraft:iron_trapdoor\",properties:\{{ways},half:[\"top\",\"bottom\"],open:{either},powered:{either},waterlogged:{either}\},default:\{facing:\"north\",half:\"{half}\",open:\"false\",powered:\"true\",waterlogged:\"false\"\}\}"))
+    }
+    return out
+}
+
+/// How the game shows a tripwire with these sides: one of five models, turned.
+fn wire(attached: bool, n: bool, e: bool, s: bool, w: bool) -> String {
+    var count = 0
+    for on in [n, e, s, w] {
+        if on {
+            count += 1
+        }
+    }
+    let (shape, turn) = if count == 4 {
+        ("nsew", 0)
+    } else if count == 3 {
+        ("nse", if not w { 0 } else if not n { 90 } else if not e { 180 } else { 270 })
+    } else if count == 2 and ((n and s) or (e and w)) {
+        ("ns", if n { 0 } else { 90 })
+    } else if count == 2 {
+        ("ne", if n and e { 0 } else if e and s { 90 } else if s and w { 180 } else { 270 })
+    } else if count == 1 {
+        ("n", if n { 0 } else if e { 90 } else if s { 180 } else { 270 })
+    } else {
+        ("ns", 0)
+    }
+    return "\{\"model\": \"minecraft:block/tripwire{if attached { "_attached" } else { "" }}_{shape}\"{if turn == 0 { String() } else { ", \"y\": {turn}" }}\}"
 }
 
 fn models() ! Error {
@@ -291,14 +342,29 @@ fn models() ! Error {
             doors.push("\"facing={facing},half={half},open=false,powered=true\": \{\"model\": \"backrooms:block/{thing}\"{if half == "bottom" { ", \"y\": {y}" } else { "" }}\}")
         }
     }
+    // tripwire too, but for the state that stands for a loose wall
+    var wires: List<String> = []
+    for i in 0..32 {
+        let (attached, n, e, s, w) = (i & 16 != 0, i & 1 != 0, i & 2 != 0, i & 4 != 0, i & 8 != 0)
+        let where = "attached={attached},north={n},east={e},south={s},west={w}"
+        let looks = wire(attached, n, e, s, w)
+        if attached {
+            wires.push("\"disarmed=false,{where}\": {looks}")
+            wires.push("\"disarmed=true,powered=false,{where}\": {looks}")
+            wires.push("\"disarmed=true,powered=true,{where}\": \{\"model\": \"backrooms:block/{if n { "wall_foot" } else { "wall" }}\"\}")
+        } else {
+            wires.push("\"{where}\": {looks}")
+        }
+    }
+    try write_text("{states}/tripwire.json", "\{\"variants\": \{\n{wires.join(",\n")}\n\}\}\n")
     try write_text("{states}/iron_trapdoor.json", "\{\"variants\": \{\n{doors.join(",\n")}\n\}\}\n")
     var rows: List<String> = []
     var others: List<String> = ["\{\"up\": \"false\"\}", "\{\"down\": \"true\"\}"]
     for i in 0..15 {
         let s = sides(i)
         let when = "\"up\": \"true\", \"down\": \"false\", \"north\": \"{s.0}\", \"east\": \"{s.1}\", \"south\": \"{s.2}\", \"west\": \"{s.3}\""
-        if i < KINDS_LEN {
-            rows.push("\{\"when\": \{{when}\}, \"apply\": \{\"model\": \"backrooms:block/{KINDS[usize.wrap(i)]}\"\}\}")
+        if usize.wrap(i) < STEMS.len() {
+            rows.push("\{\"when\": \{{when}\}, \"apply\": \{\"model\": \"backrooms:block/{STEMS[usize.wrap(i)]}\"\}\}")
         } else {
             others.push("\{{when}\}")
         }
@@ -311,113 +377,156 @@ fn models() ! Error {
         }
     }
     try write_text("{states}/mushroom_stem.json", "\{\"multipart\": [\n{rows.join(",\n")}\n]\}\n")
-    try write_text("{states}/yellow_wool.json", "\{\"variants\": \{\"\": \{\"model\": \"backrooms:block/carpet\"\}\}\}\n")
-    try write_text("{states}/ochre_froglight.json", "\{\"variants\": \{\"axis=x\": \{\"model\": \"backrooms:block/lamp\"\}, \"axis=y\": \{\"model\": \"backrooms:block/lamp\"\}, \"axis=z\": \{\"model\": \"backrooms:block/lamp\"\}\}\}\n")
 }
 
-// ---- the map
+// ---- the level, for the plugin
 
-fn foot_of(l: Level, x: i32, z: i32) -> i32 {
+/// The states the level is made of, each under its number.
+struct Palette {
+    states: List<String>
+}
+
+impl Palette {
+    fn of(mut self, state: own String) -> u8 {
+        for (i, s) in self.states.enumerate() {
+            if s == state {
+                return u8.wrap(i)
+            }
+        }
+        self.states.push(state)
+        return u8.wrap(self.states.len() - 1)
+    }
+}
+
+/// From under the carpet's top to the ceiling.
+const LAYERS: i32 = HIGH + 2
+
+fn foot_of(l: Level, x: i32, z: i32) -> String {
     // a socket on a side that has room in front of it
     if chance(x, z, 1) < 0.09 {
         for (i, (dx, dz)) in [(0, -1), (1, 0), (0, 1), (-1, 0)].enumerate() {
             if not l.is_wall(x + dx, z + dz) {
-                return SOCKET + i32.wrap(u32.wrap(i))
+                return "nowhere:socket[facing={WAYS[i]}]"
             }
         }
     }
-    return FOOT
+    return String("nowhere:skirting")
 }
 
 fn over(l: Level, x: i32, z: i32) -> String {
     let lamp = l.lamp(x, z)
     if lamp == LIT {
-        return "minecraft:ochre_froglight[axis=y]"
+        return String("nowhere:lamp[state=on]")
     }
     if lamp == FLICKER {
-        return "minecraft:ochre_froglight[axis=x]"
+        return String("nowhere:lamp[state=flicker]")
     }
     if lamp == OFF {
-        return block(DEAD)
+        return String("nowhere:lamp[state=off]")
     }
     assert(lamp == NO_LAMP)
     if l.cell(x, z) == HEAD or l.is_wall(x, z) {
-        return block(CEILING)
+        return String("nowhere:ceiling")
     }
-    return if l.missing(x, z) { block(MISSING) } else if chance(x, z, 2) < 0.018 { block(VENT) } else { block(CEILING) }
+    return if l.missing(x, z) { String("nowhere:hole") } else if chance(x, z, 2) < 0.018 { String("nowhere:vent") } else { String("nowhere:ceiling") }
 }
 
-/// Commands for one copy of the level, relative to its corner.
-fn tile(l: Level) -> String {
-    var out = String()
-    let top = N - 1
-    let put = FLOOR_Y
-    out.push_str("fill ~ {put - 1} ~ ~{top} {put - 1} ~{top} minecraft:yellow_wool strict\n")
-    out.push_str("fill ~ {put} ~ ~{top} {put + HIGH - 1} ~{top} minecraft:air strict\n")
-    out.push_str("fill ~ {put + HIGH} ~ ~{top} {put + HIGH} ~{top} {block(CEILING)} strict\n")
+/// The walls that look like nothing in particular and have room in front of them.
+fn landings(l: Level) -> List<String> {
+    var out: List<String> = []
     for z in 0..N {
         for x in 0..N {
-            let c = l.cell(x, z)
-            if c == WALL {
-                out.push_str("setblock ~{x} {put} ~{z} {block(foot_of(l, x, z))} strict\n")
-                out.push_str("fill ~{x} {put + 1} ~{z} ~{x} {put + 2} ~{z} {block(PLAIN)} strict\n")
-            } else if c == HEAD {
-                out.push_str("setblock ~{x} {put + 2} ~{z} {block(PLAIN)} strict\n")
+            if chance(x, z, 9) > 0.2 or l.cell(x, z) != WALL or foot_of(l, x, z) != "nowhere:skirting" {
+                continue
             }
-            let up = over(l, x, z)
-            if up != block(CEILING) {
-                out.push_str("setblock ~{x} {put + HIGH} ~{z} {up} strict\n")
+            for (dx, dz) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
+                var good = true
+                for i in -2..3 {
+                    // the wall goes on to both sides, with nothing right before it
+                    good = good and l.is_wall(x + dz * i, z + dx * i) and l.cell(x + dz * i + dx, z + dx * i + dz) == OPEN
+                }
+                for i in 1..5 {
+                    good = good and l.cell(x + dx * i, z + dz * i) == OPEN
+                    for t in l.things {
+                        good = good and (t.x != (x + dx * i).floor_mod(N) or t.z != (z + dz * i).floor_mod(N))
+                    }
+                }
+                if good {
+                    out.push("({x}, {z}, {dx}, {dz})")
+                    break
+                }
             }
-        }
-    }
-    for t in l.things {
-        // unlit campfires that say they'd smoke, which nobody has: as high as a seat, and seen all around
-        let what = if t.kind == CHAIR { "campfire[lit=false,signal_fire=true,facing={t.facing}]" } else if t.kind == TIPPED { "soul_campfire[lit=false,signal_fire=true,facing={t.facing}]" } else { "iron_trapdoor[half=bottom,open=false,powered=true,facing={t.facing}]" }
-        out.push_str("setblock ~{t.x} {put} ~{t.z} minecraft:{what} strict\n")
-        if t.kind == FALLEN {
-            out.push_str("setblock ~{t.x} {put + 2} ~{t.z} minecraft:iron_trapdoor[half=top,open=false,powered=true,facing={t.facing}] strict\n")
         }
     }
     return out
 }
 
-fn functions(l: Level) ! Error {
-    let dir = "{ROOT}/map/datapack/data/backrooms/function"
-    try make_dir_all(dir)
-    try write_text("{dir}/tile.mcfunction", tile(l))
-    var build = String()
-    for z in [-2, -1, 0, 1, 2] {
-        for x in [-2, -1, 0, 1, 2] {
-            build.push_str("execute positioned {x * N}.0 0 {z * N}.0 run function backrooms:tile\n")
-        }
-    }
-    try write_text("{dir}/build.mcfunction", build)
-
-    // the lamps that flicker can be heard, also those just over the edge
-    var buzz = String()
+/// Writes the blocks and the level where the plugin builds them in.
+fn plugin(l: Level) ! Error {
+    var palette = Palette { states: [] }
+    let air = palette.of(String("minecraft:air"))
+    var cells = filled(usize.wrap(N * N * LAYERS), air)
+    let place = |x: i32, y: i32, z: i32| usize.wrap(((y - FLOOR_Y + 1) * N + z) * N + x)
     for z in 0..N {
         for x in 0..N {
-            if l.lamp(x, z) != FLICKER {
-                continue
-            }
-            for dz in [-N, 0, N] {
-                for dx in [-N, 0, N] {
-                    let at = (x + dx, z + dz)
-                    if at.0 > -14 and at.0 < N + 14 and at.1 > -14 and at.1 < N + 14 {
-                        buzz.push_str("playsound backrooms:buzz ambient @a[x={at.0},y={FLOOR_Y + 2},z={at.1},distance=..13] {at.0}.5 {FLOOR_Y + 3} {at.1}.5 0.55\n")
-                    }
+            cells[place(x, FLOOR_Y - 1, z)] = palette.of(String("nowhere:carpet"))
+            let c = l.cell(x, z)
+            if c == WALL {
+                cells[place(x, FLOOR_Y, z)] = palette.of(foot_of(l, x, z))
+                for y in 1..HIGH {
+                    cells[place(x, FLOOR_Y + y, z)] = palette.of(String("nowhere:wall"))
                 }
+            } else if c == HEAD {
+                cells[place(x, FLOOR_Y + HIGH - 1, z)] = palette.of(String("nowhere:wall"))
+            } else if l.lamp(x, z) == LIT or l.lamp(x, z) == FLICKER {
+                // a stem can't shine, so what's in the room is lit from just under the lamp
+                cells[place(x, FLOOR_Y + HIGH - 1, z)] = palette.of(String("minecraft:light[level=15]"))
+            }
+            cells[place(x, FLOOR_Y + HIGH, z)] = palette.of(over(l, x, z))
+        }
+    }
+    for t in l.things {
+        if t.kind == FALLEN {
+            cells[place(t.x, FLOOR_Y, t.z)] = palette.of("nowhere:fallen_tile[facing={t.facing}]")
+            cells[place(t.x, FLOOR_Y + 2, t.z)] = palette.of("nowhere:cable[facing={t.facing}]")
+        } else {
+            let name = if t.kind == CHAIR { "chair" } else { "tipped_chair" }
+            assert(t.kind == CHAIR or t.kind == TIPPED)
+            cells[place(t.x, FLOOR_Y, t.z)] = palette.of("nowhere:{name}[facing={t.facing}]")
+        }
+    }
+    var out = String()
+    out.push_str("// Made by backrooms/tools/build.calx.\n\n/// Blocks from one copy of the level to the next.\npub const N: i32 = {N}\n/// The carpet's own height.\npub const BOTTOM: i32 = {FLOOR_Y - 1}\npub const LAYERS: i32 = {LAYERS}\n\n")
+    let all = blocks()
+    out.push_str("/// Each block and its definition.\npub const BLOCKS: [(str, str); {all.len()}] = [\n")
+    for (name, definition) in all {
+        out.push_str("    (\"{name}\", #\"{definition}\"#),\n")
+    }
+    out.push_str("]\n\n/// What the level's bytes stand for.\npub const STATES: [str; {palette.states.len()}] = [\n")
+    for s in palette.states {
+        out.push_str("    \"{s}\",\n")
+    }
+    out.push_str("]\n\n/// The level's blocks, a layer at a time from the carpet up, north to south and west to east.\npub const LEVEL: [u8; {cells.len()}] = embed(\"level.bin\")\n")
+    let ways = landings(l)
+    out.push_str("\n/// Walls one can come in through: where, and which way they face.\npub const LANDINGS: [(i32, i32, i32, i32); {ways.len()}] = [{ways.join(", ")}]\n")
+    var buzzing: List<String> = []
+    for z in 0..N {
+        for x in 0..N {
+            if l.lamp(x, z) == FLICKER {
+                buzzing.push("({x}, {z})")
             }
         }
     }
-    try write_text("{dir}/buzz.mcfunction", buzz)
+    out.push_str("\n/// The lamps that flicker.\npub const BUZZING: [(i32, i32); {buzzing.len()}] = [{buzzing.join(", ")}]\n")
+    try write_text("{ROOT}/../plugin/level.calx", out)
+    try write("{ROOT}/../plugin/level.bin", cells)
 }
 
 fn main() ! Error {
     _ = try enter()
     let l = make(SEED)
     try models()
-    try functions(l)
+    try plugin(l)
     try write_text("{ROOT}/map/plan.txt", draw(l))
     if args().contains("models") {
         return

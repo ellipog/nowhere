@@ -1,0 +1,35 @@
+/// The blocks the level is made of. A client is shown each as a vanilla state nobody sees otherwise, which the pack draws.
+module blocks
+
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, REGISTRY_BLOCK, REGISTRY_SOUND_EVENT, STATUS_BAD_ARGUMENT}
+import calcite.kit.{Part, log, to_bytes}
+import level.{BLOCKS}
+import std.nbt.{parse_snbt}
+
+pub struct Blocks {}
+
+impl Part for Blocks {
+    fn part_load(ctx: GlobalCtx) ! AbiError {
+        for (name, definition) in BLOCKS {
+            try add(ctx, REGISTRY_BLOCK, name, definition)
+        }
+        for name in ["hum", "tape", "buzz", "far"] {
+            try add(ctx, REGISTRY_SOUND_EVENT, name, "\{\}")
+        }
+    }
+}
+
+/// Registers something of the plugin's own, or says what the server wouldn't take.
+pub fn add(ctx: GlobalCtx, registry: u32, name: str, snbt: str) ! AbiError {
+    let definition = match parse_snbt(String(snbt)) {
+        ok(tag) => to_bytes(tag),
+        err(e) => {
+            try log(ctx, LOG_LEVEL_WARN, "{name}: {e}")
+            fail AbiError { code: STATUS_BAD_ARGUMENT }
+        },
+    }
+    if let err(e) = ctx.registry_register(registry, String(name), definition) {
+        try log(ctx, LOG_LEVEL_WARN, "The server didn't take {name}: {e.name()}")
+        fail e
+    }
+}

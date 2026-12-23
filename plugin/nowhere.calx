@@ -1,0 +1,37 @@
+import blocks.{Blocks}
+import calcite.attrs.{plugin}
+import commands.{MyWalls, Nowhere}
+import config.{Admin, Config}
+import marks.{Marks}
+import pack.{Publish, Published}
+import place.{Generator, OpenLevel, Opened, Opening}
+import trips.{Answered, Beat, Broke, ChooseSeed, Closed, Hurt, Inside, Joined, Placed, Seed, Stepped, Trip, Way}
+
+@plugin(id: "nowhere", name: "Nowhere", version: "0.1.0")
+pub struct NowherePlugin {
+    config: Config
+    admin: Admin
+    blocks: Blocks
+    generator: Generator
+    opening: Opening
+    open_level: OpenLevel
+    opened: Opened
+    publish: Publish
+    published: Published
+    seed: Seed
+    choose_seed: ChooseSeed
+    inside: Inside
+    way: Way
+    marks: Marks
+    closed: Closed
+    trip: Trip
+    joined: Joined
+    answered: Answered
+    beat: Beat
+    hurt: Hurt
+    stepped: Stepped
+    broke: Broke
+    placed: Placed
+    nowhere: Nowhere
+    my_walls: MyWalls
+}

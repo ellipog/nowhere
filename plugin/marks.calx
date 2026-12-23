@@ -1,0 +1,76 @@
+/// Blocks an admin marked: whoever touches one slips.
+module marks
+
+import calcite.{AbiError, BlockPos, Location, Player, RegionCtx, World}
+import calcite.attrs.{Owner, save}
+import std.math.{cos, sin}
+
+/// How far off a block can be marked, in blocks.
+const REACH: f64 = 6.0
+const STEPS: i32 = 120
+const PER_DEGREE: f64 = 0.017453292519943295
+/// How close to a block counts as touching it.
+const TOUCH: f64 = 0.08
+
+@save(per: Owner.Chunk)
+pub struct Marks {
+    pub at: List<BlockPos> = []
+}
+
+fn floor(v: f64) -> i32 {
+    return i32.saturate(v.floor())
+}
+
+/// The first block a player looks at.
+pub fn looked_at(ctx: RegionCtx, p: Player) -> BlockPos? ! AbiError {
+    let at = try ctx.player_location(p)
+    let world = World { raw: at.world }
+    let yaw = f64(at.yaw) * PER_DEGREE
+    let pitch = f64(at.pitch) * PER_DEGREE
+    let (dx, dy, dz) = (-sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
+    for i in 0..STEPS {
+        let far = f64(i) * REACH / f64(STEPS)
+        let pos = BlockPos { x: floor(at.x + dx * far), y: floor(at.y + 1.62 + dy * far), z: floor(at.z + dz * far) }
+        if (try ctx.block_get(world, pos)) != 0 {
+            return some(pos)
+        }
+    }
+    return none
+}
+
+/// Marks a block, or takes its mark away. False where it was so already.
+pub fn mark(ctx: RegionCtx, world: World, pos: BlockPos, on: bool) -> bool ! AbiError {
+    let chunk = try ctx.chunk_at(world, pos.x >> 4, pos.z >> 4)
+    var marks = try Marks.of(ctx, chunk)
+    let had = marks.at.contains(pos)
+    if had == on {
+        return false
+    }
+    if on {
+        marks.at.push(pos)
+    } else {
+        marks.at.retain(|m| m != pos)
+    }
+    try marks.put(ctx, chunk)
+    return true
+}
+
+/// Whether a player there touches a marked block, one they stand on too.
+pub fn touches(ctx: RegionCtx, at: Location) -> bool ! AbiError {
+    let world = World { raw: at.world }
+    let wide = 0.3 + TOUCH
+    let (x0, x1) = (at.x - wide, at.x + wide)
+    let (z0, z1) = (at.z - wide, at.z + wide)
+    for cz in (floor(z0) >> 4)..(floor(z1) >> 4) + 1 {
+        for cx in (floor(x0) >> 4)..(floor(x1) >> 4) + 1 {
+            let ok(chunk) = ctx.chunk_at(world, cx, cz) else continue
+            for m in (try Marks.of(ctx, chunk)).at {
+                let (x, y, z) = (f64(m.x), f64(m.y), f64(m.z))
+                if x < x1 and x + 1.0 > x0 and z < z1 and z + 1.0 > z0 and y < at.y + 1.8 + TOUCH and y + 1.0 > at.y - TOUCH and (try ctx.block_get(world, m)) != 0 {
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}

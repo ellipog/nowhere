@@ -1,0 +1,91 @@
+module commands
+
+import calcite.{BlockPos, GlobalCtx, Player, RegionCtx, World}
+import calcite.attrs.{command}
+import calcite.kit.{Argument, Source, Text}
+import marks.{looked_at, mark}
+import trips.{Closed, is_inside, slip_in, slip_out}
+
+/// What `/nowhere` does.
+pub enum Do {
+    In
+    Out
+    Mark
+    Unmark
+}
+
+impl Argument for Do {
+    const READS: str = "word"
+
+    fn parse_arg(raw: String) -> Do ! String {
+        return match raw {
+            "in" => Do.In,
+            "out" => Do.Out,
+            "mark" => Do.Mark,
+            "unmark" => Do.Unmark,
+            _ => fail String("It's in, out, mark or unmark."),
+        }
+    }
+
+    fn suggest_arg(partial: String) -> List<String> {
+        var out: List<String> = []
+        for word in ["in", "out", "mark", "unmark"] {
+            if word.starts_with(partial) {
+                out.push(String(word))
+            }
+        }
+        return out
+    }
+}
+
+/// Sends someone in, takes them out, or marks the block they look at as one to slip through: whoever runs it, unless it
+/// names a player.
+@command("nowhere", requires: "nowhere.admin")
+pub fn nowhere(ctx: RegionCtx, src: Source, what: Do, who: Player? = none) -> Text ! Text {
+    let p = who ?? src.player() else fail Text.plain("Name a player.")
+    match what {
+        Do.In => {
+            if try is_inside(ctx, p) {
+                fail Text.plain("They're already in there.")
+            }
+            try slip_in(ctx, p)
+            return Text.plain("On the way.")
+        },
+        Do.Out => {
+            if not (try is_inside(ctx, p)) {
+                fail Text.plain("They aren't in there.")
+            }
+            try slip_out(ctx, p, none)
+            return Text.plain("Out.")
+        },
+        Do.Mark => return try marked(ctx, p, true),
+        Do.Unmark => return try marked(ctx, p, false),
+    }
+}
+
+fn marked(ctx: RegionCtx, p: Player, on: bool) -> Text ! Text {
+    let pos = (try looked_at(ctx, p)) else fail Text.plain("Look at a block.")
+    let world = World { raw: (try ctx.player_location(p)).world }
+    if not (try mark(ctx, world, pos, on)) {
+        fail Text.plain(if on { "It's marked already." } else { "It isn't marked." })
+    }
+    return Text.plain(if on { "Marked {at(pos)}. Whoever touches it slips." } else { "Unmarked {at(pos)}." })
+}
+
+fn at(pos: BlockPos) -> String {
+    return "{pos.x} {pos.y} {pos.z}"
+}
+
+/// Whether others can go through your walls.
+@command("mywalls")
+pub fn my_walls(ctx: GlobalCtx, src: Source, open: bool) -> Text ! Text {
+    let p = src.player() else fail Text.plain("Only players have walls.")
+    let me = try ctx.player_uuid(p)
+    var closed = try Closed.of(ctx)
+    closed.by.retain(|u| u != me)
+    if not open {
+        closed.by.push(me)
+    }
+    try closed.put(ctx)
+    return Text.plain(if open { "Others can go through your walls." } else { "Only you can go through your walls." })
+}

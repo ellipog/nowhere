@@ -1,0 +1,34 @@
+module config
+
+import calcite.attrs.{Access, config, permission}
+
+@permission("nowhere.admin", default: Access.Op)
+pub struct Admin {}
+
+@config
+pub struct Config {
+    /// Getting stuck inside a block makes you slip, such as under sand or pushed by a piston.
+    pub stuck_in_a_block: bool = true
+    /// Slip for no reason, about once in this many hours. 0 is never.
+    pub at_random_hours: f64 = 0.0
+    /// Spots nobody can see that make whoever steps on one slip, one in every square of this many blocks. 0 is none.
+    pub hidden_spots: i32 = 0
+    /// Worlds nobody slips out of, such as "minecraft:the_end".
+    pub never_from: List<String> = []
+    /// The wall you came in through takes you back.
+    pub back_through_the_wall: bool = true
+    /// So do other people's, to where they came from, unless they closed theirs with /mywalls false.
+    pub other_peoples_walls: bool = true
+    /// Walls without skirting are ways out.
+    pub exits_to_find: bool = true
+    /// Minutes until you're back by yourself. 0 is never.
+    pub time_limit: i32 = 0
+    /// What dying in there does. "stay" puts you back where you came in, "leave" takes you out, both with your things and no death, and "normal" is a death as anywhere.
+    pub dying: String = "stay"
+    /// Everyone can break and place blocks in there, not only who has nowhere.admin.
+    pub building: bool = false
+    /// Asks for the resource pack when someone joins, not the first time they slip.
+    pub ask_at_join: bool = true
+    /// What the question says.
+    pub question: String = "Some places here need a resource pack. It's only on while you're in one."
+}

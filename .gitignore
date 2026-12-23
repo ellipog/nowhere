@@ -11,3 +11,7 @@ build/
 /backrooms/rig/in/
 /backrooms/rig/run/
 /backrooms/shots/
+
+# The server, the plugin SDK and the test server's world, which tools/setup.calx and tools/serve.calx put here.
+/run/
+/plugin/pack.zip

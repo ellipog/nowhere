@@ -1,0 +1,108 @@
+/// The level's own dimension.
+module place
+
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, REGISTRY_BIOME, WORLDGEN_STAGE_BIOMES, WORLDGEN_STAGE_STRUCTURE_STARTS, WORLDGEN_STAGE_TERRAIN, WORLD_OPEN_STATE_FAILED, WORLD_OPEN_STATE_READY, World, WorldgenCtx}
+import calcite.attrs.{Owner, every, on, override, session}
+import calcite.kit.{Event, log, to_bytes}
+import level.{BOTTOM, LAYERS, LEVEL, N, STATES}
+import slips.{Landing, way_out}
+import std.nbt.{Tag}
+
+pub const WORLD: str = "nowhere:backrooms"
+
+/// The level on its way, or 0.
+@session(per: Owner.Global)
+pub struct Opening {
+    pub world: u64 = 0
+}
+
+@on("server_started")
+pub fn open_level(ctx: GlobalCtx, _e: Event) ! AbiError {
+    var settings = LinkedMap<String, Tag>()
+    settings.insert(String("dimension_type"), Tag.String(String("minecraft:the_nether")))
+    settings.insert(String("generator"), Tag.String(String("minecraft:nether")))
+    settings.insert(String("seed"), Tag.Long(0))
+    let world = try ctx.world_create(String(WORLD), to_bytes(Tag.Compound(settings)))
+    try (Opening { world: world.raw }).put(ctx)
+}
+
+@every(ticks: 5)
+pub fn opened(ctx: GlobalCtx) ! AbiError {
+    let opening = try Opening.of(ctx)
+    if opening.world == 0 {
+        return
+    }
+    let state = try ctx.world_open_state(World { raw: opening.world })
+    if state == WORLD_OPEN_STATE_READY {
+        try Opening.clear(ctx)
+    } else if state == WORLD_OPEN_STATE_FAILED {
+        try log(ctx, LOG_LEVEL_WARN, String("The level didn't open."))
+        try Opening.clear(ctx)
+    }
+}
+
+/// Fills in the level. It claims every stage of a chunk but the light, so nothing of vanilla's gets in, such as ores or structures.
+@override("worldgen", target: "nowhere:backrooms", replace: true, stages: 111)
+pub fn generator(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! AbiError {
+    let stage = try ctx.worldgen_stage()
+    if stage.stage == WORLDGEN_STAGE_STRUCTURE_STARTS {
+        return to_bytes(Tag.List([]))
+    }
+    if stage.stage == WORLDGEN_STAGE_BIOMES {
+        // a registry handle has the number in its low half
+        let biome = u32.wrap((try ctx.id_resolve(REGISTRY_BIOME, String("minecraft:the_void"))).raw)
+        for sy in stage.min_y / 16..(stage.min_y + stage.height) / 16 {
+            var section = try ctx.worldgen_section_read(sy)
+            section.biomes = filled(64, biome)
+            try ctx.worldgen_section_write(sy, section)
+        }
+        return []
+    }
+    if stage.stage != WORLDGEN_STAGE_TERRAIN {
+        return []
+    }
+    var states: List<u32> = []
+    for name in STATES {
+        states.push(try ctx.block_state_resolve(String(name)))
+    }
+    let loose = try ctx.block_state_resolve(String("nowhere:loose_wall[part=plain]"))
+    let n = usize.wrap(N)
+    for sy in BOTTOM.floor_div(16)..(BOTTOM + LAYERS - 1).floor_div(16) + 1 {
+        var section = try ctx.worldgen_section_read(sy)
+        for y in 0..16 {
+            let layer = sy * 16 + y - BOTTOM
+            if layer < 0 or layer >= LAYERS {
+                continue
+            }
+            for z in 0..16 {
+                let row = (usize.wrap(layer) * n + usize.wrap((stage.chunk_z * 16 + z).floor_mod(N))) * n
+                for x in 0..16 {
+                    let cell = LEVEL[row + usize.wrap((stage.chunk_x * 16 + x).floor_mod(N))]
+                    section.states[usize.wrap((y * 16 + z) * 16 + x)] = states[usize(cell)]
+                }
+            }
+        }
+        // a wall to get out through
+        for (corner_x, corner_z) in [(0, 0), (15, 0), (0, 15), (15, 15)] {
+            let out = way_out((stage.chunk_x * 16 + corner_x).floor_div(N), (stage.chunk_z * 16 + corner_z).floor_div(N)) else continue
+            let (x, z) = (out.x - stage.chunk_x * 16, out.z - stage.chunk_z * 16)
+            if x >= 0 and x < 16 and z >= 0 and z < 16 {
+                for y in Landing.y()..Landing.y() + 2 {
+                    if y.floor_div(16) == sy {
+                        section.states[usize.wrap((y.floor_mod(16) * 16 + z) * 16 + x)] = loose
+                    }
+                }
+            }
+        }
+        try ctx.worldgen_section_write(sy, section)
+    }
+    return []
+}
+
+fn filled(n: usize, value: u32) -> List<u32> {
+    var out: List<u32> = []
+    for _ in 0usize..n {
+        out.push(value)
+    }
+    return out
+}

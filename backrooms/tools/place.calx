@@ -5,7 +5,7 @@ import std.fs.{absolute, is_file, set_current_dir}
 /// Goes to the project's folder, from there or from a folder in it such as `tools`, and gives its whole path.
 pub fn enter() -> String ! Error {
     for at in [".", ".."] {
-        if is_file("{at}/map/datapack/pack.mcmeta") and is_file("{at}/tools/level.calx") {
+        if is_file("{at}/pack/pack.mcmeta") and is_file("{at}/tools/level.calx") {
             let root = try absolute(String(at))
             try set_current_dir(root.copy())
             return root

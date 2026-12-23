@@ -1,0 +1,84 @@
+/// The resource pack, which a player has only while they're in the level.
+module pack
+
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, PROTOCOL_STATE_PLAY, Player, RegionCtx}
+import calcite.attrs.{io, on}
+import calcite.kit.{Event, IoResult, PackSource, Text, log, packs, publish_pack}
+import pack_file.{PACK}
+
+const NAME: str = "backrooms"
+/// The pack's UUID, which a client answers with.
+pub const ID: str = "6e6f7768-6572-6500-8000-000000000001"
+const ID_BYTES: [u8; 16] = [0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, 1]
+/// Play's `game_event`, `resource_pack_pop` and `resource_pack_push` in protocol 779.
+const GAME_EVENT: u32 = 40
+const POP: u32 = 82
+const PUSH: u32 = 83
+
+@on("server_started")
+pub fn publish(ctx: GlobalCtx, _e: Event) ! AbiError {
+    var bytes: List<u8> = []
+    bytes.extend(PACK)
+    _ = try publish_pack(ctx, String(NAME), PackSource.Zip(bytes), Published.callback())
+}
+
+@io
+pub fn published(ctx: GlobalCtx, r: IoResult) ! AbiError {
+    if not r.ok {
+        try log(ctx, LOG_LEVEL_WARN, "The resource pack isn't up, so nobody can slip: {r.error}")
+    }
+}
+
+fn put_varint(out: mut List<u8>, value: usize) {
+    var v = value
+    while v >= 128 {
+        out.push(u8.wrap(v & 127) | 128)
+        v = v >> 7
+    }
+    out.push(u8.wrap(v))
+}
+
+fn put_text(out: mut List<u8>, text: String) {
+    let bytes = text.to_bytes()
+    put_varint(mut out, bytes.len())
+    out.extend(bytes)
+}
+
+/// Offers a player the pack. False where it isn't up, or the server doesn't know its own address for them.
+pub fn push(ctx: RegionCtx, p: Player, question: String) -> bool ! AbiError {
+    let conn = try ctx.player_connection(p)
+    let ok(url) = ctx.resource_pack_url(conn, String(NAME)) else return false
+    var hash = String()
+    for up in try packs(ctx) {
+        if up.name == NAME {
+            hash = up.sha1.copy()
+        }
+    }
+    var out: List<u8> = []
+    out.extend(ID_BYTES)
+    put_text(mut out, url)
+    put_text(mut out, hash)
+    out.push(0)
+    out.push(1)
+    out.extend(try Text.plain(question).component(ctx))
+    try ctx.packet_send(conn, PROTOCOL_STATE_PLAY, PUSH, out)
+    return true
+}
+
+/// Takes the pack off a player.
+pub fn pop(ctx: RegionCtx, p: Player) ! AbiError {
+    var out: List<u8> = [1]
+    out.extend(ID_BYTES)
+    try ctx.packet_send(try ctx.player_connection(p), PROTOCOL_STATE_PLAY, POP, out)
+}
+
+/// Tells a player's client, and only it, that they're in a game mode. In adventure mode it draws no outline around blocks
+/// and doesn't start breaking them. The server sends the real one with the next world.
+pub fn show_mode(ctx: RegionCtx, p: Player, mode: u32) ! AbiError {
+    var out: List<u8> = [3]
+    let bits = f32.nearest(mode).to_bits()
+    for shift in [24, 16, 8, 0] {
+        out.push(u8.wrap(bits >> u32.wrap(shift)))
+    }
+    try ctx.packet_send(try ctx.player_connection(p), PROTOCOL_STATE_PLAY, GAME_EVENT, out)
+}

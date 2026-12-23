@@ -1,0 +1,77 @@
+// Runs commands on the test server and prints what they answer.
+//
+//   calx tools/rcon.calx "say hi" "list"
+
+import std.bytes.{put_u32_le, u32_le}
+import std.env.{args}
+import std.net.{Conn, Event, Net}
+
+const PORT: u16 = 25997
+const PASSWORD: str = "nowhere"
+
+struct Rcon {
+    net: Net
+    conn: Conn
+    got: List<u8>
+}
+
+impl Rcon {
+    fn open() -> Rcon ! String {
+        let ok(net) = Net.new() else fail String("no network")
+        let ok(conn) = net.connect("127.0.0.1", PORT) else fail String("can't connect")
+        return Rcon { net: net, conn: conn, got: [] }
+    }
+
+    fn send(self, id: u32, kind: u32, text: String) {
+        var out: List<u8> = []
+        put_u32_le(mut out, u32.wrap(text.len() + 10))
+        put_u32_le(mut out, id)
+        put_u32_le(mut out, kind)
+        out.extend(text.to_bytes())
+        out.push(0)
+        out.push(0)
+        self.net.write(self.conn, out)
+    }
+
+    /// The next answer's ID and text.
+    fn answer(mut self) -> (u32, String) ! String {
+        var quiet = 0
+        var events: List<Event> = []
+        loop {
+            if self.got.len() >= 4 {
+                let size = usize(u32_le(self.got, 0))
+                if self.got.len() >= size + 4 {
+                    let id = u32_le(self.got, 4)
+                    let text = String.from_utf8(self.got[12..size + 2].copy()) ?? String("?")
+                    self.got = self.got[size + 4..].copy()
+                    return (id, text)
+                }
+            }
+            if quiet == 10 {
+                fail String("no answer in 10 seconds")
+            }
+            self.net.poll(1000, mut events)
+            quiet = if events.is_empty() { quiet + 1 } else { 0 }
+            for e in events {
+                match e {
+                    Closed(_) => fail String("the server isn't there, or it hung up"),
+                    Received(_) => _ = self.net.read(self.conn, mut self.got),
+                    _ => {},
+                }
+            }
+        }
+    }
+}
+
+fn main() ! String {
+    var rcon = try Rcon.open()
+    rcon.send(1, 3, String(PASSWORD))
+    let (id, _) = try rcon.answer()
+    if id != 1 {
+        fail String("wrong password")
+    }
+    for command in args() {
+        rcon.send(2, 2, command.copy())
+        println("> {command}\n{(try rcon.answer()).1}")
+    }
+}

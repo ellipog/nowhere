@@ -3,12 +3,19 @@ package rig;
 import com.mojang.blaze3d.platform.NativeImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.TextureFilteringMethod;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.network.chat.Component;
 
 /** Runs the scripts dropped in `in/`, a line at a time, so the client can be driven from a shell. */
 public final class Rig {
@@ -49,7 +56,7 @@ public final class Rig {
 
     private static void next() throws Exception {
         if (running != null) {
-            Files.move(running, running.resolveSibling(running.getFileName() + ".done"));
+            Files.move(running, running.resolveSibling(running.getFileName() + ".done"), StandardCopyOption.REPLACE_EXISTING);
             running = null;
         }
         if (!Files.isDirectory(IN)) return;
@@ -94,6 +101,9 @@ public final class Rig {
             }
             case "fov" -> mc.options.fov().set(Integer.parseInt(rest));
             case "distance" -> mc.options.renderDistance().set(Integer.parseInt(rest));
+            case "transparency" -> mc.options.improvedTransparency().set(rest.equals("on"));
+            case "fog" -> mc.options.improvedFog().set(rest.equals("on"));
+            case "filter" -> mc.options.textureFiltering().set(TextureFilteringMethod.valueOf(rest));
             case "close" -> mc.gui.setScreen(null);
             case "slot" -> mc.player.getInventory().setSelectedSlot(Integer.parseInt(rest));
             case "walk" -> mc.options.keyUp.setDown(rest.equals("on"));
@@ -104,6 +114,12 @@ public final class Rig {
             case "turn" -> {
                 String[] to = rest.split(" ");
                 Film.turn(mc, Float.parseFloat(to[0]), Float.parseFloat(to[1]), Double.parseDouble(to[2]));
+            }
+            case "join" -> {
+                ServerData to = new ServerData(rest, rest, ServerData.Type.OTHER);
+                to.setResourcePackStatus(ServerData.ServerPackStatus.ENABLED);
+                if (mc.level != null) mc.disconnectFromWorld(Component.empty());
+                ConnectScreen.startConnecting(new TitleScreen(), mc, ServerAddress.parseString(rest), to, false, null);
             }
             case "quit" -> mc.stop();
             case "shot" -> {

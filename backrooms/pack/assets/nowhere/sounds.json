@@ -1,0 +1,16 @@
+{
+    "hum": { "sounds": [{ "name": "nowhere:hum", "stream": true }] },
+    "tape": { "sounds": [{ "name": "nowhere:tape", "stream": true }] },
+    "buzz": { "sounds": [{ "name": "nowhere:buzz", "attenuation_distance": 11 }] },
+    "far": {
+        "sounds": [
+            { "name": "nowhere:door", "volume": 0.26, "weight": 3, "attenuation_distance": 48 },
+            { "name": "nowhere:door", "volume": 0.22, "pitch": 0.8, "attenuation_distance": 48 },
+            { "name": "nowhere:knock1", "volume": 0.16, "weight": 2, "attenuation_distance": 48 },
+            { "name": "nowhere:knock2", "volume": 0.18, "weight": 2, "attenuation_distance": 48 },
+            { "name": "nowhere:thud", "volume": 0.27, "weight": 3, "attenuation_distance": 48 },
+            { "name": "nowhere:heavy", "volume": 0.30, "weight": 2, "attenuation_distance": 48 },
+            { "name": "nowhere:heavy", "volume": 0.27, "pitch": 0.75, "attenuation_distance": 48 }
+        ]
+    }
+}

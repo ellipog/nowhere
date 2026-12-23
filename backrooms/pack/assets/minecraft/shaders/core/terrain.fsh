@@ -1,18 +1,19 @@
 #version 330
 #extension GL_ARB_separate_shader_objects : require
 
-#include <minecraft:fog.glsl>
+// Colours the faces of the world's blocks. The Backrooms' own are drawn by level.glsl, and the rest as the game would.
+
 #include <minecraft:globals.glsl>
+#include <minecraft:terrainglobals.glsl>
+#include <minecraft:fog.glsl>
 #include <minecraft:texture_sampling.glsl>
 #include <minecraft:oit.glsl>
-#include <minecraft:terrainglobals.glsl>
-#ifndef MULTIDRAW_TERRAIN
-    #include <minecraft:chunksection.glsl>
-#endif
-
 #include <backrooms:level.glsl>
 
 uniform sampler2D Sampler0;
+#ifdef CHECK_WATER_MASK
+uniform sampler2D WaterMaskSampler;
+#endif
 #ifdef IMPROVED_FOG
 uniform sampler2D SkySampler;
 #ifdef CLOUDS_IN_FOG
@@ -21,101 +22,76 @@ uniform sampler2D CloudsDepthSampler;
 #endif
 #endif
 
-#ifdef CHECK_WATER_MASK
-uniform sampler2D WaterMaskSampler;
-#endif
-
-layout(location = 0) in float sphericalVertexDistance;
-layout(location = 1) in float cylindricalVertexDistance;
-layout(location = 2) in vec4 vertexColor;
-layout(location = 3) in vec2 texCoord0;
-layout(location = 4) in float chunkVisibility;
-layout(location = 5) in vec3 levelPlace;
-layout(location = 6) in vec3 cameraPlace;
+layout(location = 0) in vec4 tint;
+layout(location = 1) in vec2 uv;
+layout(location = 2) in vec2 away;
+layout(location = 3) in float shown;
+layout(location = 4) in vec3 level_place;
+layout(location = 5) in vec3 camera_place;
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
-#endif
 
-const float ENVIRONMENTAL_BACKGROUND_BLEND_START = 0.9;
-
+// What's behind the world here: the fog's colour, or with better fog the sky and the clouds.
+vec3 behind() {
+    vec3 color = FogColor.rgb;
 #ifdef IMPROVED_FOG
-vec3 sampleBackgroundColor(ivec2 pixelCoords) {
-    vec3 skyColor = texelFetch(SkySampler, pixelCoords, 0).rgb;
-    #ifdef CLOUDS_IN_FOG
-    vec4 cloudColor = texelFetch(CloudsSampler, pixelCoords, 0);
-    float cloudDepth = texelFetch(CloudsDepthSampler, pixelCoords, 0).r;
-    float cloudsBehind = step(cloudDepth, gl_FragCoord.z);
-    return mix(skyColor, cloudColor.rgb / (cloudColor.a > 0.0 ? cloudColor.a : 1.0), cloudColor.a * cloudsBehind);
-    #else
-    return skyColor;
-    #endif
-}
-#endif
-
-#ifndef OIT_ALPHA_ONLY
-vec4 calculateFinalColor(vec4 color) {
-    float environmentalValue = linear_fog_value(sphericalVertexDistance, FogEnvironmentalStart, FogEnvironmentalEnd);
-    float renderDistanceValue = linear_fog_value(cylindricalVertexDistance, FogRenderDistanceStart, FogRenderDistanceEnd);
-
-    float environmentalBackgroundValue = smoothstep(ENVIRONMENTAL_BACKGROUND_BLEND_START, 1.0, environmentalValue);
-
-    float fogValue = max(environmentalValue, renderDistanceValue);
-
-    float backgroundFogValue = max(environmentalBackgroundValue, renderDistanceValue);
-
-    if (backgroundFogValue > 0.0 || chunkVisibility < 1.0) {
-        #ifdef IMPROVED_FOG
-        vec3 backgroundColor = sampleBackgroundColor(ivec2(gl_FragCoord.xy));
-        vec3 targetColor = mix(FogColor.rgb, backgroundColor, backgroundFogValue);
-        #else
-        vec3 backgroundColor = FogColor.rgb;
-        vec3 targetColor = backgroundColor;
-        #endif
-        vec3 foggedColor = mix(color.rgb, targetColor, fogValue);
-        vec3 foggedFadedColor = mix(backgroundColor, foggedColor, chunkVisibility);
-        color = vec4(foggedFadedColor, color.a);
-    } else {
-        color.rgb = mix(color.rgb, FogColor.rgb, fogValue);
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    color = texelFetch(SkySampler, pixel, 0).rgb;
+#ifdef CLOUDS_IN_FOG
+    vec4 cloud = texelFetch(CloudsSampler, pixel, 0);
+    // the cloud's colour has its cover multiplied in already
+    if (gl_FragCoord.z >= texelFetch(CloudsDepthSampler, pixel, 0).r) {
+        color = color * (1.0 - cloud.a) + cloud.rgb;
     }
-    #ifdef OIT_ACCUMULATE
-    color = sampleColorForAccumulation(color);
-    #endif
-
+#endif
+#endif
     return color;
+}
+
+vec3 in_fog(vec3 color) {
+    float near = linear_fog_value(away.x, FogEnvironmentalStart, FogEnvironmentalEnd);
+    float edge = linear_fog_value(away.y, FogRenderDistanceStart, FogRenderDistanceEnd);
+    // the last of the fog, and the edge of what's loaded, go over into what's behind them
+    float gone = max(smoothstep(0.9, 1.0, near), edge);
+    vec3 back = gone > 0.0 || shown < 1.0 ? behind() : FogColor.rgb;
+    return mix(back, mix(color, mix(FogColor.rgb, back, gone), max(near, edge)), shown);
 }
 #endif
 
 void main() {
-    #if !defined(OIT) && !defined(OIT_ALPHA_ONLY)
+#if !defined(OIT) && !defined(OIT_ALPHA_ONLY)
+    // Taken before anything branches, or they're nonsense along the edges of blocks
+    vec3 px = dFdx(camera_place);
+    vec3 py = dFdy(camera_place);
+    vec2 tx = dFdx(uv);
+    vec2 ty = dFdy(uv);
     ivec2 corner;
-    vec3 px = dFdx(cameraPlace);
-    vec3 py = dFdy(cameraPlace);
-    vec2 tx = dFdx(texCoord0);
-    vec2 ty = dFdy(texCoord0);
-    if (find_level(Sampler0, texCoord0, corner)) {
-        fragColor = vec4(draw_level(Sampler0, corner, texCoord0, levelPlace, cameraPlace, px, py, tx, ty, GameTime * 1200.0), 1.0);
+    if (find_level(Sampler0, uv, corner)) {
+        fragColor = vec4(draw_level(Sampler0, corner, uv, level_place, camera_place, px, py, tx, ty, GameTime * 1200.0), 1.0);
         return;
     }
-    #endif
+#endif
 
-    vec4 color = (UseRgss == 1 ? sampleRGSS(Sampler0, texCoord0, 1.0f / TextureSize) : sampleNearest(Sampler0, texCoord0, 1.0f / TextureSize)) * vertexColor;
-    #ifdef ALPHA_CUTOUT
+    vec2 pixel = 1.0 / vec2(TextureSize);
+    vec4 color = tint * (UseRgss == 1 ? sampleRGSS(Sampler0, uv, pixel) : sampleNearest(Sampler0, uv, pixel));
+#ifdef ALPHA_CUTOUT
     if (color.a < ALPHA_CUTOUT) {
         discard;
     }
-    #endif
-
-    #ifdef CHECK_WATER_MASK
-    float waterMaskDepth = texelFetch(WaterMaskSampler, ivec2(gl_FragCoord.xy), 0).r;
-    if (gl_FragCoord.z <= waterMaskDepth) {
+#endif
+#ifdef CHECK_WATER_MASK
+    if (gl_FragCoord.z <= texelFetch(WaterMaskSampler, ivec2(gl_FragCoord.xy), 0).r) {
         discard;
     }
-    #endif
+#endif
 
-    #ifdef OIT_ALPHA_ONLY
+#ifdef OIT_ALPHA_ONLY
     executeAlphaOnlyPhase(gl_FragCoord.z, color.a);
-    #else
-    fragColor = calculateFinalColor(color);
-    #endif
+#else
+    fragColor = vec4(in_fog(color.rgb), color.a);
+#ifdef OIT_ACCUMULATE
+    fragColor = sampleColorForAccumulation(fragColor);
+#endif
+#endif
 }

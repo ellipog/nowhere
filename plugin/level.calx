@@ -1,0 +1,63 @@
+// Made by backrooms/tools/build.calx.
+
+/// Blocks from one copy of the level to the next.
+pub const N: i32 = 60
+/// The carpet's own height.
+pub const BOTTOM: i32 = 63
+pub const LAYERS: i32 = 5
+
+/// Each block and its definition.
+pub const BLOCKS: [(str, str); 13] = [
+    ("wall", #"{template:"minecraft:mushroom_stem",shown:"minecraft:mushroom_stem[up=true,down=false,north=false,east=false,south=false,west=false]"}"#),
+    ("skirting", #"{template:"minecraft:mushroom_stem",shown:"minecraft:mushroom_stem[up=true,down=false,north=true,east=false,south=false,west=false]"}"#),
+    ("ceiling", #"{template:"minecraft:mushroom_stem",shown:"minecraft:mushroom_stem[up=true,down=false,north=false,east=true,south=true,west=false]"}"#),
+    ("vent", #"{template:"minecraft:mushroom_stem",shown:"minecraft:mushroom_stem[up=true,down=false,north=false,east=false,south=false,west=true]"}"#),
+    ("hole", #"{template:"minecraft:mushroom_stem",shown:"minecraft:mushroom_stem[up=true,down=false,north=true,east=false,south=false,west=true]"}"#),
+    ("carpet", #"{template:"minecraft:mushroom_stem",shown:"minecraft:mushroom_stem[up=true,down=false,north=false,east=true,south=false,west=true]"}"#),
+    ("socket", #"{template:"minecraft:mushroom_stem",shown:"minecraft:mushroom_stem[up=true,down=false,north=false,east=true,south=false,west=false]",properties:{facing:["north","east","south","west"]},states:[{when:{facing:"north"},shown:"minecraft:mushroom_stem[up=true,down=false,north=false,east=true,south=false,west=false]"},{when:{facing:"east"},shown:"minecraft:mushroom_stem[up=true,down=false,north=true,east=true,south=false,west=false]"},{when:{facing:"south"},shown:"minecraft:mushroom_stem[up=true,down=false,north=false,east=false,south=true,west=false]"},{when:{facing:"west"},shown:"minecraft:mushroom_stem[up=true,down=false,north=true,east=false,south=true,west=false]"}]}"#),
+    ("lamp", #"{template:"minecraft:mushroom_stem",shown:"minecraft:mushroom_stem[up=true,down=false,north=true,east=true,south=true,west=false]",properties:{state:["on","off","flicker"]}}"#),
+    ("chair", #"{template:"minecraft:campfire",properties:{facing:["north","south","west","east"],lit:["true","false"],signal_fire:["true","false"],waterlogged:["true","false"]},default:{facing:"north",lit:"false",signal_fire:"true",waterlogged:"false"}}"#),
+    ("tipped_chair", #"{template:"minecraft:soul_campfire",properties:{facing:["north","south","west","east"],lit:["true","false"],signal_fire:["true","false"],waterlogged:["true","false"]},default:{facing:"north",lit:"false",signal_fire:"true",waterlogged:"false"}}"#),
+    ("loose_wall", #"{template:"minecraft:structure_void",hardness:0.0f,replaceable:0b,outline:[[0.0d,1.0d,0.0d,16.0d,2.5d,16.0d]],properties:{part:["plain","foot"]},states:[{when:{part:"plain"},shown:"minecraft:tripwire[attached=true,disarmed=true,powered=true,north=false,east=false,south=false,west=false]"},{when:{part:"foot"},shown:"minecraft:tripwire[attached=true,disarmed=true,powered=true,north=true,east=false,south=false,west=false]"}]}"#),
+    ("fallen_tile", #"{template:"minecraft:iron_trapdoor",properties:{facing:["north","south","west","east"],half:["top","bottom"],open:["true","false"],powered:["true","false"],waterlogged:["true","false"]},default:{facing:"north",half:"bottom",open:"false",powered:"true",waterlogged:"false"}}"#),
+    ("cable", #"{template:"minecraft:iron_trapdoor",properties:{facing:["north","south","west","east"],half:["top","bottom"],open:["true","false"],powered:["true","false"],waterlogged:["true","false"]},default:{facing:"north",half:"top",open:"false",powered:"true",waterlogged:"false"}}"#),
+]
+
+/// What the level's bytes stand for.
+pub const STATES: [str; 26] = [
+    "minecraft:air",
+    "nowhere:carpet",
+    "nowhere:skirting",
+    "nowhere:wall",
+    "nowhere:ceiling",
+    "nowhere:socket[facing=north]",
+    "nowhere:hole",
+    "nowhere:vent",
+    "nowhere:socket[facing=south]",
+    "minecraft:light[level=15]",
+    "nowhere:lamp[state=on]",
+    "nowhere:lamp[state=off]",
+    "nowhere:socket[facing=east]",
+    "nowhere:lamp[state=flicker]",
+    "nowhere:chair[facing=north]",
+    "nowhere:chair[facing=west]",
+    "nowhere:chair[facing=east]",
+    "nowhere:tipped_chair[facing=east]",
+    "nowhere:fallen_tile[facing=south]",
+    "nowhere:cable[facing=south]",
+    "nowhere:fallen_tile[facing=east]",
+    "nowhere:cable[facing=east]",
+    "nowhere:fallen_tile[facing=north]",
+    "nowhere:cable[facing=north]",
+    "nowhere:fallen_tile[facing=west]",
+    "nowhere:cable[facing=west]",
+]
+
+/// The level's blocks, a layer at a time from the carpet up, north to south and west to east.
+pub const LEVEL: [u8; 18000] = embed("level.bin")
+
+/// Walls one can come in through: where, and which way they face.
+pub const LANDINGS: [(i32, i32, i32, i32); 24] = [(47, 1, -1, 0), (13, 2, 0, 1), (24, 3, -1, 0), (24, 4, -1, 0), (45, 6, 0, 1), (4, 7, 0, 1), (39, 14, 1, 0), (26, 15, 0, -1), (28, 15, 0, -1), (27, 21, 0, -1), (36, 21, 0, -1), (57, 21, 0, -1), (24, 24, -1, 0), (27, 25, 0, 1), (55, 29, 0, -1), (8, 30, -1, 0), (53, 34, 1, 0), (53, 43, 1, 0), (45, 46, 0, -1), (6, 50, 0, 1), (4, 55, 0, -1), (6, 55, 0, -1), (38, 55, 0, -1), (53, 56, -1, 0)]
+
+/// The lamps that flicker.
+pub const BUZZING: [(i32, i32); 1] = [(4, 34)]

@@ -1,32 +1,17 @@
 {
-    "ambient.cave": {
+    "block.wood.step": {
         "replace": true,
         "sounds": [
-            { "name": "backrooms:door", "volume": 0.3 },
-            { "name": "backrooms:knock1", "volume": 0.2 },
-            { "name": "backrooms:thud", "volume": 0.3 },
-            { "name": "backrooms:heavy", "volume": 0.35 }
+            { "name": "nowhere:step1", "volume": 1.8 },
+            { "name": "nowhere:step2", "volume": 1.8 },
+            { "name": "nowhere:step3", "volume": 1.8 },
+            { "name": "nowhere:step4", "volume": 1.8 },
+            { "name": "nowhere:step5", "volume": 1.8 },
+            { "name": "nowhere:step6", "volume": 1.8 }
         ]
     },
-    "music.menu": {
+    "block.wood.fall": {
         "replace": true,
-        "sounds": [{ "name": "backrooms:hum", "stream": true }]
-    },
-    "music.game": { "replace": true, "sounds": [] },
-    "music.creative": { "replace": true, "sounds": [] },
-    "block.wool.step": {
-        "replace": true,
-        "sounds": [
-            { "name": "backrooms:step1", "volume": 1.8 },
-            { "name": "backrooms:step2", "volume": 1.8 },
-            { "name": "backrooms:step3", "volume": 1.8 },
-            { "name": "backrooms:step4", "volume": 1.8 },
-            { "name": "backrooms:step5", "volume": 1.8 },
-            { "name": "backrooms:step6", "volume": 1.8 }
-        ]
-    },
-    "block.wool.fall": {
-        "replace": true,
-        "sounds": ["backrooms:step1", "backrooms:step3", "backrooms:step5"]
+        "sounds": ["nowhere:step1", "nowhere:step3", "nowhere:step5"]
     }
 }

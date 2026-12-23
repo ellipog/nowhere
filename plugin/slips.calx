@@ -1,0 +1,100 @@
+/// Which slip a place belongs to, and where in the level each one comes out.
+module slips
+
+import level.{BOTTOM, LANDINGS, N}
+
+/// A slip covers about this many blocks each way, so people who go through the same wall meet.
+const SIZE: i32 = 32
+/// Copies of the level a slip can come out in, from the middle each way.
+const FAR: i32 = 4000
+/// One copy of the level in this many has a way out.
+const EXIT_IN: u64 = 12
+
+fn mix(a: u64, b: u64) -> u64 {
+    var h = (a ^ b) + 0x9E3779B97F4A7C15
+    h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9
+    h = (h ^ (h >> 27)) * 0x94D049BB133111EB
+    return h ^ (h >> 31)
+}
+
+fn at(seed: u64, x: i32, z: i32) -> u64 {
+    return mix(mix(seed, u64.wrap(i64(x))), u64.wrap(i64(z)))
+}
+
+fn of_text(text: String) -> u64 {
+    var h = 0u64
+    for b in text.to_bytes() {
+        h = mix(h, u64(b))
+    }
+    return h
+}
+
+/// The slip at a place: the nearest of a loose grid of points.
+pub fn slip_at(seed: u64, world: String, x: f64, z: f64) -> u64 {
+    let of = mix(seed, of_text(world))
+    let cx = i32.saturate((x / f64(SIZE)).floor())
+    let cz = i32.saturate((z / f64(SIZE)).floor())
+    var best = 0u64
+    var least = 1.0e18
+    for dz in -1..2 {
+        for dx in -1..2 {
+            let id = at(of, cx + dx, cz + dz)
+            let px = (f64(cx + dx) + f64.nearest(id & 1023) / 1024.0) * f64(SIZE)
+            let pz = (f64(cz + dz) + f64.nearest((id >> 10) & 1023) / 1024.0) * f64(SIZE)
+            let d = (px - x) * (px - x) + (pz - z) * (pz - z)
+            if d < least {
+                least = d
+                best = id
+            }
+        }
+    }
+    return best
+}
+
+/// A block of wall one can walk through, and which way it faces.
+pub struct Landing {
+    pub x: i32
+    pub z: i32
+    pub dx: i32
+    pub dz: i32
+}
+
+impl Landing {
+    fn of(tile_x: i32, tile_z: i32, which: u64) -> Landing {
+        let (x, z, dx, dz) = LANDINGS[usize.wrap(which % u64(LANDINGS.len()))]
+        return Landing { x: tile_x * N + x, z: tile_z * N + z, dx: dx, dz: dz }
+    }
+
+    pub fn y() -> i32 {
+        return BOTTOM + 1
+    }
+
+    /// The yaw of someone with the wall behind them.
+    pub fn yaw(self) -> f32 {
+        return if self.dz > 0 { 0.0f32 } else if self.dx < 0 { 90.0f32 } else if self.dz < 0 { 180.0f32 } else { -90.0f32 }
+    }
+}
+
+/// Where a slip comes out.
+pub fn landing(slip: u64) -> Landing {
+    let h = mix(slip, 1)
+    let wide = u64.wrap(i64(FAR * 2))
+    return Landing.of(i32.wrap(i64.wrap(h % wide)) - FAR, i32.wrap(i64.wrap((h >> 24) % wide)) - FAR, h >> 48)
+}
+
+/// The way out in a copy of the level, if it has one.
+pub fn way_out(tile_x: i32, tile_z: i32) -> Landing? {
+    let h = at(77, tile_x, tile_z)
+    if h % EXIT_IN != 0 {
+        return none
+    }
+    return some(Landing.of(tile_x, tile_z, h >> 32))
+}
+
+/// Whether a hidden spot is here, with one in every square of `every` blocks.
+pub fn hidden_spot(seed: u64, world: String, x: i32, z: i32, every: i32) -> bool {
+    let (cx, cz) = (x.floor_div(every), z.floor_div(every))
+    let h = at(mix(seed, of_text(world)) ^ 5, cx, cz)
+    let side = u64.wrap(i64(every))
+    return x == cx * every + i32.wrap(i64.wrap(h % side)) and z == cz * every + i32.wrap(i64.wrap((h >> 24) % side))
+}
