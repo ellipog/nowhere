@@ -1,4 +1,6 @@
-# Nowhere
+<p>
+  <img alt="Nowhere" src="assets/logo/nowhere-banner.jpg" width="100%">
+</p>
 
 A plugin for [Calcite](https://calcitemc.com) Minecraft servers. It adds strange places players can slip into, starting with the Backrooms.
 

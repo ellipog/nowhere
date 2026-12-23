@@ -1,0 +1,775 @@
+// Hangs the sign in the Backrooms and works out what it looks like, light by light.
+//
+// The rooms are the plan below, a block to a letter, with walls 3 blocks high. Their paper, carpet, ceiling and stains
+// are the pack's own, from backrooms/pack/assets/backrooms/textures/block/level.png, put together as level.glsl does it.
+// Each pixel is the mean of many paths of light, which bounce until they run out.
+
+import std.image.{Color, Image, Kind}
+import std.math.{PI, cos, exp, log, pow, sin, tan}
+import std.random.{Random}
+
+const HIGH: f64 = 3.0
+
+// Seen from above, the camera at C looking up the page. # wall, o a lamp that's on, x one that's off, h the chair.
+const PLAN: [str; 40] = [
+    "###########################",
+    "#          #   #          #",
+    "#  o   o   # o #   o   o  #",
+    "#          #   #          #",
+    "####   #####   #####   ####",
+    "#                         #",
+    "#  o   o     x     o   o  #",
+    "#                         #",
+    "#   ########   ########   #",
+    "#          #   #          #",
+    "#  o   o   # o #   o   o  #",
+    "#          #   #          #",
+    "#######    #   #    #######",
+    "#                         #",
+    "#  o   o     o     o   o  #",
+    "#                         #",
+    "#  ####   ##   ##   ####  #",
+    "#  #      ##   ##      #  #",
+    "#  #   o  ##   ##  o   #  #",
+    "#  #      ## o ##      #  #",
+    "#      #####   #####      #",
+    "#  o   #           #   o  #",
+    "#      #     o     #      #",
+    "####   #           #   ####",
+    "#      #  ##   ##  #      #",
+    "#  o      ##   ##      o  #",
+    "#            x            #",
+    "#    ##             ##    #",
+    "#  o ##             ## o  #",
+    "#    ##        h    ##    #",
+    "#        x         o      #",
+    "#  o                   o  #",
+    "#    ##             ##    #",
+    "#    ##             ##    #",
+    "#  x ##   x     x   ## x  #",
+    "#                         #",
+    "#            C            #",
+    "#    ##             ##    #",
+    "#    ##             ##    #",
+    "###########################",
+]
+
+pub struct V {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+}
+
+impl Add<V> for V {
+    fn add(self, other: V) -> V {
+        return V { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z }
+    }
+}
+
+impl Sub<V> for V {
+    fn sub(self, other: V) -> V {
+        return V { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z }
+    }
+}
+
+impl Mul<f64> for V {
+    fn mul(self, other: f64) -> V {
+        return V { x: self.x * other, y: self.y * other, z: self.z * other }
+    }
+}
+
+impl V {
+    fn dot(self, o: V) -> f64 {
+        return self.x * o.x + self.y * o.y + self.z * o.z
+    }
+
+    fn unit(self) -> V {
+        return self * (1.0 / self.dot(self).sqrt())
+    }
+
+    fn tint(self, o: V) -> V {
+        return V { x: self.x * o.x, y: self.y * o.y, z: self.z * o.z }
+    }
+}
+
+pub fn v(x: f64, y: f64, z: f64) -> V {
+    return V { x, y, z }
+}
+
+const NONE: V = V { x: 0.0, y: 0.0, z: 0.0 }
+const WHITE: V = V { x: 1.0, y: 1.0, z: 1.0 }
+
+fn lerp(a: V, b: V, k: f64) -> V {
+    return a + (b - a) * k
+}
+
+fn step(a: f64, b: f64, x: f64) -> f64 {
+    let t = ((x - a) / (b - a)).max(0.0).min(1.0)
+    return t * t * (3.0 - 2.0 * t)
+}
+
+fn part(x: f64) -> f64 {
+    return x - x.floor()
+}
+
+fn cell_of(x: f64) -> i32 {
+    return i32.saturate(x.floor())
+}
+
+fn hash(x: f64, y: f64) -> f64 {
+    var a = part(x * 0.1031)
+    var b = part(y * 0.1030)
+    var c = part(x * 0.0973)
+    let d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33)
+    a += d
+    b += d
+    c += d
+    return part((a + b) * c)
+}
+
+// ---- pictures
+
+/// A picture with its colours as light, 0 to 1.
+struct Sheet {
+    w: i32
+    h: i32
+    light: List<f32>
+    /// The same as it was in the file, for bumps and noise.
+    plain: List<f32>
+}
+
+fn sheet(im: Image) -> Sheet {
+    var curve: List<f32> = []
+    for i in 0..256 {
+        let c = f64(i) / 255.0
+        curve.push(f32.nearest(if c <= 0.04045 { c / 12.92 } else { pow((c + 0.055) / 1.055, 2.4) }))
+    }
+    var light: List<f32> = []
+    var plain: List<f32> = []
+    let n = im.width() * im.height()
+    let ch = im.channels()
+    light.reserve(n * 3)
+    plain.reserve(n * 3)
+    for i in 0usize..n {
+        for k in 0usize..3 {
+            let b = im.pixels[i * ch + k]
+            light.push(curve[usize(b)])
+            plain.push(f32(b) / 255.0f32)
+        }
+    }
+    return Sheet { w: i32.wrap(im.width()), h: i32.wrap(im.height()), light, plain }
+}
+
+fn place(w: i32, h: i32, x: i32, y: i32) -> usize {
+    return usize.wrap(y.max(0).min(h - 1) * w + x.max(0).min(w - 1)) * 3
+}
+
+fn pick(px: List<f32>, w: i32, h: i32, x: f64, y: f64) -> V {
+    let fx = (x - 0.5).floor()
+    let fy = (y - 0.5).floor()
+    let kx = x - 0.5 - fx
+    let ky = y - 0.5 - fy
+    let x0 = i32.saturate(fx)
+    let y0 = i32.saturate(fy)
+    let a = place(w, h, x0, y0)
+    let b = place(w, h, x0 + 1, y0)
+    let c = place(w, h, x0, y0 + 1)
+    let d = place(w, h, x0 + 1, y0 + 1)
+    let wa = (1.0 - kx) * (1.0 - ky)
+    let wb = kx * (1.0 - ky)
+    let wc = (1.0 - kx) * ky
+    let wd = kx * ky
+    return V {
+        x: f64(px[a]) * wa + f64(px[b]) * wb + f64(px[c]) * wc + f64(px[d]) * wd,
+        y: f64(px[a + 1]) * wa + f64(px[b + 1]) * wb + f64(px[c + 1]) * wc + f64(px[d + 1]) * wd,
+        z: f64(px[a + 2]) * wa + f64(px[b + 2]) * wb + f64(px[c + 2]) * wc + f64(px[d + 2]) * wd,
+    }
+}
+
+impl Sheet {
+    fn color(self, x: f64, y: f64) -> V {
+        return pick(self.light, self.w, self.h, x, y)
+    }
+
+    fn raw(self, x: f64, y: f64) -> V {
+        return pick(self.plain, self.w, self.h, x, y)
+    }
+
+    /// One of level.png's surfaces, which repeat each block.
+    fn surface(self, column: f64, row: f64, u: f64, w: f64) -> V {
+        return self.color(column * 512.0 + 16.0 + part(u) * 480.0, row * 512.0 + 16.0 + part(w) * 480.0)
+    }
+
+    fn bump(self, column: f64, row: f64, u: f64, w: f64) -> V {
+        let b = self.raw(column * 512.0 + 16.0 + part(u) * 480.0, row * 512.0 + 16.0 + part(w) * 480.0)
+        return b * 2.0 - WHITE
+    }
+
+    /// Its noise, which repeats when `u` or `w` goes up by 1.
+    fn stain(self, u: f64, w: f64) -> V {
+        return self.raw(1536.0 + (part(u) * 512.0).max(1.0).min(511.0), 512.0 + (part(w) * 512.0).max(1.0).min(511.0))
+    }
+}
+
+// ---- what's in the rooms
+
+struct Block {
+    low: V
+    high: V
+    color: V
+    sign: bool
+}
+
+/// A flat light: a corner, its two sides, which way it shines, and how much.
+struct Lamp {
+    at: V
+    u: V
+    w: V
+    n: V
+    glow: V
+    area: f64
+    /// 0 for a lamp in the ceiling, 1 for the sign's front, 2 for its back.
+    face: i32
+}
+
+pub struct Room {
+    wide: i32
+    deep: i32
+    cells: List<u8>
+    level: Sheet
+    sign: Sheet
+    blocks: List<Block>
+    lamps: List<Lamp>
+    /// For each block of floor and each light, how much of the one the other sees, from 0 to 1.
+    seen: List<f64>
+}
+
+/// Where the middle of the sign is, and half its size.
+const SIGN_AT: V = V { x: 13.5, y: 2.17, z: 31.2 }
+const SIGN_WIDE: f64 = 1.86
+const SIGN_DEEP: f64 = 0.055
+/// The metal around its glass.
+const RIM: f64 = 0.022
+pub const EYE: V = V { x: 13.5, y: 1.42, z: 35.5 }
+
+pub fn room(level: Image, sign: Image, sign_glow: f64, lamp_glow: f64) -> Room {
+    var cells: List<u8> = []
+    var lamps: List<Lamp> = []
+    var blocks: List<Block> = []
+    for (z, row) in PLAN.enumerate() {
+        for (x, c) in row.to_bytes().enumerate() {
+            cells.push(c)
+            let at = v(f64.nearest(x), 0.0, f64.nearest(z))
+            if c == b'o' {
+                let old = hash(at.x + 3.0, at.z + 3.0)
+                let color = lerp(v(1.0, 0.955, 0.78), v(1.0, 0.91, 0.60), old * old)
+                lamps.push(Lamp { at: at + v(0.04, HIGH - 0.02, 0.04), u: v(0.42, 0.0, 0.0), w: v(0.0, 0.0, 0.92), n: v(0.0, -1.0, 0.0), glow: color * lamp_glow, area: 0.42 * 0.92, face: 0 })
+            }
+            if c == b'h' {
+                chair(mut blocks, at + v(0.5, 0.0, 0.5))
+            }
+        }
+    }
+    let tall = SIGN_WIDE * f64.nearest(sign.height()) / f64.nearest(sign.width())
+    let half = v(SIGN_WIDE + RIM, tall + RIM, SIGN_DEEP)
+    blocks.push(Block { low: SIGN_AT - half, high: SIGN_AT + half, color: v(0.30, 0.30, 0.29), sign: true })
+    for side in [-1.0, 1.0] {
+        let rod = SIGN_AT + v(side * SIGN_WIDE * 0.72, 0.0, 0.0)
+        blocks.push(Block { low: v(rod.x - 0.009, SIGN_AT.y + tall, rod.z - 0.009), high: v(rod.x + 0.009, HIGH, rod.z + 0.009), color: v(0.35, 0.34, 0.32), sign: false })
+        blocks.push(Block { low: v(rod.x - 0.05, HIGH - 0.02, rod.z - 0.05), high: v(rod.x + 0.05, HIGH, rod.z + 0.05), color: v(0.45, 0.44, 0.40), sign: false })
+    }
+    let area = 4.0 * SIGN_WIDE * tall
+    let across = v(2.0 * SIGN_WIDE, 0.0, 0.0)
+    let down = v(0.0, -2.0 * tall, 0.0)
+    let corner = SIGN_AT + v(-SIGN_WIDE, tall, 0.0)
+    lamps.push(Lamp { at: corner + v(0.0, 0.0, SIGN_DEEP + 0.002), u: across, w: down, n: v(0.0, 0.0, 1.0), glow: WHITE * sign_glow, area, face: 1 })
+    lamps.push(Lamp { at: corner - v(0.0, 0.0, SIGN_DEEP + 0.002), u: across, w: down, n: v(0.0, 0.0, -1.0), glow: WHITE * sign_glow, area, face: 2 })
+    var m = Room {
+        wide: i32.wrap(PLAN[0].len()),
+        deep: i32.wrap(PLAN.len()),
+        cells,
+        level: sheet(level),
+        sign: sheet(sign),
+        blocks,
+        lamps,
+        seen: [],
+    }
+    m.seen = m.look()
+    return m
+}
+
+fn bit(at: V, a: V, b: V, color: V) -> Block {
+    return Block { low: at + a, high: at + b, color, sign: false }
+}
+
+/// An office chair, turned a quarter away.
+fn chair(blocks: mut List<Block>, at: V) {
+    let blue = v(0.035, 0.042, 0.055)
+    let steel = v(0.22, 0.21, 0.19)
+    blocks.push(bit(at, v(-0.23, 0.43, -0.23), v(0.23, 0.48, 0.23), blue))
+    blocks.push(bit(at, v(-0.22, 0.60, -0.25), v(0.22, 0.90, -0.21), blue))
+    for x in [-0.22, 0.20] {
+        blocks.push(bit(at, v(x, 0.0, 0.20), v(x + 0.02, 0.43, 0.22), steel))
+        blocks.push(bit(at, v(x, 0.0, -0.24), v(x + 0.02, 0.88, -0.22), steel))
+    }
+}
+
+// ---- where a ray lands
+
+const WALL: i32 = 0
+const CARPET: i32 = 1
+const CEILING: i32 = 2
+const THING: i32 = 3
+const SIGN: i32 = 4
+
+struct Hit {
+    t: f64
+    at: V
+    n: V
+    what: i32
+    color: V
+}
+
+impl Room {
+    fn cell(self, x: i32, z: i32) -> u8 {
+        if x < 0 or z < 0 or x >= self.wide or z >= self.deep {
+            return b'#'
+        }
+        return self.cells[usize.wrap(z * self.wide + x)]
+    }
+
+    /// The first surface from `o` towards `d`.
+    fn meet(self, o: V, d: V) -> Hit {
+        let far = 1.0e9
+        let ty = if d.y > 1.0e-9 { (HIGH - o.y) / d.y } else if d.y < -1.0e-9 { -o.y / d.y } else { far }
+        var best = Hit { t: ty, at: NONE, n: v(0.0, if d.y > 0.0 { -1.0 } else { 1.0 }, 0.0), what: if d.y > 0.0 { CEILING } else { CARPET }, color: NONE }
+
+        var x = cell_of(o.x)
+        var z = cell_of(o.z)
+        let sx = if d.x > 0.0 { 1 } else { -1 }
+        let sz = if d.z > 0.0 { 1 } else { -1 }
+        let gx = if d.x.abs() > 1.0e-9 { 1.0 / d.x.abs() } else { far }
+        let gz = if d.z.abs() > 1.0e-9 { 1.0 / d.z.abs() } else { far }
+        var tx = if d.x > 0.0 { (f64(x) + 1.0 - o.x) * gx } else { (o.x - f64(x)) * gx }
+        var tz = if d.z > 0.0 { (f64(z) + 1.0 - o.z) * gz } else { (o.z - f64(z)) * gz }
+        while tx.min(tz) < best.t {
+            let t = tx.min(tz)
+            let side = tx < tz
+            if side {
+                x += sx
+                tx += gx
+            } else {
+                z += sz
+                tz += gz
+            }
+            if self.cell(x, z) == b'#' {
+                best = Hit { t, at: NONE, n: if side { v(-f64(sx), 0.0, 0.0) } else { v(0.0, 0.0, -f64(sz)) }, what: WALL, color: NONE }
+                break
+            }
+        }
+
+        for b in self.blocks {
+            let near = enter(b, o, d, best.t)
+            if near.0 < best.t {
+                best = Hit { t: near.0, at: NONE, n: near.1, what: if b.sign and near.1.z != 0.0 { SIGN } else { THING }, color: b.color }
+            }
+        }
+        best.at = o + d * best.t
+        return best
+    }
+
+    fn clear(self, o: V, d: V, long: f64) -> bool {
+        return self.meet(o, d).t >= long - 1.0e-4
+    }
+
+    /// The sign's light at a place on its front or back.
+    fn sign_color(self, at: V) -> V {
+        let u = (at.x - SIGN_AT.x) / (2.0 * SIGN_WIDE) + 0.5
+        let tall = SIGN_WIDE * f64(self.sign.h) / f64(self.sign.w)
+        let w = 0.5 - (at.y - SIGN_AT.y) / (2.0 * tall)
+        if u < 0.0 or u > 1.0 or w < 0.0 or w > 1.0 {
+            return NONE
+        }
+        let across = if at.z > SIGN_AT.z { u } else { 1.0 - u }
+        // two tubes behind the glass, older at one end
+        let tubes = 0.90 + 0.10 * exp(-pow((w - 0.5) / 0.34, 4.0))
+        let ends = step(-0.05, 0.05, across) * step(1.07, 0.93, across)
+        return self.sign.color(across * f64(self.sign.w), w * f64(self.sign.h)) * (tubes * (0.80 + 0.20 * ends) * (1.0 - 0.07 * step(0.55, 1.0, across)))
+    }
+}
+
+/// How far to a block and which of its sides, or `far` if it's missed.
+fn enter(b: Block, o: V, d: V, far: f64) -> (f64, V) {
+    var t0 = 1.0e-6
+    var t1 = far
+    var n = NONE
+    let os = [o.x, o.y, o.z]
+    let ds = [d.x, d.y, d.z]
+    let lo = [b.low.x, b.low.y, b.low.z]
+    let hi = [b.high.x, b.high.y, b.high.z]
+    for i in 0usize..3 {
+        if ds[i].abs() < 1.0e-12 {
+            if os[i] < lo[i] or os[i] > hi[i] {
+                return (far, n)
+            }
+            continue
+        }
+        let a = (lo[i] - os[i]) / ds[i]
+        let c = (hi[i] - os[i]) / ds[i]
+        if a.min(c) > t0 {
+            t0 = a.min(c)
+            let s = if ds[i] > 0.0 { -1.0 } else { 1.0 }
+            n = v(if i == 0 { s } else { 0.0 }, if i == 1 { s } else { 0.0 }, if i == 2 { s } else { 0.0 })
+        }
+        t1 = t1.min(a.max(c))
+        if t0 > t1 {
+            return (far, NONE)
+        }
+    }
+    return if n == NONE { (far, n) } else { (t0, n) }
+}
+
+// ---- what it's made of
+
+/// A surface's colour, its bumps, and any light of its own.
+struct Skin {
+    color: V
+    n: V
+    glow: V
+}
+
+impl Room {
+    fn skin(self, l: Sheet, h: Hit, close: bool) -> Skin {
+        let p = h.at
+        if h.what == THING {
+            return Skin { color: h.color, n: h.n, glow: NONE }
+        }
+        if h.what == SIGN {
+            let lit = self.sign_color(p)
+            return Skin { color: if lit == NONE { v(0.42, 0.41, 0.38) } else { v(0.05, 0.05, 0.05) }, n: h.n, glow: lit }
+        }
+        // some rooms have been left longer than others
+        let left = step(0.46, 0.70, l.stain(p.x / 60.0 + 0.37, p.z / 60.0 + 0.11).x)
+        if h.what == WALL {
+            let u = if h.n.x > 0.5 { -p.z } else if h.n.x < -0.5 { p.z } else if h.n.z > 0.5 { p.x } else { -p.x }
+            let along = if h.n.x > 0.5 { v(0.0, 0.0, -1.0) } else if h.n.x < -0.5 { v(0.0, 0.0, 1.0) } else if h.n.z > 0.5 { v(1.0, 0.0, 0.0) } else { v(-1.0, 0.0, 0.0) }
+            if p.y < 0.092 {
+                // skirting
+                var wood = l.color(1282.0 + part(u) * 252.0, 551.0 - p.y / 0.092 * 38.0)
+                wood = wood.tint(lerp(WHITE, v(0.66, 0.58, 0.44), step(0.35, 0.75, l.stain((p.x + p.z) / 5.0, p.y / 5.0).y)))
+                return Skin { color: wood * (0.45 + 0.55 * step(0.0, 0.02, p.y)), n: h.n, glow: NONE }
+            }
+            var color = l.surface(0.0, 0.0, u, -p.y)
+            if not close {
+                return Skin { color: color.tint(v(0.93, 0.89, 0.80)), n: h.n, glow: NONE }
+            }
+            let b = l.bump(1.0, 0.0, u, -p.y)
+            let plane = (if h.n.x.abs() > 0.5 { p.x + h.n.x * 3.0 } else { p.z + 31.0 + h.n.z * 3.0 } + 0.5).floor()
+            let big = l.stain(u / 12.0, -p.y / 12.0 + hash(plane, 1.0))
+            let mid = l.stain(u / 5.0, -p.y / 5.0 + hash(plane, 2.0))
+            let run = l.stain(u / 6.0, -p.y / 9.0 + hash(plane, 3.0))
+            let seam = part(u).min(1.0 - part(u))
+            color = color * (1.0 + 0.055 * (hash(u.floor(), plane) - 0.5))
+            color = color * (1.0 - 0.22 * step(0.006, 0.0, seam))
+            color = color.tint(lerp(WHITE, v(0.80, 0.71, 0.52), step(0.42, 0.85, big.x) * (0.18 + 0.57 * left)))
+            color = color.tint(lerp(WHITE, v(0.76, 0.64, 0.44), step(0.60, 0.80, mid.y * 0.55 + big.y * 0.55) * (0.02 + 0.53 * left)))
+            let reach = 2.0 * step(0.50, 0.80, big.x) * left + 0.05
+            let wet = step(0.52, 0.86, run.z) * step(reach, 0.0, HIGH - p.y) * step(0.42, 0.62, big.y)
+            color = color.tint(lerp(WHITE, v(0.62, 0.50, 0.33), wet * 0.8 * left))
+            let dirt = step(0.75, 0.0, p.y + 0.5 * mid.x - 0.15) * (0.35 + 0.65 * mid.y)
+            color = color.tint(lerp(WHITE, v(0.64, 0.55, 0.40), dirt * (0.45 + 0.45 * left)))
+            color = color * (1.0 - 0.35 * exp(-(p.y - 0.09) * 26.0))
+            return Skin { color, n: (h.n * b.z.max(0.2) + along * (b.x * 0.8) + v(0.0, b.y * 0.8, 0.0)).unit(), glow: NONE }
+        }
+        if h.what == CARPET {
+            var color = l.surface(2.0, 0.0, p.x, p.z).tint(v(0.86, 0.84, 0.86))
+            if not close {
+                return Skin { color: color * 0.95, n: h.n, glow: NONE }
+            }
+            let b = l.bump(3.0, 0.0, p.x, p.z)
+            let big = l.stain(p.x / 20.0, p.z / 20.0)
+            let mid = l.stain(p.z / 6.0, p.x / 6.0)
+            color = color * (0.86 + 0.28 * big.x)
+            color = color.tint(lerp(WHITE, v(0.78, 0.71, 0.58), step(0.45, 0.95, mid.y) * (0.20 + 0.5 * left)))
+            let damp = step(0.65, 0.80, big.y * 0.72 + mid.x * 0.30 + 0.10 * left - 0.06)
+            color = color.tint(lerp(WHITE, v(0.52, 0.47, 0.40), damp * 0.62))
+            return Skin { color, n: v(b.x * 0.9, b.z.max(0.3), b.y * 0.9).unit(), glow: NONE }
+        }
+        // the ceiling: a lamp in the west half of its block, or tiles, some of them turned around
+        let c = self.cell(cell_of(p.x), cell_of(p.z))
+        let fx = part(p.x)
+        let fz = part(p.z)
+        if (c == b'o' or c == b'x') and fx < 0.5 {
+            let frame = fx < 0.034 or fx > 0.466 or fz < 0.034 or fz > 0.966
+            let color = l.color(1024.0 + fx * 480.0, 512.0 + fz * 480.0)
+            if frame {
+                return Skin { color: v(0.55, 0.53, 0.46), n: h.n, glow: NONE }
+            }
+            return Skin { color: color * 0.55, n: h.n, glow: if c == b'o' { lerp(color, WHITE, 0.5) } else { NONE } }
+        }
+        let tile = (f64(cell_of(p.x * 2.0)), p.z.floor())
+        let r = hash(tile.0, tile.1)
+        var qx = p.x
+        var qz = p.z
+        if part(r * 7.0) < 0.5 {
+            qx = tile.0 * 0.5 + 0.5 - (p.x - tile.0 * 0.5)
+            qz = tile.1 + 1.0 - (p.z - tile.1)
+        }
+        qx += 0.5 * (part(r * 31.0) * 2.0).floor()
+        var color = l.surface(0.0, 1.0, qx, qz)
+        if not close {
+            return Skin { color: color.tint(v(0.93, 0.89, 0.80)), n: h.n, glow: NONE }
+        }
+        let b = l.bump(1.0, 1.0, qx, qz)
+        let bar_x = 0.25 - 0.5 * (part(p.x * 2.0) - 0.5).abs()
+        let bar_z = 0.5 - (fz - 0.5).abs()
+        let metal = bar_x < 0.0158 or bar_z < 0.0158
+        color = if metal { v(0.62, 0.58, 0.45) } else { color * (1.0 + 0.13 * (r - 0.6)) }
+        let big = l.stain(p.x / 15.0 + 0.3, p.z / 15.0 + 0.3)
+        let mid = l.stain(p.x / 4.0, p.z / 4.0)
+        color = color.tint(lerp(WHITE, v(0.90, 0.84, 0.70), step(0.35, 0.8, big.x)))
+        let level = big.y * 0.74 + mid.y * 0.28 + 0.16 * (hash(tile.0 + 5.0, tile.1 + 5.0) - 0.5) + 0.17 * left - 0.855
+        let wet = step(-0.012, 0.012, level)
+        let rim = wet * exp(-level.max(0.0) * 34.0)
+        let again = step(0.045, 0.060, level) * exp(-(level - 0.060).max(0.0) * 40.0)
+        let brown = (0.24 * wet + 0.62 * rim + 0.34 * again) * (if metal { 0.25 } else { 1.0 })
+        color = color.tint(lerp(WHITE, v(0.66, 0.47, 0.25), brown))
+        // a tile never hangs quite straight
+        let hang = v((hash(tile.0 + 11.0, tile.1) - 0.5) * 0.05, 0.0, (hash(tile.0 + 23.0, tile.1) - 0.5) * 0.05)
+        return Skin { color, n: (v(b.x * 0.7, -b.z.max(0.3), b.y * 0.7) + hang).unit(), glow: NONE }
+    }
+
+    /// Tries 48 lines from each block of floor to each light. Few lamps are seen from any one place, so this is what keeps
+    /// `direct` from spending its paths on walls.
+    fn look(self) -> List<f64> {
+        let n = self.lamps.len()
+        var out: List<List<f64>> = []
+        for _ in 0usize..self.cells.len() {
+            out.push([0.0; n])
+        }
+        parallel for c in 0usize..self.cells.len() {
+            var r = Random.new(u64(c) + 101)
+            let x = f64(i32.wrap(c) % self.wide)
+            let z = f64(i32.wrap(c) / self.wide)
+            for i in 0usize..n {
+                let l = self.lamps[i]
+                var hits = 0
+                for _ in 0..48 {
+                    if self.cells[c] == b'#' {
+                        break
+                    }
+                    let p = v(x + r.float(), r.float() * HIGH, z + r.float())
+                    let to = l.at + l.u * r.float() + l.w * r.float() - p
+                    let d = to.dot(to).sqrt()
+                    if to.dot(l.n) < 0.0 and self.clear(p, to * (1.0 / d), d) {
+                        hits += 1
+                    }
+                }
+                out[c][i] = f64(hits) / 48.0
+            }
+        }
+        var all: List<f64> = []
+        for row in out {
+            all.extend(row)
+        }
+        return all
+    }
+
+    /// What reaches a place straight from one of the lights, picked by how much it likely gives.
+    fn direct(self, p: V, n: V, face: V, r: mut Random) -> V {
+        var weights = [0.0; 48]
+        let block = usize.wrap(cell_of(p.z).max(0).min(self.deep - 1) * self.wide + cell_of(p.x).max(0).min(self.wide - 1)) * self.lamps.len()
+        var sum = 0.0
+        for (i, l) in self.lamps.enumerate() {
+            let middle = l.at + l.u * 0.5 + l.w * 0.5
+            let to = middle - p
+            let d2 = to.dot(to)
+            // one behind the surface, or that shines the other way, gives nothing
+            let side = (p - l.at).dot(l.n)
+            if side <= 0.0 {
+                continue
+            }
+            let g = l.glow
+            weights[i] = l.area * (g.x + g.y + g.z) * (if l.face > 0 { 0.4 } else { 1.0 }) / (d2 + 0.6) * (0.015 + self.seen[block + i])
+            sum += weights[i]
+        }
+        if sum <= 0.0 {
+            return NONE
+        }
+        var roll = r.float() * sum
+        var chosen: usize = 0
+        for i in 0usize..self.lamps.len() {
+            if weights[i] > 0.0 {
+                chosen = i
+                roll -= weights[i]
+                if roll <= 0.0 {
+                    break
+                }
+            }
+        }
+        let l = self.lamps[chosen]
+        let q = l.at + l.u * r.float() + l.w * r.float()
+        let to = q - p
+        let d2 = to.dot(to)
+        let d = d2.sqrt()
+        let dir = to * (1.0 / d)
+        let here = dir.dot(n)
+        let there = -dir.dot(l.n)
+        if here <= 0.0 or there <= 0.0 or dir.dot(face) <= 0.0 {
+            return NONE
+        }
+        if not self.clear(p, dir, d) {
+            return NONE
+        }
+        let glow = if l.face == 0 { l.glow } else { self.sign_color(q).tint(l.glow) }
+        return glow * (here * there / (d2 + 0.004) * l.area * sum / weights[chosen] / PI)
+    }
+
+    /// The light along one path.
+    fn path(self, from: V, toward: V, r: mut Random) -> V {
+        var o = from
+        var d = toward
+        var got = NONE
+        var kept = WHITE
+        for bounce in 0..7 {
+            let h = self.meet(o, d)
+            let s = self.skin(self.level, h, bounce == 0)
+            if bounce == 0 and s.glow != NONE {
+                // seen straight on: the sign as drawn, and a lamp as bright as it gets
+                return if h.what == SIGN { shown(s.glow) } else { s.glow * 6.0 }
+            }
+            let p = h.at + h.n * 1.0e-4
+            got = got + self.direct(p, s.n, h.n, mut r).tint(s.color).tint(kept)
+            kept = kept.tint(s.color)
+            let most = kept.x.max(kept.y).max(kept.z)
+            if bounce > 1 {
+                if r.float() > most {
+                    break
+                }
+                kept = kept * (1.0 / most)
+            }
+            o = p
+            d = scatter(s.n, h.n, mut r)
+        }
+        return got
+    }
+}
+
+/// The sign's own colour, as the light that `finish` turns back into it, a little brighter.
+fn shown(c: V) -> V {
+    return v(back(c.x), back(c.y), back(c.z))
+}
+
+fn back(x: f64) -> f64 {
+    return -log(1.0 - (x * 1.02).min(0.955)) / EXPOSURE
+}
+
+/// A way off a rough surface, by how much light goes each way.
+fn scatter(n: V, face: V, r: mut Random) -> V {
+    let a = 2.0 * PI * r.float()
+    let z = 1.0 - 2.0 * r.float()
+    let s = (1.0 - z * z).max(0.0).sqrt()
+    let d = (n * 1.0001 + v(s * cos(a), s * sin(a), z)).unit()
+    let below = d.dot(face)
+    return if below > 0.0 { d } else { d - face * (2.0 * below) }
+}
+
+// ---- the picture
+
+const EXPOSURE: f64 = 1.45
+
+pub struct View {
+    pub width: usize
+    pub height: usize
+    /// How much is in view from side to side, in degrees.
+    pub wide: f64
+    /// How far down the picture eye height is, from 0 to 1.
+    pub horizon: f64
+    pub eye: V
+    pub paths: i32
+}
+
+/// Every pixel's light, from the top left.
+pub fn trace(m: Room, w: View) -> List<V> {
+    let half = f64.nearest(w.width) / 2.0
+    let long = half / tan(w.wide * PI / 360.0)
+    let level = f64.nearest(w.height) * w.horizon
+    var rows: List<List<V>> = []
+    for _ in 0usize..w.height {
+        rows.push([])
+    }
+    parallel for y in 0usize..w.height {
+        var r = Random.new(u64(y) * 7919 + 17)
+        var row: List<V> = []
+        for x in 0usize..w.width {
+            var sum = NONE
+            for _ in 0..w.paths {
+                let px = f64.nearest(x) + r.float()
+                let py = f64.nearest(y) + r.float()
+                let one = m.path(w.eye, v((px - half) / long, (level - py) / long, -1.0).unit(), mut r)
+                // a stray path that found far too much light would leave a white dot
+                let most = one.x.max(one.y).max(one.z)
+                sum = sum + (if most > 12.0 { one * (12.0 / most) } else { one })
+            }
+            row.push(sum * (1.0 / f64(w.paths)))
+        }
+        rows[y] = row
+    }
+    var all: List<V> = []
+    for row in rows {
+        all.extend(row)
+    }
+    return all
+}
+
+fn soften(px: List<V>, w: usize, h: usize, spread: f64) -> List<V> {
+    let reach = i64.saturate(spread * 3.0) + 1
+    var weights: List<f64> = []
+    var sum = 0.0
+    for i in -reach..reach + 1 {
+        let k = f64.nearest(i) / spread
+        weights.push(exp(-0.5 * k * k))
+        sum += weights[weights.len() - 1]
+    }
+    var out = px.copy()
+    for pass in 0..2 {
+        let from = out.copy()
+        parallel for o in 0usize..out.len() {
+            let x = i64.wrap(o % w)
+            let y = i64.wrap(o / w)
+            var c = NONE
+            for (i, k) in weights.enumerate() {
+                let off = i64.wrap(i) - reach
+                let ax = (if pass == 0 { x + off } else { x }).max(0).min(i64.wrap(w) - 1)
+                let ay = (if pass == 0 { y } else { y + off }).max(0).min(i64.wrap(h) - 1)
+                c = c + from[usize.wrap(ay) * w + usize.wrap(ax)] * k
+            }
+            out[o] = c * (1.0 / sum)
+        }
+    }
+    return out
+}
+
+fn byte(x: f64, grain: f64) -> u8 {
+    let seen = pow(1.0 - exp(-x.max(0.0) * EXPOSURE), 1.0 / 2.4) * 1.055 - 0.055
+    return u8.wrap(i32.saturate((seen + grain).max(0.0).min(1.0) * 255.0 + 0.5))
+}
+
+/// Light to a picture: a lens's glow around what's bright, the curve level.glsl has, and a little grain.
+pub fn finish(px: List<V>, w: View) -> Image {
+    let bright = px.map(|c| c * step(0.55, 1.6, c.x.max(c.y).max(c.z)))
+    let size = f64.nearest(w.width)
+    let near = soften(bright, w.width, w.height, size / 260.0)
+    let far = soften(bright, w.width, w.height, size / 42.0)
+    var im = Image.new(w.width, w.height, Kind.Rgb, Color.gray(0))
+    var r = Random.new(3)
+    for i in 0usize..px.len() {
+        let c = px[i] + near[i] * 0.05 + far[i] * 0.045
+        let grain = r.normal(0.0, 0.008)
+
+        im.pixels[i * 3] = byte(c.x, grain)
+        im.pixels[i * 3 + 1] = byte(c.y, grain)
+        im.pixels[i * 3 + 2] = byte(c.z, grain)
+    }
+    return im
+}
