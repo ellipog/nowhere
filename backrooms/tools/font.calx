@@ -97,7 +97,7 @@ fn main() ! Error {
             px.push(255)
         }
     }
-    let dir = "camcorder/assets/camcorder/textures/effect"
+    let dir = "pack/assets/camcorder/textures/effect"
     try make_dir_all(dir)
     let im = Image.from_pixels(w, h, Kind.Rgba, px)
     try im.save("{dir}/font.png")

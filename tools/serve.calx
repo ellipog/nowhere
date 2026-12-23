@@ -1,0 +1,45 @@
+// Builds the pack and the plugin, and runs a test server with them in run/test, on 127.0.0.1:25996.
+//
+//   calx run --release tools/serve.calx            everything
+//   calx run --release tools/serve.calx -- build   only builds, into run/plugin
+//
+// CALCITE names another server program than the one tools/setup.calx got.
+
+import std.env.{args, os, variable}
+import std.fs.{absolute, copy, exists, is_file, make_dir_all, write_text}
+import std.process.{Command}
+
+const PROPERTIES: str = "server-ip=127.0.0.1\nserver-port=25996\nonline-mode=false\nenable-rcon=true\nrcon.port=25997\nrcon.password=nowhere\ngamemode=creative\nmotd=Nowhere test server\n"
+
+fn main() ! Error {
+    let given = args()
+    let root = try absolute(".")
+    if not is_file("{root}/plugin/plugin.toml") {
+        fail "run this from the repo's folder"
+    }
+    let ending = if os() == "windows" { ".exe" } else { "" }
+    let server = variable("CALCITE") ?? "{root}/run/server/calcite/calcite{ending}"
+    if not is_file(server.copy()) or not exists("{root}/run/sdk") {
+        fail "there's no server or SDK in run/, run tools/setup.calx first"
+    }
+
+    try Command.new("calx").args(["run", "--release", "tools/package.calx"]).dir("{root}/backrooms").run()
+    try make_dir_all("{root}/run/plugin")
+    let wasm = "{root}/run/plugin/nowhere.wasm"
+    try Command.new("calx").args(["build", "--target", "wasm32", "--release", "nowhere.calx", "-o", wasm.copy()]).dir("{root}/plugin").run()
+    try copy("{root}/plugin/plugin.toml", "{root}/run/plugin/nowhere.toml")
+    println("the plugin is in run/plugin")
+    if given.contains("build") {
+        return
+    }
+
+    let world = "{root}/run/test"
+    try make_dir_all("{world}/plugins")
+    for name in ["nowhere.wasm", "nowhere.toml"] {
+        try copy("{root}/run/plugin/{name}", "{world}/plugins/{name}")
+    }
+    if not exists("{world}/server.properties") {
+        try write_text("{world}/server.properties", PROPERTIES)
+    }
+    _ = try Command.new(server).dir(world).status()
+}

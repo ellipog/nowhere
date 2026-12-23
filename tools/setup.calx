@@ -1,0 +1,88 @@
+// Puts a Calcite nightly and the plugin SDK of the same build in run/, which the plugin is built and tried with.
+//
+//   calx run --release tools/setup.calx                         the newest nightly
+//   calx run --release tools/setup.calx -- nightly-2026-12-24   that one
+
+import std.bytes.{hex}
+import std.env.{args, native_arch, os}
+import std.fs.{absolute, exists, is_file, make_dir_all, remove_dir_all, write}
+import std.hash.{sha256}
+import std.http
+import std.http.{Header}
+import std.json
+import std.path.{parent_dir}
+import std.tar.{Kind, Tar}
+import std.zip.{Zip}
+
+const REPO: str = "ellipog/calcite"
+const MOST: usize = 1 << 30
+
+/// What's at an address, or why it can't be had.
+fn body(url: String) -> List<u8> ! Error {
+    let me = Header { name: "User-Agent", value: "nowhere-setup" }
+    var request = http.get(url.copy(), [me], 600000, MOST)
+    let r = try request.wait()
+    if r.status != 200 {
+        fail "{url} answered {r.status}"
+    }
+    return r.body
+}
+
+fn text(url: String) -> String ! Error {
+    let got = String.from_utf8(try body(url.copy())) else fail "{url} isn't text"
+    return got
+}
+
+fn newest() -> String ! Error {
+    let all = try json.parse(try text("https://api.github.com/repos/{REPO}/releases?per_page=1"))
+    let tag = (all.pointer("/0/tag_name") ?? json.Json.Null).as_str() else fail "{REPO} has no release"
+    return tag
+}
+
+fn main() ! Error {
+    let given = args()
+    let root = try absolute(".")
+    if not is_file("{root}/plugin/plugin.toml") {
+        fail "run this from the repo's folder"
+    }
+    let tag = if given.len() > 0 { given[0].copy() } else { try newest() }
+    let machine = if native_arch() == "aarch64" { "arm64" } else { "x64" }
+    let ending = if os() == "windows" { "zip" } else { "tar.gz" }
+    let name = "calcite-{os()}-{machine}.{ending}"
+    let from = "https://github.com/{REPO}/releases/download/{tag}"
+
+    println("{tag}: {name}")
+    let sums = try text("{from}/SHA256SUMS")
+    let archive = try body("{from}/{name}")
+    if not sums.contains("{hex(sha256(archive))}  {name}") {
+        fail "{name} isn't the file its release lists, try again"
+    }
+    try make_dir_all("{root}/run/server")
+    if ending == "zip" {
+        try (try Zip.open(archive)).extract("{root}/run/server")
+    } else {
+        try (try Tar.open(archive)).extract("{root}/run/server")
+    }
+
+    println("{tag}: the plugin SDK")
+    let source = try Tar.open(try body("https://codeload.github.com/{REPO}/tar.gz/refs/tags/{tag}"))
+    let sdk = "{root}/run/sdk"
+    if exists(sdk.copy()) {
+        try remove_dir_all(sdk.copy())
+    }
+    var files = 0
+    for (i, e) in source.entries().enumerate() {
+        let (_, path) = e.name.split_once("/plugins/sdk/") else continue
+        if e.kind != Kind.File {
+            continue
+        }
+        let to = "{sdk}/{path}"
+        try make_dir_all(parent_dir(to.copy()) ?? sdk.copy())
+        try write(to, source.read(i))
+        files += 1
+    }
+    if files == 0 {
+        fail "{tag} has no plugins/sdk"
+    }
+    println("done, in run/")
+}

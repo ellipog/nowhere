@@ -1,6 +1,6 @@
-// The floor plan. It repeats every N blocks in both directions, so the map has no edge.
+// The floor plan. It repeats every N blocks in both directions, so the level has no edge.
 //
-// The map, the lighting and the shader all read the same plan.
+// The plugin, the lighting and the shader all read the same plan.
 
 import std.random.{Random}
 

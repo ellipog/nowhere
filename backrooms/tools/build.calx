@@ -527,7 +527,7 @@ fn main() ! Error {
     let l = make(SEED)
     try models()
     try plugin(l)
-    try write_text("{ROOT}/map/plan.txt", draw(l))
+    try write_text("{ROOT}/plan.txt", draw(l))
     if args().contains("models") {
         return
     }

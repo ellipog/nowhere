@@ -2,33 +2,28 @@
 
 ## How it works
 
-- **Light.** `tools/bake.calx` works out the light for the rooms in `tools/level.calx` and puts it in `pack/assets/backrooms/textures/block/level.png`. `terrain.fsh` and `level.glsl` look it up by world position: x and z modulo 60, floor at y 64. Move the rooms or change a wall and the light is wrong until `build.calx` has run and the map is built again.
-- **Blocks.** Walls and ceilings are mushroom stem states, the carpet is yellow wool, chairs are campfire states, fallen tiles and cables are iron trapdoor states, and lit lamps are froglights. With the pack on, these look like the Backrooms in every world.
-- **Plain eyes.** `pack/assets/minecraft/post_effect/end_of_frame.json` is the lamp glow. The game runs `minecraft:end_of_frame` every frame by itself, so no command is needed.
-- **Camcorder.** The effect is `camcorder:camcorder`. The map's data pack turns it on with `/posteffect add` while the item is held, and off with `/posteffect remove`. `camcorder/assets/minecraft/post_effect/end_of_frame.json` is the same file, which makes `Camcorder.zip` always on. Keep the two the same.
-- **The item** is a `minecraft:trial_key` with `item_model="camcorder:camcorder"`.
-- **Endless rooms.** The 60x60 level is placed 5 by 5 times, and `tick.mcfunction` moves a player 60 blocks back when they pass the edge.
-- **Sounds.** The hum, the tape and the far noises are started by the data pack. The loops fade at both ends and overlap.
+- **The level.** `tools/level.calx` makes one floor plan of 60 by 60 blocks, which repeats in every direction. `tools/build.calx` writes it to `plugin/level.bin` and `plugin/level.calx`, and the plugin's world generator fills the dimension from them.
+- **Light.** `tools/bake.calx` works out the light for the rooms and puts it in `pack/assets/backrooms/textures/block/level.png`. `terrain.fsh` and `level.glsl` look it up by world position: x and z modulo 60, floor at y 64. Move the rooms or change a wall and the light is wrong until `build.calx` has run.
+- **Blocks.** The level is built of the plugin's own blocks, `nowhere:*`. A client only knows vanilla's, so it's shown each as a vanilla state that hardly ever occurs: mushroom stems with odd faces, campfires with a signal fire but no flame, powered iron trapdoors that are closed, and a tripwire that's attached, disarmed and powered at once. The pack draws those and leaves every other state as it is. They're set in `blocks()` in `tools/build.calx`.
+- **The pack is only on in the level.** The plugin offers it when someone joins, so the client has the file, and takes it off again at once. It's put on as they slip and taken off as they leave.
+- **The camcorder.** `pack/assets/minecraft/post_effect/end_of_frame.json` is the lamp glow, the lens, the sensor and the tape. The game runs `minecraft:end_of_frame` every frame by itself, so it's on for as long as the pack is.
+- **The shaders.** `terrain.vsh` and `terrain.fsh` replace the game's own for all terrain, and draw everything but the level the way the game does. They include the game's shared shader files and contain none of its code.
+- **Sounds.** The plugin plays the hum, the tape, the lamps that flicker and the far noises. The loops fade at both ends and overlap.
+- **Size.** `tools/squeeze.calx` rounds off the grain in `level.png` before it's zipped, which halves it with no difference one can see. The file in `pack/` stays as it was made.
 
 ## What to look out for
 
 - In a fragment shader, take `dFdx` and `dFdy` before any `if`. Inside one they gave dark dashes on far ceilings.
+- The level is drawn only where neither `OIT` nor `OIT_ALPHA_ONLY` is defined, as it has nothing see-through.
 - `own` is a reserved word in Calx.
+- A mod that draws terrain with its own shaders, such as Sodium, probably won't use the ones in the pack. Not tested.
+- The dimension uses the Nether's dimension type and the void's biome, as Calcite can't make a world with a plugin's own yet.
 - The recordings are real ones, CC0, listed in `pack/CREDITS.md`. No Mojang sounds.
-- The log line `Unable to play unknown or empty soundEvent: minecraft:music.game` is harmless.
 
 ## Tested
 
-The pack: NVIDIA on Linux, with Vulkan and OpenGL. Not tested: AMD or Intel graphics, the game on Windows or macOS, and a server sending the pack.
-
-The build steps: Linux and Windows, which give the same pack. The test client has only run on Linux.
-
-## On a server
-
-`dist/Backrooms.zip` has everything a player needs, effects too. The server has to do what `map/datapack` does: place the same rooms at y 64, give the camcorder, run `/posteffect` for whoever holds it, and start the sounds. Send the pack as a player enters and remove it as they leave, since it changes the HUD, the menus and the blocks above everywhere.
-
-On Calcite, a plugin can host the pack with `publish_pack` (`docs/plugins/resource-packs.md`), run `/posteffect` with `command_run_console`, and would probably send the prompt itself as a raw packet.
+The pack: NVIDIA on Windows and Linux, with Vulkan and OpenGL. Not tested: AMD or Intel graphics, macOS.
 
 ## The test client
 
-`rig/` is a Fabric client that runs the scripts dropped in `rig/in/`: `shot`, `film`, `path`, `turn`, `tp` and others, all in `Rig.java`. Put the map in `rig/run/saves/` and start it with `gradlew runClient "-Pworld=The Backrooms"`. `tools/look.sh` takes the views in `tools/views.txt`. `rig/display.sh` and `rig/client.sh` run it on a hidden display, on Linux with sway.
+`rig/` is a Fabric client that runs the scripts dropped in `in/` in its game folder: `shot`, `film`, `path`, `turn`, `tp` and others, all in `Rig.java`. Start it on the test server with `gradlew runClient -Phidden "-Pjoin=127.0.0.1:25996"`. `-Phidden` keeps its window off the screen. `tools/look.sh` takes the views in `tools/views.txt`. On Linux, `rig/display.sh` and `rig/client.sh` run it on a hidden display with sway.
