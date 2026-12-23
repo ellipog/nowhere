@@ -1,0 +1,124 @@
+// Makes the level's texture smaller for the pack: drops what the shader doesn't read, rounds the grain to steps nobody can
+// see through the tape, and writes the PNG tighter than most programs do.
+
+module squeeze
+
+import std.image.{Image, Kind}
+import std.math.{log}
+import std.zlib.{Format, compress, crc32_range}
+
+const SIDE: usize = 2048
+/// How far apart the values are that a square may have, a square at a time, row by row. 1 keeps it as it is, as the light
+/// and the plan have to be.
+const STEPS: [u32; 16] = [6, 12, 6, 12, 6, 12, 4, 3, 1, 1, 1, 1, 1, 1, 1, 1]
+/// The wallpaper's bumps, of which only the green is read.
+const GREEN_ONLY: usize = 1
+
+/// The level's texture as a smaller PNG.
+pub fn squeeze(im: Image) -> List<u8> {
+    let whole = im.to(Kind.Rgb)
+    assert(whole.width() == SIDE and whole.height() == SIDE)
+    var px = whole.pixels.copy()
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            // what the shader finds the texture by
+            if x < 2 and y < 2 {
+                continue
+            }
+            let square = y / 512 * 4 + x / 512
+            let step = STEPS[square]
+            for c in 0..3usize {
+                let i = (y * SIDE + x) * 3 + c
+                if square == GREEN_ONLY and c != 1 {
+                    px[i] = 128
+                } else {
+                    px[i] = u8.wrap(((u32(px[i]) + step / 2) / step * step).min(255))
+                }
+            }
+        }
+    }
+    return png(px, SIDE, SIDE)
+}
+
+fn put(out: mut List<u8>, v: u32) {
+    for shift in [24u32, 16, 8, 0] {
+        out.push(u8.wrap(v >> shift))
+    }
+}
+
+fn chunk(out: mut List<u8>, kind: str, data: List<u8>) {
+    put(mut out, u32.wrap(data.len()))
+    let from = out.len()
+    out.extend(kind.to_bytes())
+    out.extend(data)
+    let sum = crc32_range(out, from, out.len())
+    put(mut out, sum)
+}
+
+fn guess(a: i32, b: i32, c: i32, kind: usize) -> i32 {
+    if kind == 0 {
+        return 0
+    } else if kind == 1 {
+        return a
+    } else if kind == 2 {
+        return b
+    } else if kind == 3 {
+        return (a + b) / 2
+    }
+    let (pa, pb, pc) = ((b - c).abs(), (a - c).abs(), (a + b - 2 * c).abs())
+    return if pa <= pb and pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+/// The bits these bytes would take with a code of their own.
+fn bits(bytes: List<u8>) -> f64 {
+    var count: List<u32> = []
+    for _ in 0..256 {
+        count.push(0)
+    }
+    for b in bytes {
+        count[usize(b)] += 1
+    }
+    let all = f64.nearest(bytes.len())
+    var sum = 0.0
+    for n in count {
+        if n > 0 {
+            sum -= f64(n) * log(f64(n) / all) / log(2.0)
+        }
+    }
+    return sum
+}
+
+/// Each row with the filter that leaves the fewest bits, not the smallest numbers, which is what most programs go by.
+fn png(px: List<u8>, width: usize, height: usize) -> List<u8> {
+    let row = width * 3
+    var raw: List<u8> = []
+    for y in 0..height {
+        var best: List<u8> = []
+        var least = 1.0e18
+        for kind in 0..5usize {
+            var got: List<u8> = [u8.wrap(kind)]
+            for i in 0..row {
+                let at = y * row + i
+                let a = if i >= 3 { i32(px[at - 3]) } else { 0 }
+                let b = if y > 0 { i32(px[at - row]) } else { 0 }
+                let c = if i >= 3 and y > 0 { i32(px[at - row - 3]) } else { 0 }
+                got.push(u8.wrap(i32(px[at]) - guess(a, b, c, kind)))
+            }
+            let cost = bits(got)
+            if cost < least {
+                least = cost
+                best = got
+            }
+        }
+        raw.extend(best)
+    }
+    var out: List<u8> = [137, 80, 78, 71, 13, 10, 26, 10]
+    var head: List<u8> = []
+    put(mut head, u32.wrap(width))
+    put(mut head, u32.wrap(height))
+    head.extend([8u8, 2, 0, 0, 0])
+    chunk(mut out, "IHDR", head)
+    chunk(mut out, "IDAT", compress(raw, Format.Zlib, 9))
+    chunk(mut out, "IEND", [])
+    return out
+}

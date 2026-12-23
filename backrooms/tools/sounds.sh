@@ -1,18 +1,19 @@
 #!/bin/bash
-# Cuts and mixes the packs' sounds from recordings downloaded from Freesound (all CC0, listed in CREDITS.md).
+# Cuts and mixes the pack's sounds from recordings downloaded from Freesound (all CC0, listed in pack/CREDITS.md).
 #
 # The recordings are in source/recordings/.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$root/build/cut
-room=$root/pack/assets/backrooms/sounds
-tape=$root/camcorder/assets/camcorder/sounds
+room=$root/pack/assets/nowhere/sounds
 src=$root/source/recordings
-mkdir -p "$work" "$room" "$tape"
+mkdir -p "$work" "$room"
 ff() { ffmpeg -v error -y "$@"; }
 sum() { awk "BEGIN { print $1 }"; }
 ogg="-c:a libvorbis -q:a 5 -ar 44100 -map_metadata -1"
+# The loops are long, quiet and dull, so they need far less.
+loop="-c:a libvorbis -q:a 1 -map_metadata -1"
 
 # ---- the hum of the lamps: a long wide loop, with 2 s at each end to fade over the next one
 level() { ffmpeg -hide_banner -i "$1" -af volumedetect -f null - 2>&1 | grep -o 'mean_volume: [-0-9.]*' | cut -d' ' -f2; }
@@ -26,11 +27,11 @@ strip "$src/454098_612689.mp3" 3 64 "highpass=f=90,lowpass=f=8000" -41 "$work/c.
 strip "$src/454098_612689.mp3" 15 64 "highpass=f=90,lowpass=f=8000" -41 "$work/d.wav"
 ff -i "$work/a.wav" -i "$work/b.wav" -i "$work/c.wav" -i "$work/d.wav" -filter_complex \
    "[0][2]amix=inputs=2:normalize=0[l];[1][3]amix=inputs=2:normalize=0[r];[l][r]join=inputs=2:channel_layout=stereo,afade=t=in:d=4:curve=qsin,afade=t=out:st=60:d=4:curve=qsin" \
-   $ogg "$room/hum.ogg"
+   $loop -ar 24000 "$room/hum.ogg"
 
 # ---- a lamp that's going: hum with pops
 strip "$src/871465_9839964.mp3" 3 14 "highpass=f=90,equalizer=f=3000:t=o:w=2:g=-8,lowpass=f=3200,aecho=0.8:0.5:23|41|67:0.35|0.25|0.15" -28 "$work/e.wav"
-ff -i "$work/e.wav" -af "afade=t=in:d=2:curve=qsin,afade=t=out:st=12:d=2:curve=qsin" -t 14 -ac 1 $ogg "$room/buzz.ogg"
+ff -i "$work/e.wav" -af "afade=t=in:d=2:curve=qsin,afade=t=out:st=12:d=2:curve=qsin" -t 14 -ac 1 $loop -ar 16000 "$room/buzz.ogg"
 
 # ---- steps on carpet, a little damp
 peak() { ffmpeg -hide_banner -i "$1" -af volumedetect -f null - 2>&1 | grep -o 'max_volume: [-0-9.]*' | cut -d' ' -f2; }
@@ -59,10 +60,5 @@ far "$src/457742_4574070.mp3" 0.25 2.1 "highpass=f=35,lowpass=f=600" thud
 
 # ---- the camcorder's motor
 strip "$src/447887_1637116.mp3" 48.5 24 "highpass=f=180,lowpass=f=4200" -53 "$work/t.wav"
-ff -i "$work/t.wav" -af "afade=t=in:d=2:curve=qsin,afade=t=out:st=22:d=2:curve=qsin" -ac 2 $ogg "$tape/tape.ogg"
-# its mechanism as it starts, and as it stops
-ff -ss 44.55 -t 1.55 -i "$src/447887_1637116.mp3" -af "aformat=channel_layouts=mono,highpass=f=180,afade=t=in:d=0.02,afade=t=out:st=1.45:d=0.1" -ar 44100 "$work/up.wav"
-ff -i "$work/up.wav" -af "volume=$(sum "-21 - ($(peak "$work/up.wav"))")dB" -ac 2 $ogg "$tape/up.ogg"
-ff -ss 77.45 -t 0.95 -i "$src/447887_1637116.mp3" -af "aformat=channel_layouts=mono,highpass=f=180,afade=t=in:d=0.15,afade=t=out:st=0.87:d=0.08" -ar 44100 "$work/down.wav"
-ff -i "$work/down.wav" -af "volume=$(sum "-25 - ($(peak "$work/down.wav"))")dB" -ac 2 $ogg "$tape/down.ogg"
-ls -la "$room" "$tape"
+ff -i "$work/t.wav" -af "afade=t=in:d=2:curve=qsin,afade=t=out:st=22:d=2:curve=qsin" -ac 2 $loop -ar 16000 "$room/tape.ogg"
+ls -la "$room"

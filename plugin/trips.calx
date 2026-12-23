@@ -3,7 +3,7 @@ module trips
 
 import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_SURVIVAL, GlobalCtx, Location, Player, REGISTRY_DAMAGE_TYPE, REGISTRY_SOUND_EVENT, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, RegistryEntry, Uuid, Vec3, World}
 import calcite.attrs.{Owner, on, save, session, task}
-import calcite.kit.{Event, Place, TaskOn, Text, from_bytes, log, str_field, to_bytes}
+import calcite.kit.{Event, Place, TaskOn, Text, from_bytes, str_field, to_bytes}
 import config.{Admin, Config}
 import level.{BUZZING, N}
 import marks.{touches}
@@ -344,12 +344,10 @@ pub fn hurt(ctx: RegionCtx, e: Event) ! AbiError {
     let raw: u64? = e.get("entity")
     let body = Entity { raw: raw ?? 0 }
     let who = try ctx.entity_snapshot(body)
-    try log(ctx, 2, "hurt {raw ?? 1} {who.uuid_most} {who.uuid_least} {who.flags}")
     let ok(p) = ctx.player_by_uuid(Uuid { most: who.uuid_most, least: who.uuid_least }) else return
     let source: u64? = e.get("source")
     let stuck = source == some((try ctx.id_resolve(REGISTRY_DAMAGE_TYPE, String("minecraft:in_wall"))).raw)
     let amount: f32? = e.get("amount")
-    try log(ctx, 2, "hurt {source ?? 1} {stuck} {e.fields}")
     let cfg = try Config.get(ctx)
     if try is_inside(ctx, p) {
         if stuck {
