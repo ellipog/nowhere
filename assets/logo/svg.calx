@@ -1,0 +1,160 @@
+// Draws this folder's SVGs: filled paths of M, L, H, V, Q, C and Z, in absolute coordinates, on a view box.
+
+import std.fs.{read_text}
+import std.image.{Color, Image, Kind}
+import std.regex.{Match, Regex}
+
+struct Edge {
+    ax: f64
+    ay: f64
+    bx: f64
+    by: f64
+}
+
+fn next(tokens: List<Match>, i: mut usize) -> f64 {
+    i += 1
+    return f64.parse(tokens[i - 1].text) ?? 0.0
+}
+
+/// The lines a path's outline is made of, with its curves cut into 24.
+fn outline(d: String) -> List<Edge> {
+    var re = Regex.new(#"[MLHVQCZ]|-?\d*\.?\d+"#)!
+    let tokens = re.find_all(d)
+    var out: List<Edge> = []
+    var x = 0.0
+    var y = 0.0
+    var sx = 0.0
+    var sy = 0.0
+    var i: usize = 0
+    var op: u8 = 0
+    while i < tokens.len() {
+        let c = tokens[i].text.byte_at(0)
+        if c >= b'A' and c <= b'Z' {
+            op = c
+            i += 1
+        }
+        let (px, py) = (x, y)
+        if op == b'M' {
+            x = next(tokens, mut i)
+            y = next(tokens, mut i)
+            sx = x
+            sy = y
+            continue
+        }
+        if op == b'Q' or op == b'C' {
+            let ax = next(tokens, mut i)
+            let ay = next(tokens, mut i)
+            let bx = if op == b'C' { next(tokens, mut i) } else { ax }
+            let by = if op == b'C' { next(tokens, mut i) } else { ay }
+            x = next(tokens, mut i)
+            y = next(tokens, mut i)
+            var (lx, ly) = (px, py)
+            for k in 1..25 {
+                let t = f64(k) / 24.0
+                let u = 1.0 - t
+                var qx = u * u * px + 2.0 * u * t * ax + t * t * x
+                var qy = u * u * py + 2.0 * u * t * ay + t * t * y
+                if op == b'C' {
+                    qx = u * u * u * px + 3.0 * u * u * t * ax + 3.0 * u * t * t * bx + t * t * t * x
+                    qy = u * u * u * py + 3.0 * u * u * t * ay + 3.0 * u * t * t * by + t * t * t * y
+                }
+                out.push(Edge { ax: lx, ay: ly, bx: qx, by: qy })
+                lx = qx
+                ly = qy
+            }
+            continue
+        }
+        if op == b'L' {
+            x = next(tokens, mut i)
+            y = next(tokens, mut i)
+        } else if op == b'H' {
+            x = next(tokens, mut i)
+        } else if op == b'V' {
+            y = next(tokens, mut i)
+        } else {
+            x = sx
+            y = sy
+        }
+        out.push(Edge { ax: px, ay: py, bx: x, by: y })
+    }
+    return out
+}
+
+fn attribute(attrs: String, name: str) -> String? {
+    var re = Regex.new("(?:^|\\s){name}=\"([^\"]*)\"")!
+    let c = re.captures(attrs) else {
+        return none
+    }
+    return c.get(1)
+}
+
+/// How much of each pixel the outline covers, by its winding: 8 lines a pixel, each exact along its length.
+fn cover(edges: List<Edge>, w: usize, h: usize, scale: f64, ox: f64, oy: f64) -> List<f64> {
+    var out: List<f64> = [0.0; w * h]
+    let across = f64.nearest(w)
+    for line in 0usize..h * 8 {
+        let y = (f64.nearest(line) + 0.5) / 8.0
+        var hits: List<(f64, i32)> = []
+        for e in edges {
+            let ay = (e.ay - oy) * scale
+            let by = (e.by - oy) * scale
+            if ay.min(by) <= y and y < ay.max(by) {
+                hits.push((((e.ax - ox) + (y - ay) / (by - ay) * (e.bx - e.ax)) * scale, if by > ay { 1 } else { -1 }))
+            }
+        }
+        hits.sort_by(|a, b| a.0.total_cmp(b.0))
+        var wind = 0
+        for (i, hit) in hits.enumerate() {
+            wind += hit.1
+            if wind == 0 or i + 1 == hits.len() {
+                continue
+            }
+            let from = hit.0.max(0.0).min(across)
+            let to = hits[i + 1].0.max(0.0).min(across)
+            var x = usize.wrap(i64.saturate(from))
+            while x < w and f64.nearest(x) < to {
+                let left = f64.nearest(x)
+                out[line / 8 * w + x] += ((left + 1.0).min(to) - left.max(from)) / 8.0
+                x += 1
+            }
+        }
+    }
+    return out
+}
+
+/// The SVG at `width` pixels across, over `under`.
+pub fn draw(path: String, width: usize, under: Color) -> Image ! Error {
+    let svg = (try read_text(path.copy()).context("reading {path}")) ?? String()
+    let view = attribute(svg, "viewBox") else {
+        fail "{path} has no viewBox"
+    }
+    let box: List<f64> = view.split(" ").map(|t| f64.parse(t) ?? 0.0)
+    let scale = f64.nearest(width) / box[2]
+    let height = usize.wrap(i64.round(box[3] * scale))
+    var im = Image.new(width, height, Kind.Rgb, under)
+    var paths = Regex.new(#"<path\b([^>]*)>"#)!
+    for el in paths.captures_all(svg) {
+        let attrs = el.get(1) ?? String()
+        // a clip path has no fill, and is always the view box here
+        let fill = attribute(attrs, "fill") else {
+            continue
+        }
+        let color = Color.hex(fill) ?? Color.gray(0)
+        let edges = outline(attribute(attrs, "d") ?? String())
+        let much = cover(edges, width, height, scale, box[0], box[1])
+        for y in 0usize..height {
+            for x in 0usize..width {
+                let k = much[y * width + x].min(1.0)
+                if k > 0.0 {
+                    let was = im.get(x, y)
+                    im.set(x, y, Color.rgb(mix(was.r, color.r, k), mix(was.g, color.g, k), mix(was.b, color.b, k)))
+                }
+            }
+        }
+    }
+    return im
+}
+
+fn mix(a: u8, b: u8, k: f64) -> u8 {
+    return u8.wrap(i32.saturate(f64(a) + (f64(b) - f64(a)) * k + 0.5))
+}

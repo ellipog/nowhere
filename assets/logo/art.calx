@@ -1,0 +1,44 @@
+// Makes the pictures in this folder from nowhere-sign.svg and nowhere-icon.svg. Run it from this folder:
+//
+//   calx run --release art.calx -- icon        nowhere-icon-512.png, for the plugin store's icon
+//   calx run --release art.calx -- banner      nowhere-banner.jpg, for the README
+//   calx run --release art.calx -- social      nowhere-social.jpg, for the repository's social preview
+//   calx run --release art.calx -- store       nowhere-store.jpg, for the plugin store's gallery
+//
+// The last three each take a minute or two. A number after the name is how many paths of light each pixel gets: 40 is
+// enough to try something out.
+//
+// The word in nowhere-sign.svg is Overpass ExtraBold, as outlines, so nobody needs the font.
+
+import std.env.{args}
+import std.fs.{write}
+import std.image.jpeg.{Sampling}
+import std.image.{Color, Image}
+import room.{EYE, View, finish, room, trace}
+import svg.{draw}
+
+const LEVEL: str = "../../backrooms/pack/assets/backrooms/textures/block/level.png"
+
+fn main() ! Error {
+    let a = args()
+    if a.is_empty() {
+        fail "say which picture: icon, banner, social or store"
+    }
+    let name = a[0].copy()
+    if name == "icon" {
+        try (try draw(String("nowhere-icon.svg"), 512, Color.gray(0))).save("nowhere-icon-512.png")
+        return
+    }
+    let paths = if a.len() > 1 { i32.parse(a[1]) ?? 40 } else { 500 }
+    var view = View { width: 1600, height: 600, wide: 84.0, horizon: 0.61, eye: EYE, paths }
+    if name == "social" {
+        view = View { width: 1280, height: 640, wide: 72.0, horizon: 0.63, eye: EYE, paths }
+    } else if name == "store" {
+        view = View { width: 1600, height: 900, wide: 84.0, horizon: 0.57, eye: EYE, paths }
+    } else if name != "banner" {
+        fail "there's no picture called {name}"
+    }
+    let sign = try draw(String("nowhere-sign.svg"), 2080, Color.gray(0))
+    let m = room(try Image.open(LEVEL), sign, 2.2, 48.0)
+    try write("nowhere-{name}.jpg", finish(trace(m, view), view).encode_jpeg(90, Sampling.S444, true, true))
+}
