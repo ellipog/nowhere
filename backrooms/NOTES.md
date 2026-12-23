@@ -26,4 +26,4 @@ The pack: NVIDIA on Windows and Linux, with Vulkan and OpenGL. Not tested: AMD o
 
 ## The test client
 
-`rig/` is a Fabric client that runs the scripts dropped in `in/` in its game folder: `shot`, `film`, `path`, `turn`, `tp` and others, all in `Rig.java`. Start it on the test server with `gradlew runClient -Phidden "-Pjoin=127.0.0.1:25996"`. `-Phidden` keeps its window off the screen. `tools/look.sh` takes the views in `tools/views.txt`. On Linux, `rig/display.sh` and `rig/client.sh` run it on a hidden display with sway.
+`rig/` is a Fabric client that runs the scripts dropped in `in/` in its game folder: `shot`, `film`, `path`, `turn`, `tp` and others, all in `Rig.java`. Start it on the test server with `gradlew runClient -Phidden "-Pjoin=127.0.0.1:25996"`. `-Phidden` keeps its window off the screen and leaves the mouse alone. `-Pplayer=<name>`, `-Prig=<folder>` and `-Pfolder=<folder>` run a second one, with its own name, script folder and game folder. `tools/look.sh` takes the views in `tools/views.txt`. On Linux, `rig/display.sh` and `rig/client.sh` run it on a hidden display with sway.

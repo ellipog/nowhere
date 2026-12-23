@@ -11,8 +11,8 @@ loom {
         client {
             client()
             runDir = project.hasProperty("folder") ? project.property("folder") : "run"
-            vmArgs "-Xmx3G", "-Drig.dir=${projectDir}"
-            programArgs "--width", "1920", "--height", "1080", "--username", "player"
+            vmArgs "-Xmx3G", "-Drig.dir=${project.hasProperty("rig") ? project.property("rig") : projectDir}"
+            programArgs "--width", "1920", "--height", "1080", "--username", project.hasProperty("player") ? project.property("player") : "player"
             if (project.hasProperty("graphicsBackend")) { programArgs "--graphicsBackend", graphicsBackend }
             if (project.hasProperty("world")) { programArgs "--quickPlaySingleplayer", world }
             if (project.hasProperty("join")) { programArgs "--quickPlayMultiplayer", project.property("join") }

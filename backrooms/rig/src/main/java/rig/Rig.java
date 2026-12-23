@@ -8,6 +8,8 @@ import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.TextureFilteringMethod;
@@ -116,10 +118,16 @@ public final class Rig {
                 Film.turn(mc, Float.parseFloat(to[0]), Float.parseFloat(to[1]), Double.parseDouble(to[2]));
             }
             case "join" -> {
-                ServerData to = new ServerData(rest, rest, ServerData.Type.OTHER);
-                to.setResourcePackStatus(ServerData.ServerPackStatus.ENABLED);
+                boolean no = rest.endsWith(" without");
+                String at = rest.split(" ")[0];
+                ServerData to = new ServerData(at, at, ServerData.Type.OTHER);
+                to.setResourcePackStatus(no ? ServerData.ServerPackStatus.DISABLED : ServerData.ServerPackStatus.ENABLED);
                 if (mc.level != null) mc.disconnectFromWorld(Component.empty());
-                ConnectScreen.startConnecting(new TitleScreen(), mc, ServerAddress.parseString(rest), to, false, null);
+                ConnectScreen.startConnecting(new TitleScreen(), mc, ServerAddress.parseString(at), to, false, null);
+            }
+            case "dig" -> {
+                String[] at = rest.split(" ");
+                mc.gameMode.startDestroyBlock(new BlockPos(Integer.parseInt(at[0]), Integer.parseInt(at[1]), Integer.parseInt(at[2])), Direction.UP);
             }
             case "quit" -> mc.stop();
             case "shot" -> {
