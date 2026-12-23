@@ -1,0 +1,518 @@
+// Everything the shader reads, in one texture of 2048 by 2048, as 16 squares of 512:
+//
+//   wallpaper      its bumps      carpet        its bumps
+//   ceiling tiles  their bumps    small parts   noise
+//   floor light    ceiling light  wall light    wall light
+//   the plan       -              -             -
+//
+// A surface is 480 across for one block, with 16 more on each side that carry on around, for blending far away.
+
+import std.image.{Image}
+import std.math.{PI, cos, pow, sin}
+import std.random.{Random}
+import bake.{Baked, Light, PER, TILE_H, TILE_W, middle, slot_at}
+import level.{FALLEN, FLICKER, HEAD, LIT, Level, N, NO_LAMP, OFF, filled}
+
+pub const SIZE: usize = 2048
+pub const PART: i32 = 512
+pub const PAD: i32 = 16
+pub const ACROSS: i32 = 480
+
+/// A square picture of three numbers a pixel, 0 to 1, that repeats at its edges.
+pub struct Sheet {
+    w: i32
+    h: i32
+    px: List<[f64; 3]>
+}
+
+fn sheet(w: i32, h: i32, fill: [f64; 3]) -> Sheet {
+    return Sheet { w: w, h: h, px: filled(usize.wrap(w * h), fill) }
+}
+
+impl Sheet {
+    fn at(self, x: i32, y: i32) -> [f64; 3] {
+        return self.px[usize.wrap(y.floor_mod(self.h) * self.w + x.floor_mod(self.w))]
+    }
+
+    fn put(mut self, x: i32, y: i32, v: [f64; 3]) {
+        self.px[usize.wrap(y.floor_mod(self.h) * self.w + x.floor_mod(self.w))] = v
+    }
+
+    fn scale(mut self, x: i32, y: i32, k: f64) {
+        let v = self.at(x, y)
+        self.put(x, y, [v[0] * k, v[1] * k, v[2] * k])
+    }
+}
+
+/// Heights, to make bumps from.
+struct Relief {
+    w: i32
+    h: i32
+    v: List<f64>
+}
+
+fn relief(w: i32, h: i32) -> Relief {
+    return Relief { w: w, h: h, v: filled(usize.wrap(w * h), 0.0) }
+}
+
+impl Relief {
+    fn at(self, x: i32, y: i32) -> f64 {
+        return self.v[usize.wrap(y.floor_mod(self.h) * self.w + x.floor_mod(self.w))]
+    }
+
+    fn add(mut self, x: i32, y: i32, n: f64) {
+        self.v[usize.wrap(y.floor_mod(self.h) * self.w + x.floor_mod(self.w))] += n
+    }
+}
+
+/// Which way the surface leans, right and down, with its height last.
+fn bumps(r: Relief, strength: f64) -> Sheet {
+    var out = sheet(r.w, r.h, [0.5, 0.5, 0.5])
+    for y in 0..r.h {
+        for x in 0..r.w {
+            let dx = (r.at(x - 1, y) - r.at(x + 1, y)) * strength
+            let dy = (r.at(x, y - 1) - r.at(x, y + 1)) * strength
+            let k = 1.0 / (1.0 + dx * dx + dy * dy).sqrt()
+            out.put(x, y, [0.5 + 0.5 * dx * k, 0.5 + 0.5 * dy * k, clamp(0.5 + r.at(x, y))])
+        }
+    }
+    return out
+}
+
+fn clamp(x: f64) -> f64 {
+    return x.max(0.0).min(1.0)
+}
+
+fn smooth(a: f64, b: f64, x: f64) -> f64 {
+    let u = clamp((x - a) / (b - a))
+    return u * u * (3.0 - 2.0 * u)
+}
+
+fn mix(a: f64, b: f64, u: f64) -> f64 {
+    return a + (b - a) * u
+}
+
+fn int(x: f64) -> i32 {
+    return i32.saturate(x.floor())
+}
+
+fn hash(x: i32, y: i32, seed: i32) -> f64 {
+    var h = (u32.wrap(x) * 374761393) ^ (u32.wrap(y) * 668265263) ^ (u32.wrap(seed) * 2246822519)
+    h = (h ^ (h >> 13)) * 1274126177
+    h = (h ^ (h >> 15)) * 2654435761
+    return f64(h ^ (h >> 16)) / 4294967296.0
+}
+
+/// Smooth noise that repeats after `cells` in each direction.
+fn noise(x: f64, y: f64, cells_x: i32, cells_y: i32, seed: i32) -> f64 {
+    let ix = int(x)
+    let iy = int(y)
+    let u = smooth(0.0, 1.0, x - x.floor())
+    let v = smooth(0.0, 1.0, y - y.floor())
+    let x0 = ix.floor_mod(cells_x)
+    let x1 = (ix + 1).floor_mod(cells_x)
+    let y0 = iy.floor_mod(cells_y)
+    let y1 = (iy + 1).floor_mod(cells_y)
+    return mix(mix(hash(x0, y0, seed), hash(x1, y0, seed), u), mix(hash(x0, y1, seed), hash(x1, y1, seed), u), v)
+}
+
+/// `u` and `v` go from 0 to 1 over the picture.
+fn clouds(u: f64, v: f64, cells_x: i32, cells_y: i32, octaves: i32, seed: i32) -> f64 {
+    var sum = 0.0
+    var amp = 1.0
+    var all = 0.0
+    var cx = cells_x
+    var cy = cells_y
+    for o in 0..octaves {
+        sum += amp * noise(u * f64(cx), v * f64(cy), cx, cy, seed + o * 17)
+        all += amp
+        amp *= 0.55
+        cx *= 2
+        cy *= 2
+    }
+    return sum / all
+}
+
+// ---- the wallpaper
+
+/// How much ink is on a place of the wallpaper: stripes, and between them a column of arrows that point up.
+fn ink(x: f64, y: f64) -> f64 {
+    // twelve columns a block, sixteen arrows up
+    let wide = 40.0
+    let tall = 30.0
+    let u = x % wide - wide / 2.0
+    let v = y % tall
+    // two thin lines where the columns meet
+    let edge = wide / 2.0 - u.abs()
+    let line = smooth(1.2, 0.3, (edge - 2.6).abs()) * 0.95
+    let hair = smooth(0.9, 0.2, (edge - 5.4).abs()) * 0.5
+    // the arrow
+    let arm = (v - 7.0) - u.abs() * 0.95
+    let inside = smooth(9.4, 8.2, u.abs())
+    let arrow = smooth(2.4, 1.1, arm.abs()) * inside * 0.85
+    let second = smooth(1.3, 0.5, (arm - 5.8).abs()) * inside * 0.5
+    let dot = smooth(2.1, 1.1, (u * u + (v - 23.0) * (v - 23.0)).sqrt()) * 0.75
+    return line.max(hair).max(arrow).max(second).max(dot)
+}
+
+fn wallpaper() -> (Sheet, Sheet) {
+    var out = sheet(ACROSS, ACROSS, [0.0, 0.0, 0.0])
+    var high = relief(ACROSS, ACROSS)
+    for y in 0..ACROSS {
+        for x in 0..ACROSS {
+            let u = (f64(x) + 0.5) / f64(ACROSS)
+            let v = (f64(y) + 0.5) / f64(ACROSS)
+            // printed a little unevenly
+            let wobble = (clouds(u, v, 12, 12, 2, 31) - 0.5) * 1.6
+            let printed = ink(f64(x) + 0.5 + wobble, f64(y) + 0.5 + (clouds(u, v, 12, 12, 2, 47) - 0.5) * 1.6)
+            let worn = 0.62 + 0.38 * smooth(0.28, 0.6, clouds(u, v, 10, 10, 4, 5))
+            let dots = 0.75 + 0.25 * hash(x, y, 9)
+            let on = printed * worn * dots
+            // paper: fibres that run up, and fine grain
+            let fibre = clouds(u, v, 120, 24, 3, 77) - 0.5
+            let grain = hash(x, y, 3) - 0.5
+            let tone = 1.0 + 0.075 * fibre + 0.035 * grain + 0.05 * (clouds(u, v, 5, 5, 4, 91) - 0.5)
+            let k = tone * (1.0 - 0.17 * on)
+            // the ink is more olive than the paper
+            out.put(x, y, [0.845 * k, (0.765 - 0.004 * on) * k, (0.475 - 0.06 * on) * k])
+            high.add(x, y, 0.30 * printed + 0.55 * fibre + 0.10 * grain)
+        }
+    }
+    return (out, bumps(high, 0.55))
+}
+
+// ---- the carpet, from a scan
+
+fn carpet(scan: Image, depth: Image) -> (Sheet, Sheet) {
+    var out = sheet(ACROSS, ACROSS, [0.0, 0.0, 0.0])
+    var high = relief(ACROSS, ACROSS)
+    let w = scan.width()
+    let dw = depth.width()
+    for y in 0..ACROSS {
+        for x in 0..ACROSS {
+            // four samples of the scan a pixel
+            var light = 0.0
+            var d = 0.0
+            for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                let sx = usize.wrap(int((f64(x) + ox) / f64(ACROSS) * f64(u32.wrap(w))))
+                let sy = usize.wrap(int((f64(y) + oy) / f64(ACROSS) * f64(u32.wrap(w))))
+                let c = scan.get(sx, sy)
+                light += (0.35 * f64(c.r) + 0.35 * f64(c.g) + 0.30 * f64(c.b)) / 255.0 / 4.0
+                let q = usize.wrap(int((f64(x) + ox) / f64(ACROSS) * f64(u32.wrap(dw))))
+                let p = usize.wrap(int((f64(y) + oy) / f64(ACROSS) * f64(u32.wrap(dw))))
+                d += f64(depth.get(q, p).r) / 255.0 / 4.0
+            }
+            // one tuft in a few is darker, or lighter
+            let tuft = clouds((f64(x) + 0.5) / 480.0, (f64(y) + 0.5) / 480.0, 96, 96, 2, 11)
+            let k = mix(0.52, 1.32, smooth(0.10, 0.85, light)) * (0.86 + 0.28 * tuft)
+            let warm = 0.5 + 0.5 * (hash(x / 2, y / 2, 21) - 0.5)
+            out.put(x, y, [0.590 * k, (0.508 + 0.012 * warm) * k, (0.300 + 0.03 * warm) * k])
+            high.add(x, y, (d - 0.5) * 1.1 + (light - 0.5) * 0.5)
+        }
+    }
+    return (out, bumps(high, 1.1))
+}
+
+// ---- the ceiling: two tiles a block, each half a block by one, in a frame of thin metal
+
+fn ceiling() -> (Sheet, Sheet) {
+    var out = sheet(ACROSS, ACROSS, [0.0, 0.0, 0.0])
+    var high = relief(ACROSS, ACROSS)
+    var pits = relief(ACROSS, ACROSS)
+    var r = Random.new(44)
+    // worm holes: short crooked cracks
+    for _ in 0..1150 {
+        var x = r.uniform(0.0, 480.0)
+        var y = r.uniform(0.0, 480.0)
+        var a = r.uniform(0.0, 2.0 * PI)
+        let long = r.range(2, 11)
+        let wide = r.uniform(0.30, 1.05)
+        for _ in 0..long {
+            a += r.normal(0.0, 0.6)
+            x += cos(a) * 1.0
+            y += sin(a) * 1.0
+            for dy in -3..4 {
+                for dx in -3..4 {
+                    let px = int(x) + dx
+                    let py = int(y) + dy
+                    let d = ((f64(px) + 0.5 - x) * (f64(px) + 0.5 - x) + (f64(py) + 0.5 - y) * (f64(py) + 0.5 - y)).sqrt()
+                    let deep = (0.45 + 0.55 * smooth(0.4, 1.2, wide)) * smooth(wide + 0.6, wide - 0.5, d)
+                    let was = pits.at(px, py)
+                    pits.add(px, py, deep.max(was) - was)
+                }
+            }
+        }
+    }
+    // and pin holes
+    for _ in 0..5200 {
+        let x = r.uniform(0.0, 480.0)
+        let y = r.uniform(0.0, 480.0)
+        let wide = r.uniform(0.35, 1.15)
+        for dy in -2..3 {
+            for dx in -2..3 {
+                let px = int(x) + dx
+                let py = int(y) + dy
+                let d = ((f64(px) + 0.5 - x) * (f64(px) + 0.5 - x) + (f64(py) + 0.5 - y) * (f64(py) + 0.5 - y)).sqrt()
+                let deep = 0.85 * smooth(wide + 0.6, wide - 0.4, d)
+                let was = pits.at(px, py)
+                pits.add(px, py, deep.max(was) - was)
+            }
+        }
+    }
+    for y in 0..ACROSS {
+        for x in 0..ACROSS {
+            let u = (f64(x) + 0.5) / f64(ACROSS)
+            let v = (f64(y) + 0.5) / f64(ACROSS)
+            // how far from the nearest edge of its tile
+            let ex = (f64((x + 120) % 240) + 0.5 - 120.0).abs()
+            let ey = (f64((y + 240) % 480) + 0.5 - 240.0).abs()
+            let e = ex.min(ey)
+            let bar = smooth(7.6, 6.6, e)
+            let gap = smooth(1.6, 0.4, (e - 7.8).abs())
+            let rough = clouds(u, v, 60, 60, 3, 71) - 0.5
+            let pit = pits.at(x, y) * (1.0 - bar)
+            let tile = (1.0 + 0.09 * rough + 0.03 * (hash(x, y, 8) - 0.5)) * (1.0 - 0.36 * pit)
+            let metal = 1.03 + 0.02 * (clouds(u, v, 30, 30, 2, 61) - 0.5)
+            let k = mix(tile, metal, bar) * (1.0 - 0.55 * gap)
+            out.put(x, y, [0.865 * k, 0.835 * k, mix(0.715, 0.735, bar) * k])
+            high.add(x, y, 0.5 * rough * (1.0 - bar) - 1.1 * pit + 1.3 * bar - 0.9 * gap)
+        }
+    }
+    return (out, bumps(high, 0.6))
+}
+
+// ---- small parts
+
+fn parts() -> Sheet {
+    var out = sheet(PART, PART, [0.02, 0.018, 0.015])
+    // The lamp, 240 by 480: a metal frame, and ribbed glass with two tubes behind it
+    for y in 0..480 {
+        for x in 0..240 {
+            let e = (f64(x) + 0.5).min(240.0 - f64(x) - 0.5).min(f64(y) + 0.5).min(480.0 - f64(y) - 0.5)
+            if e < 17.0 {
+                let k = 0.90 - 0.25 * smooth(12.5, 16.5, e) - 0.3 * smooth(1.6, 0.4, e) + 0.03 * (hash(x, y, 2) - 0.5)
+                out.put(x, y, [0.86 * k, 0.84 * k, 0.75 * k])
+                continue
+            }
+            // little pyramids in the glass, in rows at a slant
+            let a = (f64(x) + f64(y)) / 9.0
+            let b = (f64(x) - f64(y)) / 9.0
+            let facet = ((a - a.floor() - 0.5).abs() + (b - b.floor() - 0.5).abs())
+            let t1 = (f64(x) - 78.0).abs()
+            let t2 = (f64(x) - 162.0).abs()
+            let t = t1.min(t2)
+            let tube = smooth(46.0, 6.0, t)
+            let ends = smooth(16.0, 60.0, f64(y).min(480.0 - f64(y)))
+            let glow = 0.70 + 0.30 * tube * (0.55 + 0.45 * ends)
+            let k = glow * (0.90 + 0.20 * facet)
+            // dead flies
+            out.put(x, y, [k.min(1.0), (0.985 * k).min(1.0), (0.90 * k).min(1.0)])
+        }
+    }
+    var r = Random.new(3)
+    for _ in 0..26 {
+        let x = i32.wrap(r.range(26, 214))
+        let y = i32.wrap(r.range(26, 454))
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 1), (-1, 0)] {
+            out.scale(x + dx, y + dy, r.uniform(0.35, 0.7))
+        }
+    }
+    // The skirting, 256 by 40: painted wood, scuffed
+    for y in 0..40 {
+        for x in 256..512 {
+            let u = f64(x - 256) / 256.0
+            let scuff = smooth(0.60, 0.78, clouds(u, f64(y) / 40.0, 14, 4, 4, 15))
+            let top = smooth(4.5, 0.5, f64(y))
+            let low = smooth(26.0, 40.0, f64(y))
+            let k = (0.95 + 0.10 * top - 0.16 * low) * (1.0 - 0.22 * scuff) + 0.03 * (hash(x, y, 4) - 0.5)
+            out.put(x, y, [0.80 * k, 0.735 * k, 0.53 * k])
+        }
+    }
+    // A power socket, 64 by 96
+    for y in 0..96 {
+        for x in 0..64 {
+            let e = (f64(x) + 0.5).min(63.5 - f64(x)).min(f64(y) + 0.5).min(95.5 - f64(y))
+            var k = 0.98 + 0.05 * smooth(5.0, 2.0, e) - 0.30 * smooth(1.6, 0.2, e)
+            for middle_y in [28.0, 68.0] {
+                let dx = f64(x) - 31.5
+                let dy = f64(y) - middle_y
+                let round = (dx * dx / 324.0 + dy * dy / 256.0).sqrt()
+                k -= 0.10 * smooth(1.10, 1.0, round) * smooth(0.88, 0.98, round)
+                if ((dx.abs() - 6.5).abs() < 1.4 and dy > -9.0 and dy < 2.0) or dx * dx + (dy - 8.5) * (dy - 8.5) < 8.0 {
+                    k = 0.10
+                }
+            }
+            if (f64(x) - 31.5) * (f64(x) - 31.5) + (f64(y) - 48.0) * (f64(y) - 48.0) < 9.0 {
+                k = 0.55
+            }
+            out.put(256 + x, 48 + y, [0.93 * k, 0.895 * k, 0.76 * k])
+        }
+    }
+    // An air vent, 224 by 224
+    for y in 0..224 {
+        for x in 0..224 {
+            let e = (f64(x) + 0.5).min(223.5 - f64(x)).min(f64(y) + 0.5).min(223.5 - f64(y))
+            var k = 0.90 - 0.3 * smooth(1.8, 0.2, e)
+            if e > 22.0 {
+                let v = f64(y - 22) / 15.0
+                let f = v - v.floor()
+                k = if f < 0.52 { 0.86 - 0.42 * f } else { 0.10 + 0.05 * f }
+                k *= 0.80 + 0.35 * clouds(f64(x) / 224.0, f64(y) / 224.0, 9, 9, 4, 33)
+            } else {
+                k -= 0.30 * smooth(18.5, 21.5, e)
+            }
+            out.put(256 + x, 160 + y, [0.84 * k, 0.80 * k, 0.68 * k])
+        }
+    }
+    // Plain painted metal, 112 by 112
+    for y in 392..504 {
+        for x in 256..368 {
+            let k = 0.95 + 0.04 * (hash(x, y, 6) - 0.5)
+            out.put(x, y, [0.84 * k, 0.81 * k, 0.71 * k])
+        }
+    }
+    // A chair's plastic and its steel, 80 by 80 each
+    for y in 48..128 {
+        for x in 0..80 {
+            let u = f64(x) / 80.0
+            let v = f64(y - 48) / 80.0
+            let worn = smooth(0.52, 0.8, clouds(u, v, 5, 5, 5, 19))
+            let k = 0.86 + 0.10 * (hash(x, y, 12) - 0.5) + 0.35 * worn
+            out.put(336 + x, y, [0.300 * k, 0.325 * k, 0.355 * k])
+            let rust = smooth(0.58, 0.72, clouds(u, v, 9, 9, 4, 29))
+            let m = 0.80 + 0.10 * (hash(x, y, 14) - 0.5)
+            out.put(424 + x, y, [mix(m, 0.40, rust), mix(m * 0.99, 0.25, rust), mix(m * 0.95, 0.12, rust)])
+        }
+    }
+    return out
+}
+
+/// Three kinds of noise for stains, all of which repeat: big clouds, smaller ones, and streaks that run down.
+fn stains() -> Sheet {
+    var out = sheet(PART, PART, [0.0, 0.0, 0.0])
+    for y in 0..PART {
+        for x in 0..PART {
+            let u = (f64(x) + 0.5) / f64(PART)
+            let v = (f64(y) + 0.5) / f64(PART)
+            let bend = (clouds(u, v, 6, 6, 3, 401) - 0.5) * 0.03
+            out.put(x, y, [
+                clamp((clouds(u, v, 4, 4, 7, 101) - 0.5) * 1.9 + 0.5),
+                clamp((clouds(u, v, 9, 9, 6, 211) - 0.5) * 1.9 + 0.5),
+                clamp((clouds(u + bend, v, 48, 2, 5, 307) - 0.5) * 2.0 + 0.5),
+            ])
+        }
+    }
+    return out
+}
+
+// ---- putting it together
+
+fn byte(x: f64, dither: f64) -> u8 {
+    return u8.wrap(int(clamp(x) * 255.0 + dither).max(0).min(255))
+}
+
+pub struct Atlas {
+    pub pixels: List<u8>
+}
+
+impl Atlas {
+    fn put(mut self, x: i32, y: i32, v: [f64; 3], dither: f64) {
+        let at = usize.wrap(y * 2048 + x) * 4
+        for i in 0usize..3 {
+            self.pixels[at + i] = byte(v[i], dither)
+        }
+        self.pixels[at + 3] = 255
+    }
+
+    fn raw(mut self, x: i32, y: i32, r: u8, g: u8, b: u8) {
+        let at = usize.wrap(y * 2048 + x) * 4
+        self.pixels[at] = r
+        self.pixels[at + 1] = g
+        self.pixels[at + 2] = b
+        self.pixels[at + 3] = 255
+    }
+
+    fn surface(mut self, column: i32, row: i32, s: Sheet) {
+        for y in 0..PART {
+            for x in 0..PART {
+                self.put(column * PART + x, row * PART + y, s.at(x - PAD, y - PAD), 0.5)
+            }
+        }
+    }
+}
+
+/// Light as the texture has it: how much, how yellow, and what the flickering lamps add. The shader undoes this.
+pub const BRIGHTEST: f64 = 14.0
+
+fn packed(v: Light, mid: f64) -> [f64; 3] {
+    let much = v.steady.r / mid
+    let blue = if v.steady.r > 0.0 { v.steady.b / v.steady.r } else { 0.5 }
+    return [pow(clamp(much / BRIGHTEST), 1.0 / 3.0), clamp((0.78 - blue) / 0.60), pow(clamp(v.flicker.r / mid / BRIGHTEST), 1.0 / 3.0)]
+}
+
+pub fn atlas(l: Level, b: Baked, scan: Image, depth: Image) -> Atlas {
+    var out = Atlas { pixels: filled(SIZE * SIZE * 4, 0u8) }
+    for i in 0usize..SIZE * SIZE {
+        out.pixels[i * 4 + 3] = 255
+    }
+    let (paper, paper_bumps) = wallpaper()
+    let (pile, pile_bumps) = carpet(scan, depth)
+    let (tiles, tile_bumps) = ceiling()
+    out.surface(0, 0, paper)
+    out.surface(1, 0, paper_bumps)
+    out.surface(2, 0, pile)
+    out.surface(3, 0, pile_bumps)
+    out.surface(0, 1, tiles)
+    out.surface(1, 1, tile_bumps)
+    let small = parts()
+    let noises = stains()
+    for y in 0..PART {
+        for x in 0..PART {
+            out.put(2 * PART + x, PART + y, small.at(x, y), 0.5)
+            out.put(3 * PART + x, PART + y, noises.at(x, y), 0.5)
+        }
+    }
+    let mid = middle(b)
+    let size = N * PER
+    for k in -PAD..size + PAD {
+        for i in -PAD..size + PAD {
+            let at = usize.wrap(k.floor_mod(size) * size + i.floor_mod(size))
+            out.put(PAD + i, 2 * PART + PAD + k, packed(b.floor[at], mid), hash(i, k, 1))
+            out.put(PART + PAD + i, 2 * PART + PAD + k, packed(b.ceiling[at], mid), hash(i, k, 2))
+        }
+    }
+    for (n, tile) in b.walls.enumerate() {
+        let x0 = 2 * PART + i32.wrap(u32.wrap(n % 85)) * TILE_W
+        let y0 = 2 * PART + i32.wrap(u32.wrap(n / 85)) * TILE_H
+        for (at, v) in tile.enumerate() {
+            let x = i32.wrap(u32.wrap(at)) % TILE_W
+            let y = i32.wrap(u32.wrap(at)) / TILE_W
+            out.put(x0 + x, y0 + y, packed(v, mid), hash(x0 + x, y0 + y, 3))
+        }
+    }
+    // The plan: which wall tile each side of a cell has, and its lamp
+    for z in 0..N {
+        for x in 0..N {
+            let lamp = l.lamp(x, z)
+            let kind: u8 = if lamp == LIT { 1 } else if lamp == FLICKER { 2 } else if lamp == OFF { 3 } else { 0 }
+            assert(kind != 0 or lamp == NO_LAMP)
+            let what: u8 = kind + (if l.is_wall(x, z) { 16 } else if l.cell(x, z) == HEAD { 32 } else { 0 })
+            for side in 0usize..4 {
+                let slot = b.slots[slot_at(x, z, side)] + 1
+                out.raw(x * 4 + i32.wrap(u32.wrap(side)), 3 * PART + z, u8.wrap(slot % 256), u8.wrap(slot / 256), what)
+            }
+        }
+    }
+    for t in l.things {
+        for side in 0..4 {
+            let at = usize.wrap((3 * PART + t.z) * 2048 + t.x * 4 + side) * 4 + 2
+            out.pixels[at] += if t.kind == FALLEN { 128 } else { 64 }
+        }
+    }
+    // Four pixels the shader knows the texture by
+    out.raw(0, 0, 11, 87, 199)
+    out.raw(1, 0, 203, 5, 61)
+    out.raw(2, 0, 17, 229, 143)
+    out.raw(3, 0, 97, 31, 251)
+    return out
+}

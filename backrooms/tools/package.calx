@@ -1,0 +1,63 @@
+// Makes what one hands out, in dist/:
+//
+//   Backrooms.zip        the pack, with the camcorder in it for the map to turn on
+//   Camcorder.zip        the camcorder on its own, always on, for any world
+//   The Backrooms/       the map with the pack inside, to put in saves/
+//   The Backrooms.zip    the same, zipped
+//
+//   calx run --release tools/package.calx
+
+import std.fs.{Kind, copy, copy_dir_all, exists, is_dir, make_dir_all, read, remove_dir_all, walk, write}
+import std.zip.{Writer}
+import place.{enter}
+
+/// Adds the files in a folder, under a name in the archive.
+fn add(w: mut Writer, dir: String, under: String) ! Error {
+    for e in try walk(dir.copy()) {
+        match e.kind {
+            Kind.File => {
+                let name = e.path[dir.len() + 1..].replace("\\", "/")
+                w.add("{under}{name}", try read(e.path.copy()), level: 9)
+            },
+            _ => {},
+        }
+    }
+}
+
+fn main() ! Error {
+    let root = try enter()
+    let world = "{root}/build/server/backrooms"
+    if not exists("{world}/level.dat") {
+        fail "there's no map yet: run tools/map.calx first"
+    }
+    let dist = "{root}/dist"
+    if exists(dist.copy()) {
+        try remove_dir_all(dist.copy())
+    }
+    let map = "{dist}/The Backrooms"
+    try make_dir_all("{map}/resourcepacks")
+
+    var pack = Writer.new()
+    try add(mut pack, "{root}/pack", String())
+    try add(mut pack, "{root}/camcorder/assets/camcorder", String("assets/camcorder/"))
+    let bytes = pack.finish()
+    try write("{dist}/Backrooms.zip", bytes)
+    try write("{map}/resourcepacks/resources.zip", bytes)
+
+    var camcorder = Writer.new()
+    try add(mut camcorder, "{root}/camcorder", String())
+    try write("{dist}/Camcorder.zip", camcorder.finish())
+
+    for name in ["level.dat", "dimensions", "data", "datapacks"] {
+        if is_dir("{world}/{name}") {
+            try copy_dir_all("{world}/{name}", "{map}/{name}")
+        } else {
+            try copy("{world}/{name}", "{map}/{name}")
+        }
+    }
+    try copy("{root}/map/icon.png", "{map}/icon.png")
+    var all = Writer.new()
+    try add(mut all, map.copy(), String("The Backrooms/"))
+    try write("{dist}/The Backrooms.zip", all.finish())
+    println("done, see dist/")
+}

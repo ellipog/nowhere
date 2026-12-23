@@ -1,0 +1,14 @@
+import std.image.{Image, Kind}
+import art.{SIZE, atlas}
+import bake.{bake}
+import level.{make}
+import place.{enter}
+
+fn main() ! Error {
+    _ = try enter()
+    let l = make(1)
+    let scans = "source/carpet/Carpet011_1K-PNG"
+    let a = atlas(l, bake(l, 1), try Image.open("{scans}_Color.png"), try Image.open("{scans}_Displacement.png"))
+    let im = Image.from_pixels(SIZE, SIZE, Kind.Rgba, a.pixels.copy())
+    try im.save("shots/atlas.png")
+}

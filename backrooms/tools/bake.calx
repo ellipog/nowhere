@@ -1,0 +1,469 @@
+// Works out the light on every surface of the level: from the lamps, and from wall to wall after that.
+//
+// Floor and ceiling get 8 samples a block. Each block of wall face gets a tile of its own, 8 by 24, with an edge two
+// wide on every side that holds what its neighbours have, so the shader can blend across them.
+
+import std.math.{PI, cos, sin}
+import std.random.{Random}
+import level.{FLICKER, HEAD, HIGH, LIT, Level, N, WALL, filled}
+
+pub const PER: i32 = 8
+pub const EDGE: i32 = 2
+pub const TILE_W: i32 = PER + 2 * EDGE
+pub const TILE_H: i32 = PER * HIGH + 2 * EDGE
+
+/// The lamp's glass: half its size along x and z, and how far over the ceiling it is.
+const HALF_X: f64 = 0.21
+const HALF_Z: f64 = 0.46
+const UP: f64 = 0.02
+
+pub struct Rgb {
+    pub r: f64
+    pub g: f64
+    pub b: f64
+}
+
+const BLACK: Rgb = Rgb { r: 0.0, g: 0.0, b: 0.0 }
+const LAMP: Rgb = Rgb { r: 1.0, g: 0.955, b: 0.78 }
+const PAPER: Rgb = Rgb { r: 0.70, g: 0.60, b: 0.29 }
+const CARPET: Rgb = Rgb { r: 0.38, g: 0.31, b: 0.16 }
+const TILES: Rgb = Rgb { r: 0.74, g: 0.70, b: 0.54 }
+
+impl Add<Rgb> for Rgb {
+    fn add(self, other: Rgb) -> Rgb {
+        return Rgb { r: self.r + other.r, g: self.g + other.g, b: self.b + other.b }
+    }
+}
+
+impl Mul<f64> for Rgb {
+    fn mul(self, other: f64) -> Rgb {
+        return Rgb { r: self.r * other, g: self.g * other, b: self.b * other }
+    }
+}
+
+fn tint(a: Rgb, b: Rgb) -> Rgb {
+    return Rgb { r: a.r * b.r, g: a.g * b.g, b: a.b * b.b }
+}
+
+/// Steady light, and what the flickering lamps add to it.
+pub struct Light {
+    pub steady: Rgb
+    pub flicker: Rgb
+}
+
+const DARK: Light = Light { steady: BLACK, flicker: BLACK }
+
+/// A place on a surface and which way it faces.
+struct Spot {
+    x: f64
+    y: f64
+    z: f64
+    nx: f64
+    ny: f64
+    nz: f64
+}
+
+// Which way each side of a cell is, from the open cell to the wall.
+pub const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+
+pub struct Baked {
+    /// N * PER squared, from the north-west.
+    pub floor: List<Light>
+    pub ceiling: List<Light>
+    /// TILE_W by TILE_H each, from the top left as one looks at the wall.
+    pub walls: List<List<Light>>
+    /// For each cell and side, which wall tile it has, or -1.
+    pub slots: List<i32>
+}
+
+fn int(x: f64) -> i32 {
+    return i32.saturate(x.floor())
+}
+
+pub fn slot_at(x: i32, z: i32, side: usize) -> usize {
+    return usize.wrap(z.floor_mod(N) * N + x.floor_mod(N)) * 4 + side
+}
+
+/// Whether anything is between two places. Heads are only in the way over 2 blocks up.
+fn clear(l: Level, ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64) -> bool {
+    let dx = bx - ax
+    let dy = by - ay
+    let dz = bz - az
+    var x = int(ax)
+    var z = int(az)
+    let ex = int(bx)
+    let ez = int(bz)
+    let sx = if dx > 0.0 { 1 } else { -1 }
+    let sz = if dz > 0.0 { 1 } else { -1 }
+    let big: f64 = 1.0e9
+    let gx = if dx.abs() > 1.0e-6 { 1.0 / dx.abs() } else { big }
+    let gz = if dz.abs() > 1.0e-6 { 1.0 / dz.abs() } else { big }
+    var tx = if dx > 0.0 { (f64(x) + 1.0 - ax) * gx } else { (ax - f64(x)) * gx }
+    var tz = if dz > 0.0 { (f64(z) + 1.0 - az) * gz } else { (az - f64(z)) * gz }
+    var t0: f64 = 0.0
+    for _ in 0..96 {
+        let t1 = tx.min(tz).min(1.0)
+        let c = l.cell(x, z)
+        if c == WALL {
+            return false
+        }
+        if c == HEAD and (ay + dy * t0).max(ay + dy * t1) > 2.0 {
+            return false
+        }
+        if (x == ex and z == ez) or t1 >= 1.0 {
+            return true
+        }
+        t0 = t1
+        if tx < tz {
+            x += sx
+            tx += gx
+        } else {
+            z += sz
+            tz += gz
+        }
+    }
+    return true
+}
+
+const REACH: i32 = 13
+const GRID_X: i32 = 3
+const GRID_Z: i32 = 5
+
+/// How old each lamp is, from 0 to 1.
+fn age(x: i32, z: i32) -> f64 {
+    var h = (u32.wrap(x.floor_mod(N)) * 374761393) ^ (u32.wrap(z.floor_mod(N)) * 668265263)
+    h = (h ^ (h >> 13)) * 1274126177
+    return f64(h ^ (h >> 16)) / 4294967296.0
+}
+
+/// What comes straight from the lamps.
+fn direct(l: Level, s: Spot, r: mut Random) -> Light {
+    var out = DARK
+    let cx = int(s.x)
+    let cz = int(s.z)
+    let y = f64(HIGH) - UP
+    for z in cz - REACH..cz + REACH + 1 {
+        for x in cx - REACH..cx + REACH + 1 {
+            let kind = l.lamp(x, z)
+            if kind != LIT and kind != FLICKER {
+                continue
+            }
+            var sum: f64 = 0.0
+            for i in 0..GRID_X {
+                for k in 0..GRID_Z {
+                    let px = f64(x) + 0.25 + HALF_X * (2.0 * (f64(i) + r.float()) / f64(GRID_X) - 1.0)
+                    let pz = f64(z) + 0.5 + HALF_Z * (2.0 * (f64(k) + r.float()) / f64(GRID_Z) - 1.0)
+                    let dx = px - s.x
+                    let dy = y - s.y
+                    let dz = pz - s.z
+                    let d2 = dx * dx + dy * dy + dz * dz
+                    let d = d2.sqrt()
+                    let here = (dx * s.nx + dy * s.ny + dz * s.nz) / d
+                    let there = dy / d
+                    if here <= 0.0 or there <= 0.0 {
+                        continue
+                    }
+                    let power = here * there / (d2 + 0.02)
+                    if power > 2.0e-5 and clear(l, s.x, s.y, s.z, px, y, pz) {
+                        sum += power
+                    }
+                }
+            }
+            // some are weaker, some yellower
+            let old = age(x, z)
+            let got = tint(LAMP, Rgb { r: 1.0, g: 1.0 - 0.05 * old * old, b: 1.0 - 0.28 * old * old }) * ((1.12 - 0.40 * old) * sum * (4.0 * HALF_X * HALF_Z) / f64(GRID_X * GRID_Z))
+            if kind == LIT {
+                out.steady = out.steady + got
+            } else {
+                out.flicker = out.flicker + got
+            }
+        }
+    }
+    return out
+}
+
+fn flat(map: List<Light>, x: f64, z: f64) -> Light {
+    let size = N * PER
+    let i = int(x * f64(PER)).floor_mod(size)
+    let k = int(z * f64(PER)).floor_mod(size)
+    return map[usize.wrap(k * size + i)]
+}
+
+/// The first surface a ray meets, and the light that leaves it.
+fn seen(l: Level, b: Baked, s: Spot, dx: f64, dy: f64, dz: f64) -> Light {
+    // where it'd leave through the floor or the ceiling
+    let top = f64(HIGH)
+    let ty = if dy > 1.0e-6 { (top - s.y) / dy } else if dy < -1.0e-6 { -s.y / dy } else { 1.0e9 }
+    var x = int(s.x)
+    var z = int(s.z)
+    let sx = if dx > 0.0 { 1 } else { -1 }
+    let sz = if dz > 0.0 { 1 } else { -1 }
+    let big: f64 = 1.0e9
+    let gx = if dx.abs() > 1.0e-6 { 1.0 / dx.abs() } else { big }
+    let gz = if dz.abs() > 1.0e-6 { 1.0 / dz.abs() } else { big }
+    var tx = if dx > 0.0 { (f64(x) + 1.0 - s.x) * gx } else { (s.x - f64(x)) * gx }
+    var tz = if dz > 0.0 { (f64(z) + 1.0 - s.z) * gz } else { (s.z - f64(z)) * gz }
+    for _ in 0..80 {
+        let t = tx.min(tz)
+        if ty <= t {
+            let hx = s.x + dx * ty
+            let hz = s.z + dz * ty
+            if dy > 0.0 {
+                let got = flat(b.ceiling, hx, hz)
+                return Light { steady: tint(got.steady, TILES), flicker: tint(got.flicker, TILES) }
+            }
+            let got = flat(b.floor, hx, hz)
+            return Light { steady: tint(got.steady, CARPET), flicker: tint(got.flicker, CARPET) }
+        }
+        let on_x = tx < tz
+        let nx = if on_x { x + sx } else { x }
+        let nz = if on_x { z } else { z + sz }
+        let c = l.cell(nx, nz)
+        let hy = s.y + dy * t
+        if c == WALL or (c == HEAD and hy > 2.0) {
+            let side = if on_x { if sx > 0 { 0usize } else { 1usize } } else if sz > 0 { 2usize } else { 3usize }
+            let slot = b.slots[slot_at(x, z, side)]
+            if slot < 0 {
+                return DARK
+            }
+            let along = if on_x { s.z + dz * t } else { s.x + dx * t }
+            let i = EDGE + int((along - along.floor()) * f64(PER)).max(0).min(PER - 1)
+            let k = EDGE + int((top - hy) * f64(PER)).max(0).min(PER * HIGH - 1)
+            let got = b.walls[usize.wrap(slot)][usize.wrap(k * TILE_W + i)]
+            return Light { steady: tint(got.steady, PAPER), flicker: tint(got.flicker, PAPER) }
+        }
+        x = nx
+        z = nz
+        if on_x {
+            tx += gx
+        } else {
+            tz += gz
+        }
+    }
+    return DARK
+}
+
+const ROUND: i32 = 24
+const OUTWARD: i32 = 9
+
+/// What comes from every surface around, over the half of the room this one faces.
+fn bounced(l: Level, b: Baked, s: Spot, r: mut Random) -> Light {
+    var sum = DARK
+    // two ways along the surface
+    let (ax, ay, az) = if s.ny.abs() > 0.5 { (1.0, 0.0, 0.0) } else { (0.0, 1.0, 0.0) }
+    let bx = s.ny * az - s.nz * ay
+    let by = s.nz * ax - s.nx * az
+    let bz = s.nx * ay - s.ny * ax
+    let turn = r.float()
+    for i in 0..OUTWARD {
+        for k in 0..ROUND {
+            let u = (f64(i) + r.float()) / f64(OUTWARD)
+            let a = ((f64(k) + turn + r.float() * 0.5) / f64(ROUND)) * 2.0 * PI
+            let out = u.sqrt()
+            let up = (1.0 - u).max(0.0).sqrt()
+            let ca = cos(a) * out
+            let sa = sin(a) * out
+            let got = seen(l, b, s, ax * ca + bx * sa + s.nx * up, ay * ca + by * sa + s.ny * up, az * ca + bz * sa + s.nz * up)
+            sum.steady = sum.steady + got.steady
+            sum.flicker = sum.flicker + got.flicker
+        }
+    }
+    let share = 1.0 / f64(ROUND * OUTWARD)
+    return Light { steady: sum.steady * share, flicker: sum.flicker * share }
+}
+
+const LIFT: f64 = 0.004
+
+/// The place a floor or ceiling sample stands for, moved out of any wall it's in.
+fn flat_spot(l: Level, i: i32, k: i32, up: bool) -> Spot? {
+    let x = (f64(i) + 0.5) / f64(PER)
+    let z = (f64(k) + 0.5) / f64(PER)
+    if l.is_wall(int(x), int(z)) {
+        return none
+    }
+    let under = l.cell(int(x), int(z)) == HEAD
+    let y = if up { (if under { 2.0 } else { f64(HIGH) }) - LIFT } else { LIFT }
+    return some(Spot { x: x, y: y, z: z, nx: 0.0, ny: if up { -1.0 } else { 1.0 }, nz: 0.0 })
+}
+
+/// A sample of a wall tile. Those in the tile's edge are on the next block over, or as near as the wall goes.
+fn wall_spot(l: Level, x: i32, z: i32, side: usize, i: i32, k: i32) -> Spot {
+    let (dx, dz) = SIDES[side]
+    var along = (f64(i - EDGE) + 0.5) / f64(PER)
+    let high = (f64(HIGH) - (f64(k - EDGE) + 0.5) / f64(PER)).max(0.5 / f64(PER)).min(f64(HIGH) - 0.5 / f64(PER))
+    let over = l.cell(x + dx, z + dz) == HEAD
+    if along < 0.0 or along > 1.0 {
+        let step = if along < 0.0 { -1 } else { 1 }
+        let nx = x + (if dx == 0 { step } else { 0 })
+        let nz = z + (if dz == 0 { step } else { 0 })
+        // the wall goes on, with nothing standing in front of it
+        let on = l.cell(nx, nz) != WALL and (l.is_wall(nx + dx, nz + dz) or (over and l.cell(nx + dx, nz + dz) == HEAD))
+        if not on {
+            along = if step < 0 { 0.5 / f64(PER) } else { 1.0 - 0.5 / f64(PER) }
+        }
+    }
+    let y = if over { high.max(2.0 + 0.5 / f64(PER)) } else { high }
+    let px = if dx == 0 { f64(x) + along } else if dx > 0 { f64(x) + 1.0 - LIFT } else { f64(x) + LIFT }
+    let pz = if dz == 0 { f64(z) + along } else if dz > 0 { f64(z) + 1.0 - LIFT } else { f64(z) + LIFT }
+    return Spot { x: px, y: y, z: pz, nx: f64(-dx), ny: 0.0, nz: f64(-dz) }
+}
+
+struct Face {
+    x: i32
+    z: i32
+    side: usize
+}
+
+fn soften(from: List<Light>, w: i32, h: i32, wrap: bool, skip: List<bool>) -> List<Light> {
+    var out = from.copy()
+    parallel for at in 0usize..from.len() {
+        if skip.len() == 0 or not skip[at] {
+            let x = i32.wrap(u32.wrap(at)) % w
+            let y = i32.wrap(u32.wrap(at)) / w
+            var sum = DARK
+            var all: f64 = 0.0
+            for dy in -1..2 {
+                for dx in -1..2 {
+                    let nx = if wrap { (x + dx).floor_mod(w) } else { (x + dx).max(0).min(w - 1) }
+                    let ny = if wrap { (y + dy).floor_mod(h) } else { (y + dy).max(0).min(h - 1) }
+                    let i = usize.wrap(ny * w + nx)
+                    if skip.len() > 0 and skip[i] {
+                        continue
+                    }
+                    let k: f64 = (if dx == 0 { 2.0 } else { 1.0 }) * (if dy == 0 { 2.0 } else { 1.0 })
+                    sum.steady = sum.steady + from[i].steady * k
+                    sum.flicker = sum.flicker + from[i].flicker * k
+                    all += k
+                }
+            }
+            out[at] = Light { steady: sum.steady * (1.0 / all), flicker: sum.flicker * (1.0 / all) }
+        }
+    }
+    return out
+}
+
+/// Fills what's inside the walls from what's beside it, so blending at a wall's foot doesn't pull in black.
+fn spread(map: mut List<Light>, solid: List<bool>) {
+    let size = N * PER
+    var done = solid.map(|s| not s)
+    for _ in 0..3 {
+        let before = map.copy()
+        let was = done.copy()
+        for k in 0..size {
+            for i in 0..size {
+                let at = usize.wrap(k * size + i)
+                if was[at] {
+                    continue
+                }
+                var sum = DARK
+                var n: f64 = 0.0
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let o = usize.wrap((k + dz).floor_mod(size) * size + (i + dx).floor_mod(size))
+                    if was[o] {
+                        sum.steady = sum.steady + before[o].steady
+                        sum.flicker = sum.flicker + before[o].flicker
+                        n += 1.0
+                    }
+                }
+                if n > 0.0 {
+                    map[at] = Light { steady: sum.steady * (1.0 / n), flicker: sum.flicker * (1.0 / n) }
+                    done[at] = true
+                }
+            }
+        }
+    }
+}
+
+pub fn bake(l: Level, bounces: i32) -> Baked {
+    let size = N * PER
+    let count = usize.wrap(size * size)
+    var faces: List<Face> = []
+    var slots = filled(usize.wrap(N * N) * 4, -1)
+    for z in 0..N {
+        for x in 0..N {
+            if l.is_wall(x, z) {
+                continue
+            }
+            for (side, (dx, dz)) in SIDES.enumerate() {
+                let c = l.cell(x + dx, z + dz)
+                if c == WALL or (c == HEAD and l.cell(x, z) != HEAD) {
+                    slots[slot_at(x, z, side)] = i32.wrap(u32.wrap(faces.len()))
+                    faces.push(Face { x: x, z: z, side: side })
+                }
+            }
+        }
+    }
+    let tile = usize.wrap(TILE_W * TILE_H)
+    var solid: List<bool> = []
+    for k in 0..size {
+        for i in 0..size {
+            solid.push(flat_spot(l, i, k, false) == none)
+        }
+    }
+    let empty: List<List<Light>> = faces.map(|_| filled(tile, DARK))
+    var got = Baked { floor: filled(count, DARK), ceiling: filled(count, DARK), walls: empty.copy(), slots: slots }
+    var first = Baked { floor: filled(count, DARK), ceiling: filled(count, DARK), walls: empty.copy(), slots: got.slots.copy() }
+    for pass in 0..bounces + 1 {
+        let last = got.copy()
+        parallel for at in 0usize..count {
+            let i = i32.wrap(u32.wrap(at)) % size
+            let k = i32.wrap(u32.wrap(at)) / size
+            var r = Random.new(u64(u32.wrap(at)) * 8 + u64(u32.wrap(pass)))
+            if let s = flat_spot(l, i, k, false) {
+                if pass == 0 {
+                    first.floor[at] = direct(l, s, mut r)
+                    got.floor[at] = first.floor[at]
+                } else {
+                    let more = bounced(l, last, s, mut r)
+                    got.floor[at] = Light { steady: first.floor[at].steady + more.steady, flicker: first.floor[at].flicker + more.flicker }
+                }
+            }
+            if let s = flat_spot(l, i, k, true) {
+                if pass > 0 {
+                    got.ceiling[at] = bounced(l, last, s, mut r)
+                }
+            }
+        }
+        parallel for f in 0usize..faces.len() {
+            let face = faces[f]
+            var r = Random.new(u64(u32.wrap(f)) * 8 + 7777777 + u64(u32.wrap(pass)))
+            for k in 0..TILE_H {
+                for i in 0..TILE_W {
+                    let at = usize.wrap(k * TILE_W + i)
+                    let s = wall_spot(l, face.x, face.z, face.side, i, k)
+                    if pass == 0 {
+                        first.walls[f][at] = direct(l, s, mut r)
+                        got.walls[f][at] = first.walls[f][at]
+                    } else {
+                        let more = bounced(l, last, s, mut r)
+                        got.walls[f][at] = Light { steady: first.walls[f][at].steady + more.steady, flicker: first.walls[f][at].flicker + more.flicker }
+                    }
+                }
+            }
+        }
+        println("light, pass {pass}")
+    }
+    got.floor = soften(got.floor, size, size, true, solid)
+    got.ceiling = soften(got.ceiling, size, size, true, solid)
+    got.ceiling = soften(got.ceiling, size, size, true, solid)
+    spread(mut got.floor, solid)
+    spread(mut got.ceiling, solid)
+    let none_skipped: List<bool> = []
+    for w in mut got.walls {
+        w = soften(w, TILE_W, TILE_H, false, none_skipped)
+    }
+    return got
+}
+
+/// How bright it is on average, to set the picture's exposure by.
+pub fn middle(b: Baked) -> f64 {
+    var sum: f64 = 0.0
+    var n = 0.0
+    for v in b.floor {
+        if v.steady.r > 0.0 {
+            sum += v.steady.r
+            n += 1.0
+        }
+    }
+    return sum / n
+}

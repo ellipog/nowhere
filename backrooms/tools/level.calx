@@ -1,0 +1,401 @@
+// The floor plan. It repeats every N blocks in both directions, so the map has no edge.
+//
+// The map, the lighting and the shader all read the same plan.
+
+import std.random.{Random}
+
+pub const N: i32 = 60
+/// Where the carpet's top is, in the world.
+pub const FLOOR_Y: i32 = 64
+/// Blocks between the carpet and the ceiling.
+pub const HIGH: i32 = 3
+
+pub const OPEN: u8 = 0
+pub const WALL: u8 = 1
+/// Open below, with a block of wall over it.
+pub const HEAD: u8 = 2
+
+pub const NO_LAMP: u8 = 0
+pub const LIT: u8 = 1
+pub const OFF: u8 = 2
+pub const FLICKER: u8 = 3
+
+/// Blocks from one lamp to the next.
+pub const LAMP_X: i32 = 3
+pub const LAMP_Z: i32 = 4
+
+pub struct Level {
+    pub cells: List<u8>
+    pub lamps: List<u8>
+    pub things: List<Thing>
+}
+
+/// Something that stands on the carpet.
+pub struct Thing {
+    pub x: i32
+    pub z: i32
+    pub kind: u8
+    pub facing: str
+}
+
+pub const CHAIR: u8 = 1
+pub const TIPPED: u8 = 2
+/// A ceiling tile that came down.
+pub const FALLEN: u8 = 3
+
+/// The same number for the same place, for the odd thing here and there.
+pub fn chance(x: i32, z: i32, seed: i32) -> f64 {
+    var h = (u32.wrap(x) * 374761393) ^ (u32.wrap(z) * 668265263) ^ (u32.wrap(seed) * 2246822519)
+    h = (h ^ (h >> 13)) * 1274126177
+    return f64(h ^ (h >> 16)) / 4294967296.0
+}
+
+pub fn at(x: i32, z: i32) -> usize {
+    return usize.wrap(z.floor_mod(N) * N + x.floor_mod(N))
+}
+
+impl Level {
+    pub fn cell(self, x: i32, z: i32) -> u8 {
+        return self.cells[at(x, z)]
+    }
+
+    pub fn lamp(self, x: i32, z: i32) -> u8 {
+        return self.lamps[at(x, z)]
+    }
+
+    /// Whether a ceiling tile is gone.
+    pub fn missing(self, x: i32, z: i32) -> bool {
+        return self.cell(x, z) == OPEN and self.lamp(x, z) == NO_LAMP and chance(x.floor_mod(N), z.floor_mod(N), 2) < 0.006
+    }
+
+    pub fn is_wall(self, x: i32, z: i32) -> bool {
+        return self.cells[at(x, z)] == WALL
+    }
+}
+
+/// Where the walls run, before some are left out: lines at uneven gaps that add up to N.
+fn lines(r: mut Random) -> List<i32> {
+    loop {
+        var out: List<i32> = []
+        var x = 0
+        while x < N {
+            out.push(x)
+            x += i32.wrap(r.range(4, 9))
+        }
+        if x == N {
+            return out
+        }
+    }
+}
+
+struct Plan {
+    cells: List<u8>
+}
+
+impl Plan {
+    fn put(mut self, across: bool, line: i32, along: i32, what: u8) {
+        self.cells[if across { at(along, line) } else { at(line, along) }] = what
+    }
+
+    /// One stretch of wall between two crossings: whole, with an opening, a stub, or none at all.
+    fn stretch(mut self, r: mut Random, across: bool, line: i32, from: i32, to: i32) {
+        let long = to - from
+        let roll = r.float()
+        // some walls miss the line they belong on
+        let off = if r.chance(0.16) { if r.coin() { 1 } else { -1 } } else { 0 }
+        if roll < 0.30 {
+            return
+        }
+        if roll < 0.52 {
+            for i in from..to + 1 {
+                self.put(across, line + off, i, WALL)
+            }
+        } else if roll < 0.80 {
+            let wide = i32.wrap(r.range(1, 4)).min(long - 2)
+            let gap = from + 1 + i32.wrap(r.below(u64.wrap(i64(long - wide))))
+            let what = if r.chance(0.45) { HEAD } else { OPEN }
+            for i in from..to + 1 {
+                self.put(across, line + off, i, if i >= gap and i < gap + wide { what } else { WALL })
+            }
+        } else {
+            let n = 1 + i32.wrap(r.below(u64.wrap(i64(long))))
+            let end = r.coin()
+            for i in 0..n {
+                self.put(across, line + off, if end { from + i } else { to - i }, WALL)
+            }
+        }
+    }
+}
+
+/// The open cells one can walk to from the first.
+fn walk(cells: List<u8>) -> List<bool> {
+    var seen = filled(cells.len(), false)
+    var start = 0usize
+    while cells[start] == WALL {
+        start += 1
+    }
+    var todo: List<usize> = [start]
+    seen[start] = true
+    while let c = todo.pop() {
+        let x = i32.wrap(u32.wrap(c)) % N
+        let z = i32.wrap(u32.wrap(c)) / N
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let n = at(x + dx, z + dz)
+            if not seen[n] and cells[n] != WALL {
+                seen[n] = true
+                todo.push(n)
+            }
+        }
+    }
+    return seen
+}
+
+/// Opens walls until every room can be walked to.
+fn connect(cells: mut List<u8>, r: mut Random) {
+    loop {
+        let seen = walk(cells)
+        var doors: List<usize> = []
+        var closed = false
+        for z in 0..N {
+            for x in 0..N {
+                let c = at(x, z)
+                if cells[c] != WALL {
+                    if not seen[c] {
+                        closed = true
+                    }
+                    continue
+                }
+                for (dx, dz) in [(1, 0), (0, 1)] {
+                    let a = at(x + dx, z + dz)
+                    let b = at(x - dx, z - dz)
+                    if cells[a] != WALL and cells[b] != WALL and seen[a] != seen[b] {
+                        doors.push(c)
+                    }
+                }
+            }
+        }
+        if not closed {
+            return
+        }
+        if let d = r.pick(doors) {
+            cells[d] = HEAD
+        } else {
+            // a room with walls two thick around it: fill it in
+            for (i, s) in seen.enumerate() {
+                if not s {
+                    cells[i] = WALL
+                }
+            }
+            return
+        }
+    }
+}
+
+/// Rooms drawn by hand over the plan. `#` wall, `.` open, `^` open under a head, `o` a lamp, `x` one that's off, space as it was.
+struct Patch {
+    x: i32
+    z: i32
+    rows: List<str>
+}
+
+fn patches() -> List<Patch> {
+    return [
+        // The first room: a long view with walls that end halfway
+        Patch { x: 2, z: 2, rows: [
+            "################",
+            "#......#.......#",
+            "#......#.......#",
+            "#..............#",
+            "#..............^",
+            "#####..........^",
+            "...............#",
+            "...............#",
+            "...........#####",
+            "#..............#",
+            "#..............#",
+            "#....###.......#",
+            "#......#.......#",
+            "^......#.......^",
+            "^..............^",
+            "#..............#",
+            "#..............#",
+            "######.....#####",
+        ] },
+        // Pillars, too many of them
+        Patch { x: 30, z: 28, rows: [
+            "o...o...o...o...o..",
+            "...................",
+            "..#...#...#...#....",
+            "...................",
+            "o...o...o...o...x..",
+            "...................",
+            "..#...#...#...#....",
+            "...................",
+            "x...o...o...o...o..",
+            "...................",
+            "..#...#...#...#....",
+            "...................",
+            "o...x...o...x...o..",
+            "...................",
+            "..#...#...#...#....",
+            "...................",
+            "x...o...o...o...o..",
+        ] },
+        // A long corridor
+        Patch { x: 24, z: 6, rows: [
+            "##########################",
+            "..........................",
+            "..o....o....x....o....o...",
+            "..........................",
+            "####^^####.#####^^###.####",
+        ] },
+    ]
+}
+
+/// Where the lamps are out.
+fn dark(x: i32, z: i32) -> bool {
+    return (x >= 36 and x < 55 and z >= 47 and z < 60) or (x < 8 and z >= 25 and z < 46)
+}
+
+/// Whether a wall would touch a lamp here, which hangs in the west half of its place.
+fn crowded(cells: List<u8>, x: i32, z: i32) -> bool {
+    return cells[at(x - 1, z)] == WALL or cells[at(x, z - 1)] == WALL or cells[at(x, z + 1)] == WALL
+}
+
+/// How many of the lamps are out around here: in some parts hardly any, in others nearly half.
+fn tired(x: i32, z: i32) -> f64 {
+    // not in the first room
+    if x < 20 and z < 20 {
+        return 0.05
+    }
+    let (gx, gz) = (f64(x) / 12.0, f64(z) / 12.0)
+    let (ix, iz) = (i32.saturate(gx), i32.saturate(gz))
+    let (fx, fz) = (gx - f64(ix), gz - f64(iz))
+    let of = |i: i32, k: i32| chance(i.floor_mod(5), k.floor_mod(5), 31)
+    let v = (of(ix, iz) * (1.0 - fx) + of(ix + 1, iz) * fx) * (1.0 - fz) + (of(ix, iz + 1) * (1.0 - fx) + of(ix + 1, iz + 1) * fx) * fz
+    return if v > 0.63 { 0.40 } else { 0.05 }
+}
+
+pub fn make(seed: u64) -> Level {
+    var r = Random.new(seed)
+    var plan = Plan { cells: filled(usize.wrap(N * N), OPEN) }
+    let xs = lines(mut r)
+    let zs = lines(mut r)
+    for (i, x) in xs.enumerate() {
+        for (k, z) in zs.enumerate() {
+            let nx = if i + 1 < xs.len() { xs[i + 1] } else { N }
+            let nz = if k + 1 < zs.len() { zs[k + 1] } else { N }
+            plan.stretch(mut r, true, z, x, nx)
+            plan.stretch(mut r, false, x, z, nz)
+        }
+    }
+    var placed: List<(usize, u8)> = []
+    // rooms that come with lamps of their own
+    var by_hand = filled(usize.wrap(N * N), false)
+    for p in patches() {
+        var has_lamps = false
+        for row in p.rows {
+            has_lamps = has_lamps or row.contains("o")
+        }
+        for (k, row) in p.rows.enumerate() {
+            for i in 0usize..row.len() {
+                let c = row.byte_at(i)
+                let to = at(p.x + i32.wrap(u32.wrap(i)), p.z + i32.wrap(u32.wrap(k)))
+                by_hand[to] = by_hand[to] or has_lamps
+                if c == b'#' {
+                    plan.cells[to] = WALL
+                } else if c == b'.' {
+                    plan.cells[to] = OPEN
+                } else if c == b'^' {
+                    plan.cells[to] = HEAD
+                } else if c == b'o' or c == b'x' {
+                    plan.cells[to] = OPEN
+                    placed.push((to, if c == b'o' { LIT } else { OFF }))
+                }
+            }
+        }
+    }
+    var cells = plan.cells.copy()
+    connect(mut cells, mut r)
+    // only a doorway keeps the wall over it: what's wider is open all the way up
+    let doors = cells.copy()
+    for z in 0..N {
+        for x in 0..N {
+            if doors[at(x, z)] == HEAD and (doors[at(x + 1, z)] == HEAD or doors[at(x - 1, z)] == HEAD or doors[at(x, z + 1)] == HEAD or doors[at(x, z - 1)] == HEAD) {
+                cells[at(x, z)] = OPEN
+            }
+        }
+    }
+
+    var lamps = filled(usize.wrap(N * N), NO_LAMP)
+    for z in 0..N {
+        for x in 0..N {
+            if x % LAMP_X != 1 or z % LAMP_Z != 2 or cells[at(x, z)] != OPEN or by_hand[at(x, z)] {
+                continue
+            }
+            let roll = r.float()
+            // none right beside a wall or a pillar, unless there's no other near it
+            if crowded(cells, x, z) {
+                var other = false
+                for dz in [-LAMP_Z, 0, LAMP_Z] {
+                    for dx in [-LAMP_X, 0, LAMP_X] {
+                        if cells[at(x + dx, z + dz)] == OPEN and not crowded(cells, x + dx, z + dz) {
+                            other = true
+                        }
+                    }
+                }
+                if other {
+                    continue
+                }
+            }
+            let to = at(x, z)
+            let out = tired(x, z)
+            lamps[to] = if dark(x, z) { if roll < 0.06 { FLICKER } else { OFF } } else if roll < out { OFF } else if roll < out + 0.03 { FLICKER } else { LIT }
+        }
+    }
+    for (i, kind) in placed {
+        lamps[i] = kind
+    }
+    var things: List<Thing> = [
+        Thing { x: 22, z: 7, kind: CHAIR, facing: "north" },
+        Thing { x: 47, z: 8, kind: CHAIR, facing: "west" },
+        Thing { x: 43, z: 52, kind: CHAIR, facing: "east" },
+        Thing { x: 12, z: 9, kind: TIPPED, facing: "east" },
+        Thing { x: 38, z: 36, kind: TIPPED, facing: "east" },
+    ]
+    let level = Level { cells: cells, lamps: lamps, things: [] }
+    for t in things {
+        assert(level.cell(t.x, t.z) == OPEN)
+    }
+    let ways: [str; 4] = ["north", "east", "south", "west"]
+    for z in 0..N {
+        for x in 0..N {
+            if level.missing(x, z) {
+                things.push(Thing { x: x, z: z, kind: FALLEN, facing: ways[usize.wrap((x * 7 + z * 3) % 4)] })
+            }
+        }
+    }
+    return Level { cells: level.cells.copy(), lamps: level.lamps.copy(), things: things }
+}
+
+pub fn draw(l: Level) -> String {
+    var out = String()
+    for z in 0..N {
+        for x in 0..N {
+            let c = l.cell(x, z)
+            let lamp = l.lamp(x, z)
+            out.push_str(if c == WALL { "##" } else if c == HEAD { "^^" } else if lamp == LIT { "o " } else if lamp == OFF { "x " } else if lamp == FLICKER { "~ " } else { "  " })
+        }
+        out.push_str("\n")
+    }
+    return out
+}
+
+pub fn filled<T: Copy>(n: usize, value: T) -> List<T> {
+    var out: List<T> = []
+    out.reserve(n)
+    for _ in 0usize..n {
+        out.push(value)
+    }
+    return out
+}

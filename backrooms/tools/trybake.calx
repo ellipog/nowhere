@@ -1,0 +1,39 @@
+import std.image.{Color, Image, Kind}
+import bake.{Light, PER, TILE_H, TILE_W, bake, middle}
+import level.{N, make}
+import place.{enter}
+
+fn tone(x: f64) -> u8 {
+    return u8.wrap(i32.saturate((x / (1.0 + x)).sqrt() * 290.0).max(0).min(255))
+}
+
+fn show(v: Light, k: f64) -> Color {
+    return Color.rgb(tone((v.steady.r + v.flicker.r) * k), tone((v.steady.g + v.flicker.g) * k), tone((v.steady.b + v.flicker.b) * k))
+}
+
+fn main() ! Error {
+    _ = try enter()
+    let b = bake(make(1), 4)
+    let mid = middle(b)
+    println("middle {mid} walls {b.walls.len()}")
+    let size = usize.wrap(N * PER)
+    var im = Image.new(size * 2, size, Kind.Rgb, Color.gray(0))
+    for k in 0usize..size {
+        for i in 0usize..size {
+            im.set(i, k, show(b.floor[k * size + i], 1.0 / mid))
+            im.set(i + size, k, show(b.ceiling[k * size + i], 1.0 / mid))
+        }
+    }
+    try im.save("shots/bake.png")
+    let w = usize.wrap(TILE_W)
+    let h = usize.wrap(TILE_H)
+    var walls = Image.new(w * 80, h * 30, Kind.Rgb, Color.gray(0))
+    for (n, t) in b.walls.enumerate() {
+        if n < 2400 {
+            for (at, v) in t.enumerate() {
+                walls.set(n % 80 * w + at % w, n / 80 * h + at / w, show(v, 1.0 / mid))
+            }
+        }
+    }
+    try walls.save("shots/walls.png")
+}

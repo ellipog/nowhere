@@ -1,0 +1,128 @@
+// Builds the map with the vanilla server, from the data pack in map/, into build/server/backrooms.
+//
+//   calx run --release tools/map.calx
+//
+// It needs Java 25. The first time, it downloads the server from Mojang.
+
+import std.bytes.{hex}
+import std.fs.{copy, copy_dir_all, exists, make_dir_all, remove_dir_all, write, write_text}
+import std.hash.{sha1}
+import std.http
+import std.json
+import std.nbt.{NbtFile, NbtPath, Tag}
+import std.process.{Child, Command, Stdio}
+import place.{enter}
+
+const VERSION: str = "26.4.1"
+const VERSIONS: str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+
+/// What's at an address, or why it can't be had.
+fn body(url: String) -> List<u8> ! Error {
+    let r = try http.fetch(url.copy(), timeout_ms: 600000)
+    if r.status != 200 {
+        fail "{url} answered {r.status}"
+    }
+    return r.body
+}
+
+fn tree(url: String) -> json.Json ! Error {
+    let text = String.from_utf8(try body(url.copy())) else fail "{url} isn't text"
+    return try json.parse(text)
+}
+
+/// Downloads the server and checks it's the one Mojang names.
+fn download(to: String) ! Error {
+    println("downloading the {VERSION} server")
+    let all = try tree(String(VERSIONS))
+    let list = all.get("versions") ?? json.Json.Null
+    for i in 0..list.len() {
+        let v = list.at(i) ?? json.Json.Null
+        if (v.pointer("/id") ?? json.Json.Null).as_str() == some(String(VERSION)) {
+            let about = try tree((v.pointer("/url") ?? json.Json.Null).as_str() ?? String())
+            let url = (about.pointer("/downloads/server/url") ?? json.Json.Null).as_str() ?? String()
+            let sum = (about.pointer("/downloads/server/sha1") ?? json.Json.Null).as_str() ?? String()
+            let jar = try body(url)
+            if hex(sha1(jar)) != sum {
+                fail "the server's download is damaged, try again"
+            }
+            try write(to, jar)
+            return
+        }
+    }
+    fail "Mojang doesn't list {VERSION}"
+}
+
+/// Asks the server something until it says so, or gives up after some seconds.
+fn ask(server: Child, question: String, answer: String, seconds: u32) ! Error {
+    for _ in 0..seconds {
+        try server.write_text("{question}\n")
+        if server.wait_for_line(answer.copy(), 1000) != none {
+            return
+        }
+        if server.ended() {
+            break
+        }
+    }
+    fail "the server never said \"{answer}\", see build/server/logs/latest.log"
+}
+
+fn main() ! Error {
+    let root = try enter()
+    let dir = "{root}/build/server"
+    let world = "{dir}/backrooms"
+    try make_dir_all(dir.copy())
+    if not exists("{dir}/server.jar") {
+        try download("{dir}/server.jar")
+    }
+    try write_text("{dir}/eula.txt", "eula=true\n")
+    try copy("{root}/map/server.properties", "{dir}/server.properties")
+    if exists(world.copy()) {
+        try remove_dir_all(world.copy())
+    }
+    try copy_dir_all("{root}/map/datapack", "{world}/datapacks/backrooms")
+
+    let java = Command.new("java").args(["-Xmx3G", "-jar", "server.jar", "nogui"]).dir(dir.copy()).ends_with_this()
+    var server = try java.stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Stdout).spawn()
+    if server.wait_for_line("Done (", 300000) == none {
+        server.kill()
+        fail "the server didn't start. It needs Java 25: see `java -version`, and build/server/logs/latest.log"
+    }
+    println("the server is up")
+
+    // Every chunk of the map, no more than 256 at a time
+    for i in 0..5 {
+        let x = i * 60 - 120
+        try server.write_text("forceload add {x} -120 {x + 59} 179\n")
+    }
+    var loaded: List<String> = []
+    for i in 0..19 {
+        for k in 0..19 {
+            loaded.push("if loaded {i * 16 - 120} 64 {k * 16 - 120}")
+        }
+    }
+    try ask(server, "execute {loaded.join(" ")} run say all loaded", String("[Server] all loaded"), 180)
+    try server.write_text("function backrooms:setup\nfunction backrooms:build\n")
+    for (at, what) in [("2 65 2 minecraft:mushroom_stem", "first room"), ("170 63 170 minecraft:yellow_wool", "far corner"), ("-120 63 -120 minecraft:yellow_wool", "near corner")] {
+        try ask(server, "execute if block {at} run say {what} built", "[Server] {what} built", 120)
+        println("{what} built")
+    }
+    try server.write_text("forceload remove all\nsave-all flush\nstop\n")
+    if server.wait_timeout(300000) == none {
+        server.kill()
+        fail "the server didn't stop"
+    }
+    let end = server.wait()
+    if not end.status.success() {
+        fail "the server ended badly: {end.status}"
+    }
+
+    // Names the world and lets its player use commands
+    let path = "{world}/level.dat"
+    var f = try NbtFile.open(path.copy())
+    for (at, value) in [("Data.LevelName", Tag.String("The Backrooms")), ("Data.allowCommands", Tag.Byte(1))] {
+        let p = try NbtPath.parse(at)
+        _ = try p.set(mut f.root, value)
+    }
+    try f.save(path)
+    println("the map is in build/server/backrooms")
+}

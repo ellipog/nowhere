@@ -1,0 +1,5 @@
+{
+    "tape": { "sounds": [{ "name": "camcorder:tape", "stream": true }] },
+    "up": { "sounds": ["camcorder:up"] },
+    "down": { "sounds": ["camcorder:down"] }
+}

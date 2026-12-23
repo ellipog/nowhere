@@ -1,6 +1,13 @@
 out/
 dist/
 build/
+.gradle/
 *.calcite
 *.jar
+!gradle-wrapper.jar
 .DS_Store
+
+# What the test client reads and writes. Screenshots go on the media branch.
+/backrooms/rig/in/
+/backrooms/rig/run/
+/backrooms/shots/

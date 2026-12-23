@@ -1,0 +1,7 @@
+{
+  "pack": {
+    "description": "The Backrooms",
+    "min_format": [129, 0],
+    "max_format": [129, 99]
+  }
+}

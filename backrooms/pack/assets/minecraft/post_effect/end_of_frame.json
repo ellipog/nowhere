@@ -1,0 +1,53 @@
+{
+    "targets": {
+        "view": {},
+        "glow1": { "width": 480, "height": 270 },
+        "glow2": { "width": 240, "height": 135 },
+        "glow3": { "width": 120, "height": 68 },
+        "glow4": { "width": 60, "height": 34 }
+    },
+    "passes": [
+        {
+            "vertex_shader": "minecraft:core/screentriangle",
+            "fragment_shader": "backrooms:post/copy",
+            "inputs": [{ "sampler_name": "In", "target": "minecraft:main" }],
+            "output": "view"
+        },
+        {
+            "vertex_shader": "minecraft:core/screentriangle",
+            "fragment_shader": "backrooms:post/bright",
+            "inputs": [{ "sampler_name": "In", "target": "view", "bilinear": true }],
+            "output": "glow1"
+        },
+        {
+            "vertex_shader": "minecraft:core/screentriangle",
+            "fragment_shader": "backrooms:post/half",
+            "inputs": [{ "sampler_name": "In", "target": "glow1" }],
+            "output": "glow2"
+        },
+        {
+            "vertex_shader": "minecraft:core/screentriangle",
+            "fragment_shader": "backrooms:post/half",
+            "inputs": [{ "sampler_name": "In", "target": "glow2" }],
+            "output": "glow3"
+        },
+        {
+            "vertex_shader": "minecraft:core/screentriangle",
+            "fragment_shader": "backrooms:post/half",
+            "inputs": [{ "sampler_name": "In", "target": "glow3" }],
+            "output": "glow4"
+        },
+        {
+            "vertex_shader": "minecraft:core/screentriangle",
+            "fragment_shader": "backrooms:post/glow",
+            "inputs": [
+                { "sampler_name": "In", "target": "view" },
+                { "sampler_name": "Glow1", "target": "glow1" },
+                { "sampler_name": "Glow2", "target": "glow2" },
+                { "sampler_name": "Glow3", "target": "glow3" },
+                { "sampler_name": "Glow4", "target": "glow4" }
+            ],
+            "output": "minecraft:main"
+        }
+    ]
+}

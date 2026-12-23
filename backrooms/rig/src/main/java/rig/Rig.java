@@ -1,0 +1,123 @@
+package rig;
+
+import com.mojang.blaze3d.platform.NativeImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.Comparator;
+import java.util.List;
+import java.util.stream.Stream;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+
+/** Runs the scripts dropped in `in/`, a line at a time, so the client can be driven from a shell. */
+public final class Rig {
+    private static final Path DIR = Path.of(System.getProperty("rig.dir", ".")).toAbsolutePath();
+    private static final Path IN = DIR.resolve("in");
+    /** The project, which the places to save to are in. */
+    static final Path HOME = DIR.getParent();
+    private static final ArrayDeque<String> LINES = new ArrayDeque<>();
+    private static Path running;
+    private static int waiting;
+    private static boolean busy;
+    private static boolean chunks;
+    private static int quiet;
+
+    private Rig() {}
+
+    public static void tick(Minecraft mc) {
+        mc.options.pauseOnLostFocus = false;
+        if (busy || Film.walking()) return;
+        if (waiting > 0) {
+            waiting--;
+            return;
+        }
+        if (chunks) {
+            quiet = mc.level != null && mc.levelRenderer.hasRenderedAllSections() ? quiet + 1 : 0;
+            if (quiet < 15) return;
+            chunks = false;
+        }
+        try {
+            if (LINES.isEmpty()) next();
+            // Several lines a tick, until one has something to wait for
+            while (!LINES.isEmpty() && waiting == 0 && !busy && !chunks && !Film.walking()) run(mc, LINES.poll().strip());
+        } catch (Exception e) {
+            System.out.println("[rig] " + e);
+            LINES.clear();
+        }
+    }
+
+    private static void next() throws Exception {
+        if (running != null) {
+            Files.move(running, running.resolveSibling(running.getFileName() + ".done"));
+            running = null;
+        }
+        if (!Files.isDirectory(IN)) return;
+        try (Stream<Path> files = Files.list(IN)) {
+            running = files.filter(p -> p.toString().endsWith(".txt")).min(Comparator.naturalOrder()).orElse(null);
+        }
+        if (running != null) LINES.addAll(List.copyOf(Files.readAllLines(running)));
+    }
+
+    private static void run(Minecraft mc, String line) {
+        if (line.isEmpty() || line.startsWith("#")) return;
+        int space = line.indexOf(' ');
+        String word = space < 0 ? line : line.substring(0, space);
+        String rest = space < 0 ? "" : line.substring(space + 1);
+        switch (word) {
+            case "wait" -> waiting = Integer.parseInt(rest);
+            case "world" -> {
+                if (mc.player == null) {
+                    LINES.addFirst(line);
+                    waiting = 5;
+                }
+            }
+            case "chunks" -> {
+                chunks = true;
+                quiet = 0;
+            }
+            case "reload" -> {
+                busy = true;
+                mc.reloadResourcePacks().whenComplete((v, e) -> mc.execute(() -> {
+                    if (e != null) System.out.println("[rig] reload: " + e);
+                    busy = false;
+                    waiting = 40;
+                }));
+            }
+            case "packs" -> {
+                mc.getResourcePackRepository().reload();
+                mc.getResourcePackRepository().setSelected(List.of(rest.split(" ")));
+                LINES.addFirst("reload");
+            }
+            case "hud" -> {
+                if (mc.gui.hud.isHidden() == rest.equals("on")) mc.gui.hud.toggle();
+            }
+            case "fov" -> mc.options.fov().set(Integer.parseInt(rest));
+            case "distance" -> mc.options.renderDistance().set(Integer.parseInt(rest));
+            case "close" -> mc.gui.setScreen(null);
+            case "slot" -> mc.player.getInventory().setSelectedSlot(Integer.parseInt(rest));
+            case "walk" -> mc.options.keyUp.setDown(rest.equals("on"));
+            case "fps" -> System.out.println("[rig] fps " + mc.getFps());
+            case "film" -> Film.start(mc, HOME.resolve(rest).toString());
+            case "cut" -> Film.stop();
+            case "path" -> Film.path(rest);
+            case "turn" -> {
+                String[] to = rest.split(" ");
+                Film.turn(mc, Float.parseFloat(to[0]), Float.parseFloat(to[1]), Double.parseDouble(to[2]));
+            }
+            case "quit" -> mc.stop();
+            case "shot" -> {
+                busy = true;
+                Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), (NativeImage image) -> {
+                    try (image) {
+                        image.writeToFile(HOME.resolve(rest));
+                    } catch (Exception e) {
+                        System.out.println("[rig] shot: " + e);
+                    }
+                    busy = false;
+                });
+            }
+            default -> mc.player.connection.sendCommand(line);
+        }
+    }
+}

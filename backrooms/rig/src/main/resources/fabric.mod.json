@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1, "id": "rig", "version": "1", "environment": "client",
+  "mixins": ["rig.mixins.json"],
+  "depends": { "minecraft": "26.4.1" }
+}

@@ -1,0 +1,10 @@
+// Prints the floor plan a seed gives: calx plan.calx 7
+
+import std.env.{args}
+import level.{draw, make}
+
+fn main() {
+    let given = args()
+    let seed = if given.len() > 0 { u64.parse(given[0]) ?? 1 } else { 1 }
+    print(draw(make(seed)))
+}
