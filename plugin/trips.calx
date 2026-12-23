@@ -5,9 +5,10 @@ import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_SURVI
 import calcite.attrs.{Owner, on, save, session, task}
 import calcite.kit.{Event, Place, TaskOn, Text, from_bytes, str_field, to_bytes}
 import config.{Admin, Config}
-import level.{BUZZING, N}
+import level.{BUZZING}
 import marks.{touches}
 import pack.{ID, pop, push, show_mode}
+import pieces.{SIDE, piece_at}
 import place.{WORLD}
 import slips.{Landing, hidden_spot, landing, slip_at}
 
@@ -338,12 +339,19 @@ fn listen(ctx: RegionCtx, p: Player, at: Location, trip: mut Trip) ! AbiError {
     trip.buzz -= BEAT
     if trip.buzz <= 0 {
         trip.buzz = 240
-        // the lamps that flicker, in this copy of the level and those next to it
-        for (lx, lz) in BUZZING {
-            let x = f64(floor((at.x - f64(lx)) / f64(N) + 0.5) * N + lx) + 0.5
-            let z = f64(floor((at.z - f64(lz)) / f64(N) + 0.5) * N + lz) + 0.5
-            if (x - at.x) * (x - at.x) + (z - at.z) * (z - at.z) < 169.0 {
-                try ctx.player_play_sound(p, try sound(ctx, "buzz"), Vec3 { x: x, y: 67.0, z: z }, 0.55f32, 1.0f32)
+        // the lamps that flicker, in this piece of the level and those around it
+        let (px, pz) = (floor(at.x).floor_div(SIDE), floor(at.z).floor_div(SIDE))
+        for i in 0..9 {
+            let (tx, tz) = (px + i % 3 - 1, pz + i / 3 - 1)
+            let piece = piece_at(tx, tz)
+            for (column, row, lx, lz) in BUZZING {
+                if (column, row) != piece {
+                    continue
+                }
+                let (x, z) = (f64(tx * SIDE + lx) + 0.5, f64(tz * SIDE + lz) + 0.5)
+                if (x - at.x) * (x - at.x) + (z - at.z) * (z - at.z) < 169.0 {
+                    try ctx.player_play_sound(p, try sound(ctx, "buzz"), Vec3 { x: x, y: 67.0, z: z }, 0.55f32, 1.0f32)
+                }
             }
         }
     }

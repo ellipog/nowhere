@@ -1,0 +1,492 @@
+// Draws the level as it is in the pack, with the pack's own models and shaders and none of the camcorder's effects, without
+// starting the game. Windows only. It takes the game's own shader includes out of the client's jar.
+//
+//   calx run --release view.calx                     the places in tools/views.txt, into shots/view-NAME.png
+//   calx run --release view.calx -- hall pillars     just those
+//   calx run --release view.calx -- at 5.5 64 9.5 90 0
+
+import std.env.{args, variable}
+import std.fs.{is_file, read, read_text}
+import std.image.{Image, Kind}
+import std.json
+import std.json.{Json}
+import std.math.{PI, cos, sin, tan}
+import std.nbt.{Tag, parse_snbt}
+import std.zip.{Zip}
+import art.{TALL, WIDE}
+import gl.{Gl}
+import level.{D, FLOOR_Y, W, filled, make}
+import models.{blocks}
+import pieces.{SIDE, chair_at, hole_at, piece_at}
+import place.{enter}
+import sheet.{LAYERS, Sheet, WITH_CHAIR, WITH_HOLE, lay}
+
+const ACROSS: i32 = 1600
+const DOWN: i32 = 900
+/// How far to draw, in sections of 16 blocks.
+const REACH: i32 = 7
+/// The atlas, and where in it the game puts the biggest picture.
+const ATLAS: i32 = 4096
+const CORNER: i32 = 16
+/// How the game lays out the numbers a face is drawn from.
+const FACE: i32 = 2
+const SHAPE: i32 = 8
+const POINT: i32 = 2
+
+type V = (f64, f64, f64)
+
+/// One side of a model: its corners, where each is in the atlas, and the side of its block that hides it.
+struct Side {
+    at: [V; 4]
+    uv: [(f64, f64); 4]
+    hidden: V?
+}
+
+// ---- from a block's name to its model, as the plugin and then the game would find it
+
+/// One of a state's properties, or nothing.
+fn has(props: LinkedMap<String, String>, name: String) -> String {
+    return if let v = props.find(name) { v.copy() } else { String() }
+}
+
+/// `a[b=c,d=e]` as its name and its properties.
+fn split(state: String) -> (String, LinkedMap<String, String>) {
+    var props = LinkedMap<String, String>()
+    let (name, rest) = state.split_once("[") else return (state.copy(), props)
+    for pair in rest[..rest.len() - 1].split(",") {
+        if let (k, v) = pair.split_once("=") {
+            props.insert(k, v)
+        }
+    }
+    return (name, props)
+}
+
+/// The game's own block state a client is shown for one of the plugin's.
+fn shown(state: String) -> String ! Error {
+    let (name, props) = split(state)
+    let (_, short) = name.split_once(":") else fail "{name} has no namespace"
+    for (block, definition) in blocks() {
+        if block != short {
+            continue
+        }
+        let d = try parse_snbt(definition)
+        for one in 0usize..(d.get("states") ?? Tag.End).len() {
+            let s = (d.get("states") ?? Tag.End).at(one) ?? Tag.End
+            let when = s.get("when") ?? Tag.End
+            var right = true
+            for k in when.keys() {
+                right = right and ((when.get(k) ?? Tag.End).as_str() ?? "") == has(props, k)
+            }
+            if right {
+                return (s.get("shown") ?? Tag.End).as_str() ?? ""
+            }
+        }
+        if let all = (d.get("shown") ?? Tag.End).as_str() {
+            return all
+        }
+        // it keeps its template's properties
+        let template = (d.get("template") ?? Tag.End).as_str() ?? ""
+        let default = d.get("default") ?? Tag.End
+        var pairs: List<String> = []
+        for k in default.keys() {
+            let v = (default.get(k) ?? Tag.End).as_str() ?? ""
+            pairs.push("{k}={if let given = props.find(k) { given.copy() } else { v }}")
+        }
+        return "{template}[{pairs.join(",")}]"
+    }
+    fail "the plugin has no block {name}"
+}
+
+/// Whether a block state has these properties, as a blockstates file asks for them.
+fn fits(when: Json, props: LinkedMap<String, String>) -> bool {
+    if let any = when.get("OR") {
+        for i in 0usize..any.len() {
+            if fits(any.at(i) ?? Json.Null, props) {
+                return true
+            }
+        }
+        return false
+    }
+    if let all = when.get("AND") {
+        for i in 0usize..all.len() {
+            if not fits(all.at(i) ?? Json.Null, props) {
+                return false
+            }
+        }
+        return true
+    }
+    for k in when.keys() {
+        let want = (when.get(k) ?? Json.Null).as_str() ?? ""
+        if not want.split("|").contains(has(props, k)) {
+            return false
+        }
+    }
+    return true
+}
+
+/// The models a block state has in the pack, each as the file says it.
+fn applied(state: String) -> List<Json> ! Error {
+    let (name, props) = split(state)
+    let (_, short) = name.split_once(":") else fail "{name} has no namespace"
+    let file = "pack/assets/minecraft/blockstates/{short}.json"
+    let states = try json.parse((try read_text(file.copy())) ?? "")
+    var out: List<Json> = []
+    if let variants = states.get("variants") {
+        for k in variants.keys() {
+            let (_, want) = split("x[{k}]")
+            var good = true
+            for (p, v) in want {
+                good = good and has(props, p) == v
+            }
+            if good {
+                out.push(variants.get(k) ?? Json.Null)
+            }
+        }
+    }
+    if let parts = states.get("multipart") {
+        for i in 0usize..parts.len() {
+            let part = parts.at(i) ?? Json.Null
+            if fits(part.get("when") ?? Json.Null, props) {
+                out.push(part.get("apply") ?? Json.Null)
+            }
+        }
+    }
+    if out.len() == 0 {
+        fail "{file} has nothing for {state}"
+    }
+    return out
+}
+
+fn number(j: Json, path: String) -> f64 {
+    return (j.pointer(path) ?? Json.Null).as_f64() ?? 0.0
+}
+
+/// A point turned about an axis through the middle of nothing, by degrees.
+fn turn(p: V, axis: String, degrees: f64) -> V {
+    let (s, c) = (sin(degrees * PI / 180.0), cos(degrees * PI / 180.0))
+    let (x, y, z) = p
+    return if axis == "x" { (x, y * c - z * s, y * s + z * c) } else if axis == "y" { (x * c + z * s, y, z * c - x * s) } else { (x * c - y * s, x * s + y * c, z) }
+}
+
+fn away(side: String) -> V {
+    return match side {
+        "down" => (0.0, -1.0, 0.0),
+        "up" => (0.0, 1.0, 0.0),
+        "north" => (0.0, 0.0, -1.0),
+        "south" => (0.0, 0.0, 1.0),
+        "west" => (-1.0, 0.0, 0.0),
+        _ => (1.0, 0.0, 0.0),
+    }
+}
+
+/// Which corners of a box a side has, in the order the game goes: 0 for the lower of the two on an axis and 1 for the higher.
+fn corners(side: String) -> [[usize; 3]; 4] {
+    return match side {
+        "down" => [[0, 0, 1], [0, 0, 0], [1, 0, 0], [1, 0, 1]],
+        "up" => [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]],
+        "north" => [[1, 1, 0], [1, 0, 0], [0, 0, 0], [0, 1, 0]],
+        "south" => [[0, 1, 1], [0, 0, 1], [1, 0, 1], [1, 1, 1]],
+        "west" => [[0, 1, 0], [0, 0, 0], [0, 0, 1], [0, 1, 1]],
+        _ => [[1, 1, 1], [1, 0, 1], [1, 0, 0], [1, 1, 0]],
+    }
+}
+
+/// A model's point in its block, turned as the block states say.
+fn settle(p: V, tx: f64, ty: f64) -> V {
+    let q = turn(turn((p.0 / 16.0 - 0.5, p.1 / 16.0 - 0.5, p.2 / 16.0 - 0.5), "x", -tx), "y", -ty)
+    return (q.0 + 0.5, q.1 + 0.5, q.2 + 0.5)
+}
+
+/// Every side of what a block state looks like.
+fn sides_of(state: String) -> List<Side> ! Error {
+    var out: List<Side> = []
+    for part in try applied(state) {
+        let name = (part.get("model") ?? Json.Null).as_str() ?? ""
+        let (space, path) = name.split_once(":") else fail "{state} has the model {name}"
+        if space != "backrooms" {
+            fail "{state} looks like the game's own {name}"
+        }
+        let model = try json.parse((try read_text("pack/assets/backrooms/models/{path}.json")) ?? "")
+        let (tx, ty) = (number(part, "/x"), number(part, "/y"))
+        let elements = model.get("elements") ?? Json.Null
+        for i in 0usize..elements.len() {
+            let e = elements.at(i) ?? Json.Null
+            let ends = [[number(e, "/from/0"), number(e, "/from/1"), number(e, "/from/2")], [number(e, "/to/0"), number(e, "/to/1"), number(e, "/to/2")]]
+            let faces = e.get("faces") ?? Json.Null
+            for side in faces.keys() {
+                let f = faces.get(side) ?? Json.Null
+                let (u0, v0, u1, v1) = (number(f, "/uv/0"), number(f, "/uv/1"), number(f, "/uv/2"), number(f, "/uv/3"))
+                let uvs = [(u0, v0), (u0, v1), (u1, v1), (u1, v0)]
+                let quarter = usize.wrap(i32.saturate(number(f, "/rotation") / 90.0))
+                var made = Side { at: [(0.0, 0.0, 0.0); 4], uv: [(0.0, 0.0); 4], hidden: none }
+                for (k, c) in corners(side).enumerate() {
+                    var p = (ends[c[0]][0], ends[c[1]][1], ends[c[2]][2])
+                    if let r = e.get("rotation") {
+                        let (ox, oy, oz) = (number(r, "/origin/0"), number(r, "/origin/1"), number(r, "/origin/2"))
+                        let q = turn((p.0 - ox, p.1 - oy, p.2 - oz), (r.get("axis") ?? Json.Null).as_str() ?? "", number(r, "/angle"))
+                        p = (q.0 + ox, q.1 + oy, q.2 + oz)
+                    }
+                    made.at[k] = settle(p, tx, ty)
+                    let (u, v) = uvs[(k + quarter) % 4]
+                    made.uv[k] = ((u / 16.0 * f64.nearest(WIDE) + f64(CORNER)) / f64(ATLAS), (v / 16.0 * f64.nearest(TALL) + f64(CORNER)) / f64(ATLAS))
+                }
+                if let hides = (f.get("cullface") ?? Json.Null).as_str() {
+                    made.hidden = some(turn(turn(away(hides), "x", -tx), "y", -ty))
+                }
+                out.push(made)
+            }
+        }
+    }
+    return out
+}
+
+// ---- the shaders
+
+/// A shader with its includes in it, from the pack or else the game.
+fn with_includes(text: String, game: Zip) -> String ! Error {
+    var out = String()
+    for line in text.lines() {
+        let name = line.trim()
+        if not name.starts_with("#include <") {
+            out.push_str("{line}\n")
+            continue
+        }
+        let (space, file) = name[10..name.len() - 1].split_once(":") else fail "what's {line}?"
+        let path = "assets/{space}/shaders/include/{file}"
+        let more = if is_file("pack/{path}") { try read_text("pack/{path}") } else { String.from_utf8(try game.read_named(path)) }
+        out.push_str(try with_includes(more ?? "", game))
+    }
+    return out
+}
+
+fn shader(name: str, game: Zip) -> String ! Error {
+    let text = (try read_text("pack/assets/minecraft/shaders/core/{name}")) ?? ""
+    let all = try with_includes(text, game)
+    // the names as they are outside Vulkan
+    return all.replace("#version 330", "#version 330\n#define PER_FACE_INCREMENT {FACE}\n#define PER_BAKED_FACE_INCREMENT {SHAPE}\n#define PER_BAKED_FACE_VERTEX_INCREMENT {POINT}").replace("gl_VertexIndex", "gl_VertexID")
+}
+
+fn jar() -> List<u8> ! Error {
+    let home = variable("USERPROFILE") ?? "."
+    for at in ["{home}/.gradle/caches/fabric-loom/26.4.1/minecraft-client.jar", "{home}/AppData/Roaming/.minecraft/versions/26.4.1/26.4.1.jar"] {
+        if is_file(at) {
+            return try read(at.copy())
+        }
+    }
+    fail "Minecraft 26.4.1 isn't on this computer"
+}
+
+// ---- the picture
+
+fn word(out: mut List<u8>, v: u32) {
+    for shift in [0u32, 8, 16, 24] {
+        out.push(u8.wrap(v >> shift))
+    }
+}
+
+fn int(out: mut List<u8>, v: i32) {
+    word(mut out, u32.wrap(v))
+}
+
+fn float(out: mut List<u8>, v: f64) {
+    word(mut out, f32.nearest(v).to_bits())
+}
+
+fn whole(v: f64) -> i32 {
+    return i32.saturate((v + 0.5).floor())
+}
+
+struct World {
+    laid: Sheet
+}
+
+impl World {
+    /// Which of the sheet's states is at a place in the level, or none over and under it.
+    fn at(self, x: i32, y: i32, z: i32) -> usize {
+        let layer = y - FLOOR_Y + 1
+        if layer < 0 or layer >= LAYERS {
+            return 0
+        }
+        let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
+        let (column, row) = piece_at(px, pz)
+        let (sx, sz) = (column * SIDE + x - px * SIDE, row * SIDE + z - pz * SIDE)
+        let cell = self.laid.cells[usize.wrap((layer * D + sz) * W + sx)]
+        let (when, otherwise) = self.laid.palette.when[usize(cell)]
+        let there = (when != WITH_CHAIR or chair_at(x, z)) and (when != WITH_HOLE or hole_at(x, z))
+        return usize(if there { cell } else { otherwise })
+    }
+}
+
+struct View {
+    name: String
+    x: f64
+    y: f64
+    z: f64
+    yaw: f64
+    pitch: f64
+}
+
+fn views(given: List<String>) -> List<View> ! Error {
+    var out: List<View> = []
+    let read_one = |name: String, v: List<String>| {
+        let n = v.map(|t| f64.parse(t) ?? 0.0)
+        View { name: name.copy(), x: n[0], y: n[1], z: n[2], yaw: n[3], pitch: n[4] }
+    }
+    if given.len() == 6 and given[0] == "at" {
+        return [read_one("at", given[1..].copy())]
+    }
+    for line in ((try read_text("tools/views.txt")) ?? "").lines() {
+        var parts: List<String> = []
+        for word_ in line.split_whitespace() {
+            parts.push(word_.copy())
+        }
+        if parts.len() == 6 and (given.len() == 0 or given.contains(parts[0])) {
+            out.push(read_one(parts[0], parts[1..].copy()))
+        }
+    }
+    return out
+}
+
+fn main() ! Error {
+    _ = try enter()
+    let world = World { laid: lay(make(1)) }
+    let states = world.laid.palette.states.copy()
+    // every shape once, whichever faces have it
+    var numbers: List<u8> = []
+    var looks: List<List<Side>> = []
+    var first: List<i32> = []
+    var full: List<bool> = []
+    var shapes = 0
+    for s in states {
+        let there = s != "minecraft:air" and not s.starts_with("minecraft:light")
+        let real = if there { try shown(s) } else { String() }
+        let sides = if there { try sides_of(real) } else { [] }
+        first.push(shapes)
+        full.push(real.starts_with("minecraft:mushroom_stem"))
+        for side in sides {
+            for k in 0usize..4 {
+                let (x, y, z) = side.at[k]
+                for v in [x, y, z, side.uv[k].0, side.uv[k].1, 0.0, 0.0, 0.0] {
+                    float(mut numbers, v)
+                }
+            }
+            shapes += 1
+        }
+        looks.push(sides)
+    }
+    let atlas_start = numbers.len()
+
+    let game = try Zip.open(try jar())
+    let g = try Gl.open(ACROSS, DOWN)
+    let program = try g.program(try shader("terrain.vsh", game), try shader("terrain.fsh", game))
+    let level = (try Image.open("pack/assets/backrooms/textures/block/level.png")).to(Kind.Rgba)
+    assert(level.width() == WIDE and level.height() == TALL)
+
+    let row = usize.wrap(ATLAS) * 4
+    var atlas = filled(row * usize.wrap(ATLAS), 0u8)
+    for y in 0..TALL {
+        let to = (y + usize.wrap(CORNER)) * row + usize.wrap(CORNER) * 4
+        for i in 0..WIDE * 4 {
+            atlas[to + i] = level.pixels[y * WIDE * 4 + i]
+        }
+    }
+    g.picture(program, "Sampler0", 0, ATLAS, ATLAS, atlas)
+    g.picture(program, "Sampler2", 1, 1, 1, [255, 255, 255, 255])
+
+    for v in try views(args()) {
+        let eye = v.y + 1.62
+        let (bx, by, bz) = (i32.saturate(v.x.floor()), i32.saturate(eye.floor()), i32.saturate(v.z.floor()))
+        numbers.truncate(atlas_start)
+        // each section, and its first face and how many it has
+        var sections: List<(i32, i32, i32, i32, i32)> = []
+        var most = 0
+        for sy in (FLOOR_Y - 1).floor_div(16)..(FLOOR_Y + LAYERS - 2).floor_div(16) + 1 {
+            for sz in bz.floor_div(16) - REACH..bz.floor_div(16) + REACH + 1 {
+                for sx in bx.floor_div(16) - REACH..bx.floor_div(16) + REACH + 1 {
+                    let start = i32.wrap(u32.wrap(numbers.len() / 16))
+                    var count = 0
+                    for i in 0..4096 {
+                        let (ox, oy, oz) = (i % 16, i / 256, i / 16 % 16)
+                        let (x, y, z) = (sx * 16 + ox, sy * 16 + oy, sz * 16 + oz)
+                        let what = world.at(x, y, z)
+                        for (k, side) in looks[what].enumerate() {
+                            if let (dx, dy, dz) = side.hidden {
+                                if full[world.at(x + whole(dx), y + whole(dy), z + whole(dz))] {
+                                    continue
+                                }
+                            }
+                            let at = u32.wrap(ox * 15 + 7) | u32.wrap(oy * 15 + 7) << 8 | u32.wrap(oz * 15 + 7) << 16
+                            for n in [at, 0xFFFFFFFFu32, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, u32.wrap(first[what]) + u32.wrap(k), 0, 0] {
+                                word(mut numbers, n)
+                            }
+                            count += 1
+                        }
+                    }
+                    if count > 0 {
+                        sections.push((sx * 16, sy * 16, sz * 16, start, count))
+                        most = most.max(count)
+                    }
+                }
+            }
+        }
+        g.numbers(program, "TerrainVertexBuffer", 2, numbers)
+        var order: List<u8> = []
+        for i in 0..most {
+            for k in [0, 1, 2, 2, 3, 0] {
+                int(mut order, i * 4 + k)
+            }
+        }
+        g.order(order)
+
+        var globals: List<u8> = []
+        for n in [bx, by, bz, 0] {
+            int(mut globals, n)
+        }
+        for n in [f64(bx) - v.x, f64(by) - eye, f64(bz) - v.z, 0.02, f64(ACROSS), f64(DOWN), 0.0, 0.0] {
+            float(mut globals, n)
+        }
+        g.uniforms(program, "Globals", 0, globals)
+        // 70 degrees up and down, from 5 cm to 1 km
+        let (near, far) = (0.05, 1000.0)
+        let up = 1.0 / tan(35.0 * PI / 180.0)
+        var lens: List<u8> = []
+        for n in [up * f64(DOWN) / f64(ACROSS), 0.0, 0.0, 0.0, 0.0, up, 0.0, 0.0, 0.0, 0.0, (far + near) / (near - far), -1.0, 0.0, 0.0, 2.0 * far * near / (near - far), 0.0] {
+            float(mut lens, n)
+        }
+        g.uniforms(program, "Projection", 1, lens)
+        let (yaw, pitch) = (v.yaw * PI / 180.0, v.pitch * PI / 180.0)
+        let f: V = (-sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
+        let r: V = (-cos(yaw), 0.0, -sin(yaw))
+        let u: V = (r.1 * f.2 - r.2 * f.1, r.2 * f.0 - r.0 * f.2, r.0 * f.1 - r.1 * f.0)
+        var turned: List<u8> = []
+        for n in [r.0, u.0, -f.0, 0.0, r.1, u.1, -f.1, 0.0, r.2, u.2, -f.2, 0.0, 0.0, 0.0, 0.0, 1.0] {
+            float(mut turned, n)
+        }
+        for n in [ATLAS, ATLAS, 0, 0] {
+            int(mut turned, n)
+        }
+        g.uniforms(program, "TerrainUniform", 2, turned)
+        var fog: List<u8> = []
+        for n in [0.0, 0.0, 0.0, 1.0, 1.0e6, 2.0e6, 1.0e6, 2.0e6, 1.0e6, 1.0e6, 0.0, 0.0] {
+            float(mut fog, n)
+        }
+        g.uniforms(program, "Fog", 3, fog)
+        g.clear()
+        for (x, y, z, start, count) in sections {
+            var section: List<u8> = []
+            for n in [x, y, z] {
+                int(mut section, n)
+            }
+            float(mut section, 1.0)
+            for n in [start, 0, 0, 0] {
+                int(mut section, n)
+            }
+            g.uniforms(program, "ChunkSection", 4, section)
+            g.draw(count * 6)
+        }
+        try g.check()
+        let picture = Image.from_pixels(usize.wrap(ACROSS), usize.wrap(DOWN), Kind.Rgb, g.pixels())
+        try picture.save("shots/view-{v.name}.png")
+        println("shots/view-{v.name}.png")
+    }
+}

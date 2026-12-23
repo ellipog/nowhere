@@ -1,0 +1,91 @@
+/// Which block is where on the sheet.
+module sheet
+
+import level.{D, FLICKER, FLOOR_Y, HEAD, HIGH, LIT, Level, NO_LAMP, OFF, W, WALL, filled}
+import models.{WAYS}
+
+/// The states the level is made of, each under its number.
+pub struct Palette {
+    pub states: List<String>
+    /// When each is there, and the number of what's there otherwise.
+    pub when: List<(u8, u8)>
+}
+
+const ALWAYS: u8 = 0
+pub const WITH_CHAIR: u8 = 1
+pub const WITH_HOLE: u8 = 2
+
+impl Palette {
+    fn of(mut self, state: own String) -> u8 {
+        return self.sometimes(state, ALWAYS, 0)
+    }
+
+    fn sometimes(mut self, state: own String, when: u8, otherwise: u8) -> u8 {
+        for (i, s) in self.states.enumerate() {
+            if s == state {
+                return u8.wrap(i)
+            }
+        }
+        self.states.push(state)
+        self.when.push((when, otherwise))
+        return u8.wrap(self.states.len() - 1)
+    }
+}
+
+/// From under the carpet's top to the ceiling.
+pub const LAYERS: i32 = HIGH + 2
+
+/// Which way what came down lies.
+fn lies(x: i32, z: i32) -> str {
+    return WAYS[usize.wrap((x * 7 + z * 3) % 4)]
+}
+
+/// The sheet's blocks, a layer at a time from the carpet up, north to south and west to east, and what each number stands for.
+pub struct Sheet {
+    pub palette: Palette
+    pub cells: List<u8>
+}
+
+pub fn lay(l: Level) -> Sheet {
+    var palette = Palette { states: [], when: [] }
+    let air = palette.of(String("minecraft:air"))
+    let tiles = palette.of(String("nowhere:ceiling"))
+    var cells = filled(usize.wrap(W * D * LAYERS), air)
+    let place = |x: i32, y: i32, z: i32| usize.wrap(((y - FLOOR_Y + 1) * D + z) * W + x)
+    for z in 0..D {
+        for x in 0..W {
+            cells[place(x, FLOOR_Y - 1, z)] = palette.of(String("nowhere:carpet"))
+            let c = l.cell(x, z)
+            let lamp = l.lamp(x, z)
+            if c == WALL {
+                let foot = if let side = l.socket(x, z) { "nowhere:socket[facing={WAYS[side]}]" } else { String("nowhere:skirting") }
+                cells[place(x, FLOOR_Y, z)] = palette.of(foot)
+                for y in 1..HIGH {
+                    cells[place(x, FLOOR_Y + y, z)] = palette.of(String("nowhere:wall"))
+                }
+            } else if c == HEAD {
+                cells[place(x, FLOOR_Y + HIGH - 1, z)] = palette.of(String("nowhere:wall"))
+            } else if lamp == LIT or lamp == FLICKER {
+                // a stem can't shine, so what's in the room is lit from just under the lamp
+                cells[place(x, FLOOR_Y + HIGH - 1, z)] = palette.of(String("minecraft:light[level=15]"))
+            } else if l.missing(x, z) {
+                cells[place(x, FLOOR_Y, z)] = palette.sometimes("nowhere:fallen_tile[facing={lies(x, z)}]", WITH_HOLE, air)
+                cells[place(x, FLOOR_Y + 2, z)] = palette.sometimes("nowhere:cable[facing={lies(x, z)}]", WITH_HOLE, air)
+            }
+            cells[place(x, FLOOR_Y + HIGH, z)] = if lamp != NO_LAMP {
+                assert(lamp == LIT or lamp == FLICKER or lamp == OFF)
+                palette.of("nowhere:lamp[state={if lamp == LIT { "on" } else if lamp == OFF { "off" } else { "flicker" }}]")
+            } else if l.missing(x, z) {
+                palette.sometimes(String("nowhere:hole"), WITH_HOLE, tiles)
+            } else if l.vent(x, z) {
+                palette.of(String("nowhere:vent"))
+            } else {
+                tiles
+            }
+        }
+    }
+    for c in l.chairs {
+        cells[place(c.x, FLOOR_Y, c.z)] = palette.sometimes("nowhere:{if c.tipped { "tipped_chair" } else { "chair" }}[facing={c.facing}]", WITH_CHAIR, air)
+    }
+    return Sheet { palette: palette, cells: cells }
+}

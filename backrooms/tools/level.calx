@@ -1,10 +1,13 @@
-// The floor plan. It repeats every N blocks in both directions, so the level has no edge.
+// The floor plans of the level's pieces, all on one sheet that repeats every W by D blocks. pieces.calx says which goes where.
 //
-// The plugin, the lighting and the shader all read the same plan.
+// The plugin, the lighting and the shader all read the same sheet.
 
 import std.random.{Random}
+import pieces.{ACROSS, DOWN, NORTHS, SIDE, WESTS}
 
-pub const N: i32 = 60
+/// Blocks across the sheet, and down it.
+pub const W: i32 = 96
+pub const D: i32 = 216
 /// Where the carpet's top is, in the world.
 pub const FLOOR_Y: i32 = 64
 /// Blocks between the carpet and the ceiling.
@@ -27,21 +30,16 @@ pub const LAMP_Z: i32 = 4
 pub struct Level {
     pub cells: List<u8>
     pub lamps: List<u8>
-    pub things: List<Thing>
+    /// Places where a chair can stand. It's there in some of the copies of its piece.
+    pub chairs: List<Chair>
 }
 
-/// Something that stands on the carpet.
-pub struct Thing {
+pub struct Chair {
     pub x: i32
     pub z: i32
-    pub kind: u8
+    pub tipped: bool
     pub facing: str
 }
-
-pub const CHAIR: u8 = 1
-pub const TIPPED: u8 = 2
-/// A ceiling tile that came down.
-pub const FALLEN: u8 = 3
 
 /// The same number for the same place, for the odd thing here and there.
 pub fn chance(x: i32, z: i32, seed: i32) -> f64 {
@@ -51,7 +49,529 @@ pub fn chance(x: i32, z: i32, seed: i32) -> f64 {
 }
 
 pub fn at(x: i32, z: i32) -> usize {
-    return usize.wrap(z.floor_mod(N) * N + x.floor_mod(N))
+    return usize.wrap(z.floor_mod(D) * W + x.floor_mod(W))
+}
+
+// ---- the sides of the pieces
+
+/// What's around the side between a piece and the one to its west: two blocks to the west of it and two to the east, from the
+/// fourth row down. `#` wall, `.` open, `^` open under a head, `o` a lamp.
+const WEST_BANDS: [[str; 18]; 2] = [
+    // a corridor that goes through, and the end of a wall
+    [
+        "....",
+        "....",
+        "....",
+        "o..o",
+        "....",
+        "####",
+        "....",
+        "o..o",
+        "....",
+        "####",
+        "....",
+        "o..o",
+        "....",
+        "..#.",
+        "..#.",
+        "o.#.",
+        "..#.",
+        "..#.",
+    ],
+    // a wall with a door and a gap, that isn't quite straight
+    [
+        "....",
+        "..#.",
+        "..#.",
+        "o.#.",
+        "..##",
+        "..#.",
+        "..^.",
+        "o.#.",
+        "###.",
+        ".#..",
+        ".#..",
+        "o#.o",
+        ".#..",
+        "....",
+        "....",
+        "o..o",
+        ".#..",
+        ".###",
+    ],
+]
+/// The same between a piece and the one to its north: two blocks to the north and three to the south, from the third column on.
+const NORTH_BANDS: [[str; 5]; 3] = [
+    [
+        "..o..o#.o.#...o..o..",
+        "......#...#.........",
+        "......#...#....####.",
+        "......#...#.........",
+        "..o..o#.o.#...o..o..",
+    ],
+    [
+        "..o..o..o#.o..o..o..",
+        ".........#..........",
+        "#####^########...###",
+        "...#........#.......",
+        "..o#.o..o..o#.o..o..",
+    ],
+    [
+        "...#.......o..o..o..",
+        "####^#####..........",
+        ".........#..#...#...",
+        ".........#..........",
+        "..o..o..o#.o..o..o..",
+    ],
+]
+// Where four pieces meet it's always open, and lit.
+
+/// Which kind of side a block is near enough to that it's the same in every piece with that side.
+pub enum Near {
+    /// By the side to the west or east of it: its kind, and how far down it.
+    West(i32, i32)
+    /// By the side to the north or south of it: its kind, and how far along it.
+    North(i32, i32)
+    Corner
+    Inside
+}
+
+pub fn near(x: i32, z: i32) -> Near {
+    let (lx, lz) = (x.floor_mod(SIDE), z.floor_mod(SIDE))
+    let by_x = lx < 2 or lx >= SIDE - 2
+    if by_x and (lz < 3 or lz >= SIDE - 3) {
+        return Near.Corner
+    }
+    if by_x {
+        return Near.West(WESTS[usize.wrap((x + 2).floor_div(SIDE).floor_mod(ACROSS))], lz)
+    }
+    if lz < 3 or lz >= SIDE - 2 {
+        return Near.North(NORTHS[usize.wrap((z + 2).floor_div(SIDE).floor_mod(DOWN))], lx)
+    }
+    return Near.Inside
+}
+
+/// How old a lamp is, from 0 to 1. By a side it's the same wherever that side comes back.
+pub fn age(x: i32, z: i32) -> f64 {
+    let (lx, lz) = ((x + 2).floor_mod(SIDE), (z + 3).floor_mod(SIDE))
+    return match near(x, z) {
+        Near.West(kind, _) => chance(lx, lz + 100 * kind, 71),
+        Near.North(kind, _) => chance(lx, lz + 100 * kind, 72),
+        Near.Corner => chance(lx, lz, 73),
+        Near.Inside => chance(x.floor_mod(W), z.floor_mod(D), 74),
+    }
+}
+
+// ---- what's inside them
+
+enum Kind {
+    Rooms
+    /// Few walls.
+    Hall
+    /// More and smaller rooms.
+    Dense
+    /// This many blocks from one pillar to the next.
+    Pillars(i32)
+    /// A corridor between the west and the east side, one between the north and the south, or both.
+    Corridor(bool, bool)
+    /// The first room: a long view with walls that end halfway.
+    First
+}
+
+struct Style {
+    kind: Kind
+    /// How many of its lamps are out.
+    out: f64
+}
+
+fn style(column: i32, row: i32) -> Style {
+    // R rooms, H a hall, D dense, P and Q pillars, E a corridor to the east, S one to the south, X both, F the first room.
+    // A small letter is one where hardly a lamp works.
+    let map: [str; 9] = [
+        "XSRS",
+        "ERPD",
+        "RHDr",
+        "EDHR",
+        "HrFQ",
+        "ERDH",
+        "RHRD",
+        "hDRR",
+        "DQrR",
+    ]
+    let c = map[usize.wrap(row)].byte_at(usize.wrap(column))
+    let small = c >= b'a'
+    let kind = match if small { c - 32 } else { c } {
+        b'H' => Kind.Hall,
+        b'D' => Kind.Dense,
+        b'P' => Kind.Pillars(3),
+        b'Q' => Kind.Pillars(6),
+        b'E' => Kind.Corridor(true, false),
+        b'S' => Kind.Corridor(false, true),
+        b'X' => Kind.Corridor(true, true),
+        b'F' => Kind.First,
+        _ => Kind.Rooms,
+    }
+    // in some hardly any are out, in others nearly half
+    let tired = chance(column, row, 31) < 0.25 and c != b'F'
+    return Style { kind: kind, out: if small { 1.0 } else if tired { 0.40 } else { 0.05 } }
+}
+
+const FIRST: [str; 17] = [
+    "################",
+    "#......#.......#",
+    "#......#.......#",
+    "#..............#",
+    "#..............^",
+    "#####..........^",
+    "...............#",
+    "...............#",
+    "...........#####",
+    "#..............#",
+    "#..............#",
+    "#....###.......#",
+    "#......#.......#",
+    "^......#.......^",
+    "^..............^",
+    "#..............#",
+    "######.....#####",
+]
+
+/// A stretch of wall, from its first block on.
+struct Run {
+    x: i32
+    z: i32
+    dx: i32
+    dz: i32
+    long: i32
+}
+
+/// One piece as it's drawn, by its own coordinates. Those just outside it are its neighbours' on the sheet.
+struct Piece {
+    cells: List<u8>
+    x: i32
+    z: i32
+    runs: List<Run>
+}
+
+/// Whether a place isn't by any of the piece's sides.
+fn inside(x: i32, z: i32) -> bool {
+    return x >= 2 and x < SIDE - 2 and z >= 3 and z < SIDE - 2
+}
+
+/// From one number to another, both included.
+fn between(r: mut Random, a: i32, b: i32) -> i32 {
+    return a + i32.wrap(r.below(u64.wrap(i64(b - a + 1))))
+}
+
+impl Piece {
+    fn get(self, x: i32, z: i32) -> u8 {
+        return self.cells[at(self.x + x, self.z + z)]
+    }
+
+    fn put(mut self, x: i32, z: i32, block: u8) {
+        self.cells[at(self.x + x, self.z + z)] = block
+    }
+
+    /// Whether a wall there would run right beside another.
+    fn beside(self, x: i32, z: i32, dx: i32, dz: i32) -> bool {
+        for s in [-2, -1, 1, 2] {
+            if self.get(x + dz * s, z + dx * s) == WALL and self.get(x + dz * s - dx, z + dx * s - dz) == WALL {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Grows a wall a block at a time. It ends where it meets another, or before it runs beside one.
+    fn grow(mut self, x: i32, z: i32, dx: i32, dz: i32, long: i32) {
+        var n = 0
+        while inside(x + dx * n, z + dz * n) and self.get(x + dx * n, z + dz * n) != WALL {
+            if n > 0 and self.beside(x + dx * n, z + dz * n, dx, dz) {
+                break
+            }
+            // no gap of a single block between its end and the next wall
+            if n >= long and self.get(x + dx * (n + 1), z + dz * (n + 1)) != WALL {
+                break
+            }
+            self.put(x + dx * n, z + dz * n, WALL)
+            n += 1
+        }
+        let (ex, ez) = (x + dx * n, z + dz * n)
+        if not inside(ex, ez) and self.get(ex, ez) != WALL {
+            // it came out at another side, where no wall goes on
+            for _ in 0..3 {
+                if n > 1 {
+                    n -= 1
+                    self.put(x + dx * n, z + dz * n, OPEN)
+                }
+            }
+        }
+        if n > 0 {
+            self.runs.push(Run { x: x, z: z, dx: dx, dz: dz, long: n })
+        }
+    }
+
+    /// Goes on with the walls that come in from the sides.
+    fn join(mut self, r: mut Random, least: i32, most: i32) {
+        var starts: List<(i32, i32, i32, i32)> = []
+        for i in 3..SIDE - 2 {
+            starts.push((2, i, 1, 0))
+            starts.push((SIDE - 3, i, -1, 0))
+        }
+        for i in 2..SIDE - 2 {
+            starts.push((i, 3, 0, 1))
+            starts.push((i, SIDE - 3, 0, -1))
+        }
+        r.shuffle(mut starts)
+        for (x, z, dx, dz) in starts {
+            if self.get(x - dx, z - dz) == WALL and self.get(x, z) != WALL {
+                self.grow(x, z, dx, dz, between(mut r, least, most))
+            }
+        }
+    }
+
+    fn walls(self) -> i32 {
+        var n = 0
+        for z in 3..SIDE - 2 {
+            for x in 2..SIDE - 2 {
+                n += if self.get(x, z) == WALL { 1 } else { 0 }
+            }
+        }
+        return n
+    }
+
+    /// Adds walls, most of them off another, until there are this many blocks of them.
+    fn fill(mut self, r: mut Random, blocks: i32, most: i32) {
+        for _ in 0..600 {
+            if self.walls() >= blocks {
+                return
+            }
+            let along = r.coin()
+            let back = r.coin()
+            let (x, z) = if along { (between(mut r, 2, SIDE - 3), between(mut r, 5, SIDE - 5)) } else { (between(mut r, 4, SIDE - 5), between(mut r, 3, SIDE - 3)) }
+            let (dx, dz) = if along { (if back { -1 } else { 1 }, 0) } else { (0, if back { -1 } else { 1 }) }
+            if self.get(x - dx, z - dz) != WALL and not r.chance(0.05) {
+                continue
+            }
+            var room = true
+            for i in 0..3 {
+                room = room and inside(x + dx * i, z + dz * i)
+                for s in -2..3 {
+                    room = room and self.get(x + dx * i + dz * s, z + dz * i + dx * s) != WALL
+                }
+            }
+            if room {
+                self.grow(x, z, dx, dz, between(mut r, 3, most))
+            }
+        }
+    }
+
+    /// Cuts a door or a gap in some of the walls.
+    fn cut(mut self, r: mut Random, share: f64) {
+        for run in self.runs.copy() {
+            // a long one gets more of them
+            for _ in 0..(run.long + 3) / 7 + 1 {
+                if run.long < 4 or not r.chance(share) {
+                    continue
+                }
+                let wide = (if r.chance(0.45) { 1 } else { between(mut r, 2, 3) }).min(run.long - 2)
+                let from = between(mut r, 1, run.long - wide - 1)
+                var plain = true
+                for i in from - 1..from + wide + 1 {
+                    let (x, z) = (run.x + run.dx * i, run.z + run.dz * i)
+                    plain = plain and self.get(x, z) == WALL
+                    if i >= from and i < from + wide {
+                        plain = plain and self.get(x + run.dz, z + run.dx) != WALL and self.get(x - run.dz, z - run.dx) != WALL
+                    }
+                }
+                if plain {
+                    for i in from..from + wide {
+                        self.put(run.x + run.dx * i, run.z + run.dz * i, if wide == 1 { HEAD } else { OPEN })
+                    }
+                }
+            }
+        }
+    }
+
+    /// The open blocks of the piece one can walk to from its corner, without leaving it.
+    fn walk(self) -> List<bool> {
+        var seen = filled(usize.wrap(SIDE * SIDE), false)
+        var todo: List<(i32, i32)> = [(0, 0)]
+        seen[0] = true
+        while let (x, z) = todo.pop() {
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, nz) = (x + dx, z + dz)
+                if nx < 0 or nz < 0 or nx >= SIDE or nz >= SIDE or self.get(nx, nz) == WALL {
+                    continue
+                }
+                let n = usize.wrap(nz * SIDE + nx)
+                if not seen[n] {
+                    seen[n] = true
+                    todo.push((nx, nz))
+                }
+            }
+        }
+        return seen
+    }
+
+    /// Opens walls until all of the piece can be walked to. False if it can't be.
+    fn connect(mut self, r: mut Random) -> bool {
+        loop {
+            let seen = self.walk()
+            var doors: List<(i32, i32)> = []
+            var closed = false
+            for z in 0..SIDE {
+                for x in 0..SIDE {
+                    if self.get(x, z) != WALL {
+                        closed = closed or not seen[usize.wrap(z * SIDE + x)]
+                    } else if inside(x, z) {
+                        for (dx, dz) in [(1, 0), (0, 1)] {
+                            let open = self.get(x + dx, z + dz) != WALL and self.get(x - dx, z - dz) != WALL
+                            if open and seen[usize.wrap((z + dz) * SIDE + x + dx)] != seen[usize.wrap((z - dz) * SIDE + x - dx)] {
+                                doors.push((x, z))
+                            }
+                        }
+                    }
+                }
+            }
+            if not closed {
+                return true
+            }
+            let (x, z) = r.pick(doors) else return false
+            self.put(x, z, HEAD)
+        }
+    }
+
+    /// Whether no wall is between a block and the one this far from it.
+    fn sees(self, x: i32, z: i32, dx: i32, dz: i32) -> bool {
+        for i in 0..9 {
+            if self.get(x + (dx * i + 4).floor_div(8), z + (dz * i + 4).floor_div(8)) == WALL {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Whether a wall would touch a lamp here, which hangs in the west half of its block.
+    fn crowded(self, x: i32, z: i32) -> bool {
+        return self.get(x - 1, z) == WALL or self.get(x, z - 1) == WALL or self.get(x, z + 1) == WALL
+    }
+
+    fn draw(mut self, r: mut Random, kind: Kind) {
+        match kind {
+            Kind.First => {
+                for (k, row) in FIRST.enumerate() {
+                    for i in 0usize..row.len() {
+                        self.put(5 + i32.wrap(u32.wrap(i)), 4 + i32.wrap(u32.wrap(k)), what(row.byte_at(i)))
+                    }
+                }
+                self.join(mut r, 6, 6)
+            },
+            Kind.Pillars(step_) => {
+                for z in [4, 8, 12, 16, 20] {
+                    var x = 5
+                    while x < SIDE - 4 {
+                        self.put(x, z, WALL)
+                        x += step_
+                    }
+                }
+                self.join(mut r, 1, 2)
+            },
+            Kind.Corridor(east, south) => {
+                let gap = |i: i32, other: bool| other and i > 8 and i < 12
+                for line in [8, 12] {
+                    if east {
+                        for i in 2..SIDE - 2 {
+                            self.put(i, line, if gap(i, south) { OPEN } else { WALL })
+                        }
+                        self.runs.push(Run { x: 2, z: line, dx: 1, dz: 0, long: 6 })
+                        self.runs.push(Run { x: 13, z: line, dx: 1, dz: 0, long: 9 })
+                    }
+                    if south {
+                        for i in 3..SIDE - 2 {
+                            self.put(line, i, if gap(i, east) { OPEN } else { WALL })
+                        }
+                        self.runs.push(Run { x: line, z: 13, dx: 0, dz: 1, long: 9 })
+                    }
+                }
+                self.join(mut r, 3, 7)
+                self.fill(mut r, 78, 8)
+                self.cut(mut r, 0.6)
+            },
+            Kind.Hall => {
+                self.join(mut r, 1, 5)
+                self.fill(mut r, 26, 5)
+                self.cut(mut r, 0.3)
+            },
+            Kind.Rooms => {
+                self.join(mut r, 3, 12)
+                self.fill(mut r, 72, 11)
+                self.cut(mut r, 0.6)
+            },
+            Kind.Dense => {
+                self.join(mut r, 4, 12)
+                self.fill(mut r, 104, 9)
+                self.cut(mut r, 0.6)
+            },
+        }
+    }
+}
+
+fn what(c: u8) -> u8 {
+    return if c == b'#' { WALL } else if c == b'^' { HEAD } else { OPEN }
+}
+
+/// Draws the sides of every piece.
+fn sides() -> (List<u8>, List<u8>) {
+    var cells = filled(usize.wrap(W * D), OPEN)
+    var lamps = filled(usize.wrap(W * D), NO_LAMP)
+    for z in 0..D {
+        for x in 0..W {
+            let (lx, lz) = ((x + 2).floor_mod(SIDE), (z + 2).floor_mod(SIDE))
+            let c = match near(x, z) {
+                Near.West(kind, down) => WEST_BANDS[usize.wrap(kind)][usize.wrap(down - 3)].byte_at(usize.wrap(lx)),
+                Near.North(kind, along) => NORTH_BANDS[usize.wrap(kind)][usize.wrap(lz)].byte_at(usize.wrap(along - 2)),
+                Near.Corner => if x % LAMP_X == 1 and z % LAMP_Z == 2 { b'o' } else { b'.' },
+                Near.Inside => b'.',
+            }
+            cells[at(x, z)] = what(c)
+            if c == b'o' {
+                assert(x % LAMP_X == 1 and z % LAMP_Z == 2)
+                lamps[at(x, z)] = LIT
+            }
+        }
+    }
+    return (cells, lamps)
+}
+
+const WAYS: [str; 4] = ["north", "east", "south", "west"]
+
+pub fn make(seed: u64) -> Level {
+    let (cells, lamps) = sides()
+    var level = Level { cells: cells, lamps: lamps, chairs: [] }
+    for row in 0..DOWN {
+        for column in 0..ACROSS {
+            var tries = 0u64
+            loop {
+                assert(tries < 400)
+                var r = Random.new(seed * 1000003 + u64.wrap(i64(row * ACROSS + column)) * 1000 + tries)
+                tries += 1
+                if let l = level.with(column, row, mut r) {
+                    level = l
+                    break
+                }
+            }
+        }
+    }
+    return level
+}
+
+/// A wall one can come in through, and which way it faces.
+pub struct Landing {
+    pub x: i32
+    pub z: i32
+    pub dx: i32
+    pub dz: i32
 }
 
 impl Level {
@@ -63,325 +583,141 @@ impl Level {
         return self.lamps[at(x, z)]
     }
 
-    /// Whether a ceiling tile is gone.
-    pub fn missing(self, x: i32, z: i32) -> bool {
-        return self.cell(x, z) == OPEN and self.lamp(x, z) == NO_LAMP and chance(x.floor_mod(N), z.floor_mod(N), 2) < 0.006
-    }
-
     pub fn is_wall(self, x: i32, z: i32) -> bool {
         return self.cells[at(x, z)] == WALL
     }
-}
 
-/// Where the walls run, before some are left out: lines at uneven gaps that add up to N.
-fn lines(r: mut Random) -> List<i32> {
-    loop {
-        var out: List<i32> = []
-        var x = 0
-        while x < N {
-            out.push(x)
-            x += i32.wrap(r.range(4, 9))
-        }
-        if x == N {
-            return out
-        }
-    }
-}
-
-struct Plan {
-    cells: List<u8>
-}
-
-impl Plan {
-    fn put(mut self, across: bool, line: i32, along: i32, what: u8) {
-        self.cells[if across { at(along, line) } else { at(line, along) }] = what
+    fn plain(self, x: i32, z: i32) -> bool {
+        return self.cell(x, z) == OPEN and self.lamp(x, z) == NO_LAMP
     }
 
-    /// One stretch of wall between two crossings: whole, with an opening, a stub, or none at all.
-    fn stretch(mut self, r: mut Random, across: bool, line: i32, from: i32, to: i32) {
-        let long = to - from
-        let roll = r.float()
-        // some walls miss the line they belong on
-        let off = if r.chance(0.16) { if r.coin() { 1 } else { -1 } } else { 0 }
-        if roll < 0.30 {
-            return
-        }
-        if roll < 0.52 {
-            for i in from..to + 1 {
-                self.put(across, line + off, i, WALL)
-            }
-        } else if roll < 0.80 {
-            let wide = i32.wrap(r.range(1, 4)).min(long - 2)
-            let gap = from + 1 + i32.wrap(r.below(u64.wrap(i64(long - wide))))
-            let what = if r.chance(0.45) { HEAD } else { OPEN }
-            for i in from..to + 1 {
-                self.put(across, line + off, i, if i >= gap and i < gap + wide { what } else { WALL })
-            }
-        } else {
-            let n = 1 + i32.wrap(r.below(u64.wrap(i64(long))))
-            let end = r.coin()
-            for i in 0..n {
-                self.put(across, line + off, if end { from + i } else { to - i }, WALL)
+    /// Whether a ceiling tile can be gone here.
+    pub fn missing(self, x: i32, z: i32) -> bool {
+        return self.plain(x, z) and chance(x.floor_mod(W), z.floor_mod(D), 2) < 0.012
+    }
+
+    pub fn vent(self, x: i32, z: i32) -> bool {
+        return self.plain(x, z) and not self.missing(x, z) and chance(x.floor_mod(W), z.floor_mod(D), 2) < 0.024
+    }
+
+    /// Which side of a block of wall has a power socket, if one does: north, east, south or west, from 0.
+    pub fn socket(self, x: i32, z: i32) -> usize? {
+        if chance(x.floor_mod(W), z.floor_mod(D), 1) < 0.09 {
+            for (i, (dx, dz)) in [(0, -1), (1, 0), (0, 1), (-1, 0)].enumerate() {
+                if not self.is_wall(x + dx, z + dz) {
+                    return some(i)
+                }
             }
         }
+        return none
     }
-}
 
-/// The open cells one can walk to from the first.
-fn walk(cells: List<u8>) -> List<bool> {
-    var seen = filled(cells.len(), false)
-    var start = 0usize
-    while cells[start] == WALL {
-        start += 1
-    }
-    var todo: List<usize> = [start]
-    seen[start] = true
-    while let c = todo.pop() {
-        let x = i32.wrap(u32.wrap(c)) % N
-        let z = i32.wrap(u32.wrap(c)) / N
-        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let n = at(x + dx, z + dz)
-            if not seen[n] and cells[n] != WALL {
-                seen[n] = true
-                todo.push(n)
-            }
-        }
-    }
-    return seen
-}
-
-/// Opens walls until every room can be walked to.
-fn connect(cells: mut List<u8>, r: mut Random) {
-    loop {
-        let seen = walk(cells)
-        var doors: List<usize> = []
-        var closed = false
-        for z in 0..N {
-            for x in 0..N {
-                let c = at(x, z)
-                if cells[c] != WALL {
-                    if not seen[c] {
-                        closed = true
-                    }
+    /// The walls in a piece that look like nothing in particular and have room in front of them.
+    pub fn landings(self, column: i32, row: i32) -> List<Landing> {
+        var out: List<Landing> = []
+        for lz in 2..SIDE - 2 {
+            for lx in 2..SIDE - 2 {
+                let (x, z) = (column * SIDE + lx, row * SIDE + lz)
+                if self.cell(x, z) != WALL or self.socket(x, z) != none {
                     continue
                 }
-                for (dx, dz) in [(1, 0), (0, 1)] {
-                    let a = at(x + dx, z + dz)
-                    let b = at(x - dx, z - dz)
-                    if cells[a] != WALL and cells[b] != WALL and seen[a] != seen[b] {
-                        doors.push(c)
+                for (dx, dz) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
+                    // someone who comes in stands in this piece too
+                    let (ex, ez) = (lx + dx * 4, lz + dz * 4)
+                    var good = ex >= 0 and ez >= 0 and ex < SIDE and ez < SIDE
+                    for i in -2..3 {
+                        // the wall goes on to both sides, with nothing right before it
+                        good = good and self.is_wall(x + dz * i, z + dx * i) and self.cell(x + dz * i + dx, z + dx * i + dz) == OPEN
                     }
-                }
-            }
-        }
-        if not closed {
-            return
-        }
-        if let d = r.pick(doors) {
-            cells[d] = HEAD
-        } else {
-            // a room with walls two thick around it: fill it in
-            for (i, s) in seen.enumerate() {
-                if not s {
-                    cells[i] = WALL
-                }
-            }
-            return
-        }
-    }
-}
-
-/// Rooms drawn by hand over the plan. `#` wall, `.` open, `^` open under a head, `o` a lamp, `x` one that's off, space as it was.
-struct Patch {
-    x: i32
-    z: i32
-    rows: List<str>
-}
-
-fn patches() -> List<Patch> {
-    return [
-        // The first room: a long view with walls that end halfway
-        Patch { x: 2, z: 2, rows: [
-            "################",
-            "#......#.......#",
-            "#......#.......#",
-            "#..............#",
-            "#..............^",
-            "#####..........^",
-            "...............#",
-            "...............#",
-            "...........#####",
-            "#..............#",
-            "#..............#",
-            "#....###.......#",
-            "#......#.......#",
-            "^......#.......^",
-            "^..............^",
-            "#..............#",
-            "#..............#",
-            "######.....#####",
-        ] },
-        // Pillars, too many of them
-        Patch { x: 30, z: 28, rows: [
-            "o...o...o...o...o..",
-            "...................",
-            "..#...#...#...#....",
-            "...................",
-            "o...o...o...o...x..",
-            "...................",
-            "..#...#...#...#....",
-            "...................",
-            "x...o...o...o...o..",
-            "...................",
-            "..#...#...#...#....",
-            "...................",
-            "o...x...o...x...o..",
-            "...................",
-            "..#...#...#...#....",
-            "...................",
-            "x...o...o...o...o..",
-        ] },
-        // A long corridor
-        Patch { x: 24, z: 6, rows: [
-            "##########################",
-            "..........................",
-            "..o....o....x....o....o...",
-            "..........................",
-            "####^^####.#####^^###.####",
-        ] },
-    ]
-}
-
-/// Where the lamps are out.
-fn dark(x: i32, z: i32) -> bool {
-    return (x >= 36 and x < 55 and z >= 47 and z < 60) or (x < 8 and z >= 25 and z < 46)
-}
-
-/// Whether a wall would touch a lamp here, which hangs in the west half of its place.
-fn crowded(cells: List<u8>, x: i32, z: i32) -> bool {
-    return cells[at(x - 1, z)] == WALL or cells[at(x, z - 1)] == WALL or cells[at(x, z + 1)] == WALL
-}
-
-/// How many of the lamps are out around here: in some parts hardly any, in others nearly half.
-fn tired(x: i32, z: i32) -> f64 {
-    // not in the first room
-    if x < 20 and z < 20 {
-        return 0.05
-    }
-    let (gx, gz) = (f64(x) / 12.0, f64(z) / 12.0)
-    let (ix, iz) = (i32.saturate(gx), i32.saturate(gz))
-    let (fx, fz) = (gx - f64(ix), gz - f64(iz))
-    let of = |i: i32, k: i32| chance(i.floor_mod(5), k.floor_mod(5), 31)
-    let v = (of(ix, iz) * (1.0 - fx) + of(ix + 1, iz) * fx) * (1.0 - fz) + (of(ix, iz + 1) * (1.0 - fx) + of(ix + 1, iz + 1) * fx) * fz
-    return if v > 0.63 { 0.40 } else { 0.05 }
-}
-
-pub fn make(seed: u64) -> Level {
-    var r = Random.new(seed)
-    var plan = Plan { cells: filled(usize.wrap(N * N), OPEN) }
-    let xs = lines(mut r)
-    let zs = lines(mut r)
-    for (i, x) in xs.enumerate() {
-        for (k, z) in zs.enumerate() {
-            let nx = if i + 1 < xs.len() { xs[i + 1] } else { N }
-            let nz = if k + 1 < zs.len() { zs[k + 1] } else { N }
-            plan.stretch(mut r, true, z, x, nx)
-            plan.stretch(mut r, false, x, z, nz)
-        }
-    }
-    var placed: List<(usize, u8)> = []
-    // rooms that come with lamps of their own
-    var by_hand = filled(usize.wrap(N * N), false)
-    for p in patches() {
-        var has_lamps = false
-        for row in p.rows {
-            has_lamps = has_lamps or row.contains("o")
-        }
-        for (k, row) in p.rows.enumerate() {
-            for i in 0usize..row.len() {
-                let c = row.byte_at(i)
-                let to = at(p.x + i32.wrap(u32.wrap(i)), p.z + i32.wrap(u32.wrap(k)))
-                by_hand[to] = by_hand[to] or has_lamps
-                if c == b'#' {
-                    plan.cells[to] = WALL
-                } else if c == b'.' {
-                    plan.cells[to] = OPEN
-                } else if c == b'^' {
-                    plan.cells[to] = HEAD
-                } else if c == b'o' or c == b'x' {
-                    plan.cells[to] = OPEN
-                    placed.push((to, if c == b'o' { LIT } else { OFF }))
-                }
-            }
-        }
-    }
-    var cells = plan.cells.copy()
-    connect(mut cells, mut r)
-    // only a doorway keeps the wall over it: what's wider is open all the way up
-    let doors = cells.copy()
-    for z in 0..N {
-        for x in 0..N {
-            if doors[at(x, z)] == HEAD and (doors[at(x + 1, z)] == HEAD or doors[at(x - 1, z)] == HEAD or doors[at(x, z + 1)] == HEAD or doors[at(x, z - 1)] == HEAD) {
-                cells[at(x, z)] = OPEN
-            }
-        }
-    }
-
-    var lamps = filled(usize.wrap(N * N), NO_LAMP)
-    for z in 0..N {
-        for x in 0..N {
-            if x % LAMP_X != 1 or z % LAMP_Z != 2 or cells[at(x, z)] != OPEN or by_hand[at(x, z)] {
-                continue
-            }
-            let roll = r.float()
-            // none right beside a wall or a pillar, unless there's no other near it
-            if crowded(cells, x, z) {
-                var other = false
-                for dz in [-LAMP_Z, 0, LAMP_Z] {
-                    for dx in [-LAMP_X, 0, LAMP_X] {
-                        if cells[at(x + dx, z + dz)] == OPEN and not crowded(cells, x + dx, z + dz) {
-                            other = true
+                    for i in 1..5 {
+                        good = good and self.cell(x + dx * i, z + dz * i) == OPEN and not self.missing(x + dx * i, z + dz * i)
+                        for c in self.chairs {
+                            good = good and (c.x != x + dx * i or c.z != z + dz * i)
                         }
                     }
+                    if good {
+                        out.push(Landing { x: x, z: z, dx: dx, dz: dz })
+                        break
+                    }
                 }
-                if other {
+            }
+        }
+        return out
+    }
+
+    /// The level with one of its pieces drawn, if that came out well.
+    fn with(self, column: i32, row: i32, r: mut Random) -> Level? {
+        let how = style(column, row)
+        var p = Piece { cells: self.cells.copy(), x: column * SIDE, z: row * SIDE, runs: [] }
+        p.draw(mut r, how.kind)
+        if not p.connect(mut r) {
+            return none
+        }
+        // only a doorway keeps the wall over it: what's wider is open all the way up
+        let doors = p.cells.copy()
+        for z in 3..SIDE - 2 {
+            for x in 2..SIDE - 2 {
+                if doors[at(p.x + x, p.z + z)] == HEAD and (doors[at(p.x + x + 1, p.z + z)] == HEAD or doors[at(p.x + x - 1, p.z + z)] == HEAD or doors[at(p.x + x, p.z + z + 1)] == HEAD or doors[at(p.x + x, p.z + z - 1)] == HEAD) {
+                    p.put(x, z, OPEN)
+                }
+            }
+        }
+        var lamps = self.lamps.copy()
+        var bad: List<usize> = []
+        for z in 3..SIDE - 2 {
+            for x in 2..SIDE - 2 {
+                if x % LAMP_X != 1 or z % LAMP_Z != 2 or p.get(x, z) != OPEN {
                     continue
                 }
-            }
-            let to = at(x, z)
-            let out = tired(x, z)
-            lamps[to] = if dark(x, z) { if roll < 0.06 { FLICKER } else { OFF } } else if roll < out { OFF } else if roll < out + 0.03 { FLICKER } else { LIT }
-        }
-    }
-    for (i, kind) in placed {
-        lamps[i] = kind
-    }
-    var things: List<Thing> = [
-        Thing { x: 22, z: 7, kind: CHAIR, facing: "north" },
-        Thing { x: 47, z: 8, kind: CHAIR, facing: "west" },
-        Thing { x: 43, z: 52, kind: CHAIR, facing: "east" },
-        Thing { x: 12, z: 9, kind: TIPPED, facing: "east" },
-        Thing { x: 38, z: 36, kind: TIPPED, facing: "east" },
-    ]
-    let level = Level { cells: cells, lamps: lamps, things: [] }
-    for t in things {
-        assert(level.cell(t.x, t.z) == OPEN)
-    }
-    let ways: [str; 4] = ["north", "east", "south", "west"]
-    for z in 0..N {
-        for x in 0..N {
-            if level.missing(x, z) {
-                things.push(Thing { x: x, z: z, kind: FALLEN, facing: ways[usize.wrap((x * 7 + z * 3) % 4)] })
+                // none right beside a wall or a pillar, unless there's no other near it in the room
+                if p.crowded(x, z) {
+                    var other = false
+                    for dz in [-LAMP_Z, 0, LAMP_Z] {
+                        for dx in [-LAMP_X, 0, LAMP_X] {
+                            other = other or (p.get(x + dx, z + dz) == OPEN and not p.crowded(x + dx, z + dz) and p.sees(x, z, dx, dz))
+                        }
+                    }
+                    if other {
+                        continue
+                    }
+                }
+                let to = at(p.x + x, p.z + z)
+                lamps[to] = if r.chance(how.out) { OFF } else { LIT }
+                // one that flickers can't be seen to from the next piece, which doesn't know about it
+                if x >= 7 and x < SIDE - 7 and z >= 7 and z < SIDE - 7 {
+                    bad.push(to)
+                }
             }
         }
+        if how.out > 0.9 or r.chance(0.3) {
+            if let i = r.pick(bad) {
+                lamps[i] = FLICKER
+            }
+        }
+        var level = Level { cells: p.cells, lamps: lamps, chairs: self.chairs.copy() }
+        var left = 3
+        for _ in 0..200 {
+            let (x, z) = (p.x + between(mut r, 2, SIDE - 3), p.z + between(mut r, 3, SIDE - 3))
+            var good = left > 0 and not level.missing(x, z)
+            for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                good = good and level.cell(x + dx, z + dz) == OPEN
+            }
+            for c in level.chairs {
+                good = good and (c.x - x).abs() + (c.z - z).abs() > 5
+            }
+            if good {
+                level.chairs.push(Chair { x: x, z: z, tipped: r.chance(0.35), facing: WAYS[usize.wrap(between(mut r, 0, 3))] })
+                left -= 1
+            }
+        }
+        return if level.landings(column, row).len() >= 3 { some(level) } else { none }
     }
-    return Level { cells: level.cells.copy(), lamps: level.lamps.copy(), things: things }
 }
 
 pub fn draw(l: Level) -> String {
     var out = String()
-    for z in 0..N {
-        for x in 0..N {
+    for z in 0..D {
+        for x in 0..W {
             let c = l.cell(x, z)
             let lamp = l.lamp(x, z)
             out.push_str(if c == WALL { "##" } else if c == HEAD { "^^" } else if lamp == LIT { "o " } else if lamp == OFF { "x " } else if lamp == FLICKER { "~ " } else { "  " })

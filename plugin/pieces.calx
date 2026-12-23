@@ -1,0 +1,55 @@
+/// Which piece of the level is where. The level is laid out of square pieces, and pieces.glsl works out the same in the shader.
+///
+/// Every side a piece can have comes in a few kinds, and a side's kind follows from where it is. A piece with those four sides
+/// goes between them. There's one for each way to pick them, all on one sheet where each fits the ones around it too.
+module pieces
+
+/// Blocks along each side of a piece.
+pub const SIDE: i32 = 24
+/// Kinds of side between a piece and the one to its west, and between one and the one to its north.
+pub const WEST_KINDS: i32 = 2
+pub const NORTH_KINDS: i32 = 3
+/// Pieces on the sheet, across and down.
+pub const ACROSS: i32 = 4
+pub const DOWN: i32 = 9
+/// The kind of the west side of each column of the sheet, and of the north side of each row. Every pair comes once in a row,
+/// going around.
+pub const WESTS: [i32; 4] = [0, 0, 1, 1]
+pub const NORTHS: [i32; 9] = [0, 0, 1, 1, 2, 2, 0, 2, 1]
+
+/// The column for a west and an east side, and the row for a north and a south one.
+const COLUMNS: [i32; 4] = [0, 1, 3, 2]
+const ROWS: [i32; 9] = [0, 1, 6, 8, 2, 3, 5, 7, 4]
+
+/// The same number for the same place.
+pub fn pick(x: i32, z: i32, salt: u32) -> u32 {
+    var h = (u32.wrap(x) * 374761393) ^ (u32.wrap(z) * 668265263) ^ (salt * 2246822519)
+    h = (h ^ (h >> 13)) * 1274126177
+    h = (h ^ (h >> 16)) * 2654435769
+    return h >> 12
+}
+
+fn west(x: i32, z: i32) -> i32 {
+    return i32.wrap(pick(x, z, 41) % 2)
+}
+
+fn north(x: i32, z: i32) -> i32 {
+    return i32.wrap(pick(x, z, 43) % 3)
+}
+
+/// Where on the sheet the piece at a place in the level is, both counted in pieces.
+pub fn piece_at(x: i32, z: i32) -> (i32, i32) {
+    let column = COLUMNS[usize.wrap(west(x, z) * WEST_KINDS + west(x + 1, z))]
+    let row = ROWS[usize.wrap(north(x, z) * NORTH_KINDS + north(x, z + 1))]
+    return (column, row)
+}
+
+/// Whether a chair stands in one of the places for them, which is one time in four.
+pub fn chair_at(x: i32, z: i32) -> bool {
+    return pick(x, z, 53) % 4 == 0
+}
+
+/// Whether the ceiling came down in one of the places where it can, which is every other time.
+pub fn hole_at(x: i32, z: i32) -> bool {
+    return pick(x, z, 59) % 2 == 0
+}

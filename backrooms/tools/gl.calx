@@ -1,0 +1,239 @@
+/// Draws with the graphics card into a picture of its own, with no window anyone sees. Windows only.
+module gl
+
+import std.c.{CLibrary}
+
+extern "C" {
+    @link_name("CreateWindowExA") fn create_window(ex: u32, class: *const u8, title: *const u8, style: u32, x: i32, y: i32, w: i32, h: i32, parent: usize, menu: usize, instance: usize, more: usize) -> usize
+    @link_name("GetDC") fn get_dc(window: usize) -> usize
+}
+
+type Proc = extern "C" fn(*const u8) -> usize
+type Ints = extern "C" fn(i32, i32, i32, i32)
+type One = extern "C" fn(u32)
+type Two = extern "C" fn(u32, u32)
+type Three = extern "C" fn(u32, u32, u32)
+type Number = extern "C" fn(u32, u32, i32)
+type Make = extern "C" fn(i32, *u32)
+type Data = extern "C" fn(u32, usize, *const u8, u32)
+type Pixels = extern "C" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const u8)
+type Read = extern "C" fn(i32, i32, i32, i32, u32, u32, *u8)
+type Source = extern "C" fn(u32, i32, **const u8, *const i32)
+type Log = extern "C" fn(u32, i32, *i32, *u8)
+type Ask = extern "C" fn(u32, u32, *i32)
+type Name = extern "C" fn(u32, *const u8) -> u32
+type Attach = extern "C" fn(u32, u32, u32, u32)
+type Renderbuffer = extern "C" fn(u32, u32, i32, i32)
+type Draw = extern "C" fn(u32, i32, i32, usize)
+type New = extern "C" fn(u32) -> u32
+type Nothing = extern "C" fn() -> u32
+
+const TEXTURE: u32 = 0x0DE1
+const TEXTURE_BUFFER: u32 = 0x8C2A
+const ARRAY: u32 = 0x8892
+const INDICES: u32 = 0x8893
+const UNIFORMS: u32 = 0x8A11
+const FRAME: u32 = 0x8D40
+const DEPTH: u32 = 0x8D41
+
+pub struct Gl {
+    system: CLibrary
+    find: Proc
+    pub wide: i32
+    pub tall: i32
+}
+
+fn text(s: String) -> List<u8> {
+    var out = s.to_bytes()
+    out.push(0)
+    return out
+}
+
+impl Gl {
+    /// Somewhere to draw this many pixels.
+    pub fn open(wide: i32, tall: i32) -> Gl ! Error {
+        unsafe {
+            let system = try CLibrary.open("opengl32.dll")
+            let gdi = try CLibrary.open("gdi32.dll")
+            // it's never shown, so it takes no focus
+            let window = create_window(0, text("STATIC").as_ptr(), text("").as_ptr(), 0x80000000, 0, 0, 16, 16, 0, 0, 0, 0)
+            let dc = get_dc(window)
+            var format: List<u8> = []
+            for _ in 0..40 {
+                format.push(0)
+            }
+            // its size, version 1, for windows and OpenGL, 32 bits of colour and 24 of depth
+            for (i, v) in [(0usize, 40u8), (2, 1), (4, 0x24), (9, 32), (23, 24)] {
+                format[i] = v
+            }
+            let choose = gdi.symbol("ChoosePixelFormat").to_fn<extern "C" fn(usize, *const u8) -> i32>()
+            let set = gdi.symbol("SetPixelFormat").to_fn<extern "C" fn(usize, i32, *const u8) -> i32>()
+            _ = set(dc, choose(dc, format.as_ptr()), format.as_ptr())
+            let context = system.symbol("wglCreateContext").to_fn<extern "C" fn(usize) -> usize>()
+            let current = system.symbol("wglMakeCurrent").to_fn<extern "C" fn(usize, usize) -> i32>()
+            if current(dc, context(dc)) == 0 {
+                fail "there's no OpenGL here"
+            }
+            let find = system.symbol("wglGetProcAddress").to_fn<Proc>()
+            let g = Gl { system: system, find: find, wide: wide, tall: tall }
+            // a picture to draw into, with depth
+            var ids: List<u32> = [0, 0, 0]
+            let bind_vertices = g.at("glBindVertexArray").to_fn<One>()
+            g.at("glGenVertexArrays").to_fn<Make>()(1, ids.as_mut_ptr())
+            bind_vertices(ids[0])
+            g.at("glGenFramebuffers").to_fn<Make>()(1, ids.as_mut_ptr())
+            g.at("glBindFramebuffer").to_fn<Two>()(FRAME, ids[0])
+            g.at("glGenRenderbuffers").to_fn<Make>()(2, ids.as_mut_ptr().add(1))
+            for (i, kind, how) in [(1usize, 0x8058u32, 0x8CE0u32), (2, 0x81A6, 0x8D00)] {
+                g.at("glBindRenderbuffer").to_fn<Two>()(DEPTH, ids[i])
+                g.at("glRenderbufferStorage").to_fn<Renderbuffer>()(DEPTH, kind, wide, tall)
+                g.at("glFramebufferRenderbuffer").to_fn<Attach>()(FRAME, how, DEPTH, ids[i])
+            }
+            g.at("glViewport").to_fn<Ints>()(0, 0, wide, tall)
+            for what in [0x0B71u32, 0x0B44] {
+                // depth, and only the front of each face
+                g.at("glEnable").to_fn<One>()(what)
+            }
+            return g
+        }
+    }
+
+    unsafe fn at(self, name: String) -> usize {
+        let got = unsafe { (self.find)(text(name).as_ptr()) }
+        let address = if got == 0 { unsafe { self.system.symbol(name).addr() } } else { got }
+        if address == 0 {
+            panic("this OpenGL has no {name}")
+        }
+        return address
+    }
+
+    /// A program of a vertex and a fragment shader, in use from here on.
+    pub fn program(self, vertex: own String, fragment: own String) -> u32 ! Error {
+        unsafe {
+            let id = self.at("glCreateProgram").to_fn<Nothing>()()
+            for (kind, source) in [(0x8B31u32, vertex), (0x8B30, fragment)] {
+                let shader = self.at("glCreateShader").to_fn<New>()(kind)
+                let bytes = text(source)
+                var from = bytes.as_ptr()
+                self.at("glShaderSource").to_fn<Source>()(shader, 1, addr_of(mut from), null_ptr())
+                self.at("glCompileShader").to_fn<One>()(shader)
+                try self.good(shader, "Shader", 0x8B81)
+                self.at("glAttachShader").to_fn<Two>()(id, shader)
+            }
+            self.at("glLinkProgram").to_fn<One>()(id)
+            try self.good(id, "Program", 0x8B82)
+            self.at("glUseProgram").to_fn<One>()(id)
+            return id
+        }
+    }
+
+    unsafe fn good(self, id: u32, what: str, did: u32) ! Error {
+        unsafe {
+            var fine: List<i32> = [0]
+            self.at("glGet{what}iv").to_fn<Ask>()(id, did, fine.as_mut_ptr())
+            if fine[0] == 0 {
+                var log: List<u8> = []
+                for _ in 0..8000 {
+                    log.push(0)
+                }
+                self.at("glGet{what}InfoLog").to_fn<Log>()(id, 7999, fine.as_mut_ptr(), log.as_mut_ptr())
+                fail "{String.from_utf8(log[..usize.wrap(fine[0])]) ?? String("it did not say why")}"
+            }
+        }
+    }
+
+    unsafe fn buffer(self, kind: u32, bytes: List<u8>) -> u32 {
+        unsafe {
+            var id: List<u32> = [0]
+            self.at("glGenBuffers").to_fn<Make>()(1, id.as_mut_ptr())
+            self.at("glBindBuffer").to_fn<Two>()(kind, id[0])
+            self.at("glBufferData").to_fn<Data>()(kind, bytes.len(), bytes.as_ptr(), 0x88E4)
+            return id[0]
+        }
+    }
+
+    /// Gives a block of the program's uniforms its bytes.
+    pub fn uniforms(self, program: u32, name: String, slot: u32, bytes: List<u8>) {
+        unsafe {
+            let block = self.at("glGetUniformBlockIndex").to_fn<Name>()(program, text(name).as_ptr())
+            if block != 0xFFFFFFFF {
+                self.at("glUniformBlockBinding").to_fn<Three>()(program, block, slot)
+                self.at("glBindBufferBase").to_fn<Three>()(UNIFORMS, slot, self.buffer(UNIFORMS, bytes))
+            }
+        }
+    }
+
+    unsafe fn texture(self, program: u32, name: String, slot: u32, kind: u32) {
+        unsafe {
+            var id: List<u32> = [0]
+            self.at("glGenTextures").to_fn<Make>()(1, id.as_mut_ptr())
+            self.at("glActiveTexture").to_fn<One>()(0x84C0 + slot)
+            self.at("glBindTexture").to_fn<Two>()(kind, id[0])
+            let where = self.at("glGetUniformLocation").to_fn<Name>()(program, text(name).as_ptr())
+            self.at("glUniform1i").to_fn<Two>()(where, slot)
+        }
+    }
+
+    /// Gives one of the program's samplers a picture of four bytes a pixel, with smaller ones of it down to a sixteenth.
+    pub fn picture(self, program: u32, name: String, slot: u32, wide: i32, tall: i32, pixels: List<u8>) {
+        unsafe {
+            self.texture(program, name, slot, TEXTURE)
+            self.at("glTexImage2D").to_fn<Pixels>()(TEXTURE, 0, 0x8058, wide, tall, 0, 0x1908, 0x1401, pixels.as_ptr())
+            let set = self.at("glTexParameteri").to_fn<Number>()
+            for (what, to) in [(0x2801u32, 0x2703), (0x2800, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F), (0x813D, 4)] {
+                set(TEXTURE, what, to)
+            }
+            self.at("glGenerateMipmap").to_fn<One>()(TEXTURE)
+        }
+    }
+
+    /// Gives one of the program's samplers a row of whole numbers, four to a texel.
+    pub fn numbers(self, program: u32, name: String, slot: u32, bytes: List<u8>) {
+        unsafe {
+            self.texture(program, name, slot, TEXTURE_BUFFER)
+            self.at("glTexBuffer").to_fn<Three>()(TEXTURE_BUFFER, 0x8D70, self.buffer(ARRAY, bytes))
+        }
+    }
+
+    /// The order to draw corners in, in whole numbers of four bytes.
+    pub fn order(self, bytes: List<u8>) {
+        unsafe { _ = self.buffer(INDICES, bytes) }
+    }
+
+    pub fn clear(self) {
+        unsafe { self.at("glClear").to_fn<One>()(0x4100) }
+    }
+
+    /// Draws this many corners as triangles.
+    pub fn draw(self, corners: i32) {
+        unsafe { self.at("glDrawElements").to_fn<Draw>()(4, corners, 0x1405, 0) }
+    }
+
+    /// What was drawn, three bytes a pixel from the top left.
+    pub fn pixels(self) -> List<u8> {
+        let row = usize.wrap(self.wide) * 3
+        var got: List<u8> = []
+        got.reserve(row * usize.wrap(self.tall))
+        unsafe {
+            self.at("glPixelStorei").to_fn<Two>()(0x0D05, 1)
+            self.at("glReadPixels").to_fn<Read>()(0, 0, self.wide, self.tall, 0x1907, 0x1401, got.as_mut_ptr())
+            got.set_len(row * usize.wrap(self.tall))
+        }
+        // it counts rows from the bottom
+        var out: List<u8> = []
+        out.reserve(got.len())
+        for y in 0..usize.wrap(self.tall) {
+            let from = (usize.wrap(self.tall) - 1 - y) * row
+            out.extend(got[from..from + row])
+        }
+        return out
+    }
+
+    /// Fails if any of it went wrong.
+    pub fn check(self) ! Error {
+        let code = unsafe { self.at("glGetError").to_fn<Nothing>()() }
+        if code != 0 {
+            fail "OpenGL says {code}"
+        }
+    }
+}

@@ -1,0 +1,373 @@
+/// The pack's models and block states, and the plugin's blocks.
+module models
+
+import std.fs.{make_dir_all, write_text}
+import std.math.{PI, cos, sin}
+import art.{TALL, WIDE}
+import level.{chance}
+
+/// A model counts a texture as 16 wide and 16 tall.
+const ACROSS_UV: f64 = f64.nearest(WIDE) / 16.0
+const DOWN_UV: f64 = f64.nearest(TALL) / 16.0
+
+/// A face of a model: which side, its place in the texture in pixels, and which neighbour hides it.
+fn face(side: str, x0: f64, y0: f64, x1: f64, y1: f64, cull: str) -> String {
+    let hidden = if cull == "" { String() } else { ", \"cullface\": \"{cull}\"" }
+    return "\"{side}\": \{\"uv\": [{x0 / ACROSS_UV}, {y0 / DOWN_UV}, {x1 / ACROSS_UV}, {y1 / DOWN_UV}], \"texture\": \"#all\"{hidden}\}"
+}
+
+fn part(from: (f64, f64, f64), to: (f64, f64, f64), faces: List<String>) -> String {
+    return "\{\"from\": [{from.0}, {from.1}, {from.2}], \"to\": [{to.0}, {to.1}, {to.2}], \"faces\": \{{faces.join(", ")}\}\}"
+}
+
+fn model(parts: List<String>) -> String {
+    return "\{\"parent\": \"minecraft:block/block\", \"textures\": \{\"all\": \"backrooms:block/level\", \"particle\": \"backrooms:block/level\"\}, \"elements\": [\n{parts.join(",\n")}\n]\}\n"
+}
+
+const SIDES: [str; 6] = ["north", "south", "west", "east", "up", "down"]
+
+/// A whole block of one surface, by its square of the texture.
+fn cube(column: f64, row: f64) -> String {
+    let x = column * 512.0 + 16.0
+    let y = row * 512.0 + 16.0
+    var faces: List<String> = []
+    for s in SIDES {
+        faces.push(face(s, x, y, x + 480.0, y + 480.0, s))
+    }
+    return part((0.0, 0.0, 0.0), (16.0, 16.0, 16.0), faces)
+}
+
+const OUT: f64 = 0.36
+const SKIRT: f64 = 1.45
+
+/// Skirting along each side of a block of wall.
+fn skirting() -> List<String> {
+    let long = |s: str, cull: str| face(s, 1280.0, 512.0, 1536.0, 552.0, cull)
+    let top = |cull: str| face("up", 1280.0, 513.0, 1536.0, 518.0, cull)
+    let end = |s: str| face(s, 1280.0, 512.0, 1288.0, 552.0, "")
+    let far = 16.0 + OUT
+    return [
+        part((-OUT, 0.0, -OUT), (far, SKIRT, 0.0), [long("north", "north"), top("north"), end("west"), end("east")]),
+        part((-OUT, 0.0, 16.0), (far, SKIRT, far), [long("south", "south"), top("south"), end("west"), end("east")]),
+        part((-OUT, 0.0, -OUT), (0.0, SKIRT, far), [long("west", "west"), top("west"), end("north"), end("south")]),
+        part((16.0, 0.0, -OUT), (far, SKIRT, far), [long("east", "east"), top("east"), end("north"), end("south")]),
+    ]
+}
+
+/// A power socket on one side of a block of wall.
+fn socket(side: str) -> String {
+    let x = 1280.0
+    let y = 560.0
+    let low = 4.6
+    let high = 6.8
+    let a = 7.25
+    let b = 8.75
+    let thick = 0.14
+    let edge = |s: str| face(s, 1283.0, 564.0, 1286.0, 648.0, "")
+    let front = face(side, x, y, x + 64.0, y + 96.0, side)
+    if side == "north" {
+        return part((a, low, -thick), (b, high, 0.0), [front, edge("up"), edge("down"), edge("west"), edge("east")])
+    }
+    if side == "south" {
+        return part((a, low, 16.0), (b, high, 16.0 + thick), [front, edge("up"), edge("down"), edge("west"), edge("east")])
+    }
+    if side == "west" {
+        return part((-thick, low, a), (0.0, high, b), [front, edge("up"), edge("down"), edge("north"), edge("south")])
+    }
+    return part((16.0, low, a), (16.0 + thick, high, b), [front, edge("up"), edge("down"), edge("north"), edge("south")])
+}
+
+/// Everything of a ceiling block but what's in its west half.
+fn beside() -> String {
+    let x = 16.0
+    let y = 528.0
+    return part((8.0, 0.0, 0.0), (16.0, 16.0, 16.0), [
+        face("down", x + 240.0, y, x + 480.0, y + 480.0, "down"),
+        face("west", 1290.0, 910.0, 1380.0, 1000.0, ""),
+        face("up", x + 240.0, y, x + 480.0, y + 480.0, "up"),
+        face("north", x + 240.0, y, x + 480.0, y + 480.0, "north"),
+        face("south", x + 240.0, y, x + 480.0, y + 480.0, "south"),
+        face("east", x, y, x + 480.0, y + 480.0, "east"),
+    ])
+}
+
+/// A thin metal frame around the opening in a ceiling block's west half, down to the ceiling.
+fn frame(deep: f64) -> List<String> {
+    let m = |s: str| face(s, 1290.0, 910.0, 1380.0, 1000.0, "")
+    let low = |s: str| face(s, 1290.0, 910.0, 1380.0, 1000.0, "down")
+    let w = 0.34
+    return [
+        part((0.0, 0.0, 0.0), (w, deep, 16.0), [low("down"), m("east")]),
+        part((8.0 - w, 0.0, 0.0), (8.0, deep, 16.0), [low("down"), m("west")]),
+        part((0.0, 0.0, 0.0), (8.0, deep, w), [low("down"), m("south")]),
+        part((0.0, 0.0, 16.0 - w), (8.0, deep, 16.0), [low("down"), m("north")]),
+    ]
+}
+
+fn lamp_model() -> String {
+    var parts: List<String> = [beside()]
+    parts.extend(frame(0.42))
+    parts.push(part((0.0, 0.42, 0.0), (8.0, 16.0, 16.0), [face("down", 1024.0, 512.0, 1264.0, 992.0, "down"), face("up", 1290.0, 910.0, 1380.0, 1000.0, "up")]))
+    return model(parts)
+}
+
+fn vent() -> String {
+    let x = 16.0
+    let y = 528.0
+    return model([
+        beside(),
+        part((0.0, -0.18, 0.2), (8.0, 0.0, 8.0), [face("down", 1280.0, 672.0, 1504.0, 896.0, "down"), face("west", 1282.0, 674.0, 1500.0, 684.0, ""), face("east", 1282.0, 674.0, 1500.0, 684.0, ""), face("north", 1282.0, 674.0, 1500.0, 684.0, ""), face("south", 1282.0, 674.0, 1500.0, 684.0, "")]),
+        part((0.0, 0.0, 0.0), (8.0, 16.0, 16.0), [face("down", x, y, x + 240.0, y + 480.0, "down")]),
+    ])
+}
+
+/// A tile that's gone, and the dark over the ceiling.
+fn missing() -> String {
+    let black = |s: str| face(s, 1392.0, 912.0, 1500.0, 1000.0, "")
+    var parts: List<String> = [beside()]
+    parts.extend(frame(0.5))
+    parts.push(part((0.0, 0.0, 0.0), (0.02, 14.0, 16.0), [black("east")]))
+    parts.push(part((7.98, 0.5, 0.0), (8.0, 14.0, 16.0), [black("west")]))
+    parts.push(part((0.0, 0.0, 0.0), (8.0, 14.0, 0.02), [black("south")]))
+    parts.push(part((0.0, 0.0, 15.98), (8.0, 14.0, 16.0), [black("north")]))
+    parts.push(part((0.0, 14.0, 0.0), (8.0, 16.0, 16.0), [black("down")]))
+    return model(parts)
+}
+
+/// A box with every side out of one place in the texture, turned about an axis if `turn` isn't empty.
+fn box(from: (f64, f64, f64), to: (f64, f64, f64), at: (f64, f64, f64, f64), turn: String) -> String {
+    var faces: List<String> = []
+    for s in SIDES {
+        faces.push(face(s, at.0, at.1, at.2, at.3, ""))
+    }
+    let more = if turn == "" { String() } else { ", \"rotation\": {turn}" }
+    return "\{\"from\": [{from.0}, {from.1}, {from.2}], \"to\": [{to.0}, {to.1}, {to.2}]{more}, \"faces\": \{{faces.join(", ")}\}\}"
+}
+
+fn turned(axis: str, angle: f64, x: f64, y: f64, z: f64) -> String {
+    return "\{\"origin\": [{x}, {y}, {z}], \"axis\": \"{axis}\", \"angle\": {angle}\}"
+}
+
+/// A piece of a chair, turned about a point of its own. In one that's to lie on its back, all of it also leans, so its legs and
+/// its back both touch.
+fn bar(tipped: bool, from: (f64, f64, f64), to: (f64, f64, f64), at: (f64, f64, f64, f64), angle: f64, y: f64, z: f64) -> String {
+    let lean = if tipped { 6.2 } else { 0.0 }
+    let (s, c) = (sin(lean * PI / 180.0), cos(lean * PI / 180.0))
+    let dy = y * c - z * s - y
+    let dz = y * s + z * c - z - (if tipped { 4.34 } else { 0.0 })
+    let turn = if angle + lean == 0.0 { String() } else { turned("x", angle + lean, 8.0, y + dy, z + dz) }
+    return box((from.0, from.1 + dy, from.2 + dz), (to.0, to.1 + dy, to.2 + dz), at, turn)
+}
+
+/// A stacking chair that faces south.
+fn chair(tipped: bool) -> String {
+    let shell = (1362.0, 562.0, 1438.0, 638.0)
+    let steel = (1450.0, 562.0, 1526.0, 638.0)
+    var parts: List<String> = [
+        bar(tipped, (4.5, 7.0, 5.0), (11.5, 7.45, 11.4), shell, 0.0, 7.0, 8.0),
+        bar(tipped, (4.5, 6.55, 11.3), (11.5, 7.35, 11.75), shell, 22.5, 7.2, 11.4),
+        bar(tipped, (4.7, 8.9, 4.35), (11.3, 14.2, 4.75), shell, -12.0, 7.2, 4.8),
+        bar(tipped, (4.5, 7.0, 4.5), (11.5, 7.9, 5.1), shell, -30.0, 7.2, 4.9),
+        bar(tipped, (5.3, 6.6, 4.0), (5.65, 11.5, 4.35), steel, -12.0, 7.2, 4.8),
+        bar(tipped, (10.35, 6.6, 4.0), (10.7, 11.5, 4.35), steel, -12.0, 7.2, 4.8),
+        bar(tipped, (4.8, 2.2, 4.75), (11.2, 2.5, 5.05), steel, 0.0, 2.3, 5.0),
+    ]
+    for x in [4.75, 10.9] {
+        parts.push(bar(tipped, (x, 0.0, 10.6), (x + 0.35, 7.0, 10.95), steel, -5.0, 7.0, 10.8))
+        parts.push(bar(tipped, (x, 0.0, 5.2), (x + 0.35, 7.0, 5.55), steel, 7.0, 7.0, 5.4))
+        parts.push(bar(tipped, (x, 6.65, 5.0), (x + 0.35, 7.0, 11.2), steel, 0.0, 6.8, 8.0))
+        parts.push(bar(tipped, (x, 2.2, 4.75), (x + 0.3, 2.5, 11.3), steel, 0.0, 2.3, 8.0))
+    }
+    return model(parts)
+}
+
+/// A ceiling tile that broke on the floor, and the crumbs.
+fn fallen() -> String {
+    let y = 528.0
+    var parts: List<String> = [
+        part_turned((1.5, 0.05, 2.0), (9.0, 0.6, 9.4), turned("y", 18.0, 5.0, 0.0, 6.0), (24.0, y + 20.0, 216.0, y + 225.0)),
+        part_turned((3.6, 0.3, 9.2), (11.0, 0.85, 15.0), turned("x", -4.0, 7.0, 0.0, 9.0), (24.0, y + 230.0, 216.0, y + 400.0)),
+        part_turned((10.6, 0.03, 4.0), (13.4, 0.5, 6.6), turned("y", -35.0, 12.0, 0.0, 5.0), (40.0, y + 60.0, 110.0, y + 130.0)),
+    ]
+    for i in 0..15 {
+        let x = 1.5 + 13.0 * chance(i, 3, 5)
+        let z = 1.5 + 13.0 * chance(i, 4, 5)
+        let s = 0.18 + 0.5 * chance(i, 5, 5)
+        parts.push(part_turned((x, 0.0, z), (x + s, s * 0.6, z + s * 1.3), turned("y", 45.0 * chance(i, 6, 5), x, 0.0, z), (40.0, y + 60.0, 60.0, y + 80.0)))
+    }
+    return model(parts)
+}
+
+fn part_turned(from: (f64, f64, f64), to: (f64, f64, f64), turn: String, at: (f64, f64, f64, f64)) -> String {
+    var faces: List<String> = [face("up", at.0, at.1, at.2, at.3, ""), face("down", at.0, at.1, at.2, at.3, "")]
+    for s in ["north", "south", "west", "east"] {
+        faces.push(face(s, at.0, at.1, at.2, at.1 + 12.0, ""))
+    }
+    return "\{\"from\": [{from.0}, {from.1}, {from.2}], \"to\": [{to.0}, {to.1}, {to.2}], \"rotation\": {turn}, \"faces\": \{{faces.join(", ")}\}\}"
+}
+
+/// A cable that hangs out of the hole.
+fn cable() -> String {
+    let black = (1392.0, 1000.0, 1400.0, 1004.0)
+    return model([
+        box((2.94, 9.0, 5.94), (3.28, 19.0, 6.28), black, turned("z", 4.0, 3.11, 19.0, 6.0)),
+        box((3.64, 3.4, 5.94), (3.98, 9.12, 6.28), black, turned("z", -7.0, 3.81, 9.06, 6.0)),
+        box((3.05, -1.6, 5.94), (3.39, 3.46, 6.28), black, turned("z", 3.0, 3.22, 3.42, 6.0)),
+        box((5.55, 7.0, 9.95), (5.83, 19.0, 10.23), black, turned("x", -5.0, 5.7, 19.0, 10.0)),
+    ])
+}
+
+// ---- the plugin's blocks, and what a client is shown for each
+
+/// Mushroom stems with a cap above, none below and pores on some side. They don't grow, and a player only has the pack while in the level.
+const STEMS: [str; 11] = ["wall", "wall_foot", "wall_socket_north", "wall_socket_east", "wall_socket_south", "wall_socket_west", "ceiling", "lamp", "vent", "missing", "carpet"]
+
+fn sides(kind: i32) -> (bool, bool, bool, bool) {
+    return (kind & 1 != 0, kind & 2 != 0, kind & 4 != 0, kind & 8 != 0)
+}
+
+fn stem(look: String) -> String {
+    for (i, name) in STEMS.enumerate() {
+        if name == look {
+            let s = sides(i32.wrap(u32.wrap(i)))
+            return "minecraft:mushroom_stem[up=true,down=false,north={s.0},east={s.1},south={s.2},west={s.3}]"
+        }
+    }
+    panic("no stem for {look}")
+}
+
+pub const WAYS: [str; 4] = ["north", "east", "south", "west"]
+
+/// Each block's name and its definition, as `registry_register` takes it.
+pub fn blocks() -> List<(String, String)> {
+    var out: List<(String, String)> = []
+    for (name, look) in [("wall", "wall"), ("skirting", "wall_foot"), ("ceiling", "ceiling"), ("vent", "vent"), ("hole", "missing"), ("carpet", "carpet")] {
+        out.push((String(name), "\{template:\"minecraft:mushroom_stem\",shown:\"{stem(String(look))}\"\}"))
+    }
+    var sockets: List<String> = []
+    for way in WAYS {
+        sockets.push("\{when:\{facing:\"{way}\"\},shown:\"{stem("wall_socket_{way}")}\"\}")
+    }
+    let facing = "properties:\{facing:[\"north\",\"east\",\"south\",\"west\"]\}"
+    out.push((String("socket"), "\{template:\"minecraft:mushroom_stem\",shown:\"{stem(String("wall_socket_north"))}\",{facing},states:[{sockets.join(",")}]\}"))
+    out.push((String("lamp"), "\{template:\"minecraft:mushroom_stem\",shown:\"{stem(String("lamp"))}\",properties:\{state:[\"on\",\"off\",\"flicker\"]\}\}"))
+    // Unlit campfires that say they'd smoke, and iron trapdoors that are powered but shut, which nobody has. A client works out for itself what using one does, so these keep all of its properties.
+    let ways = "facing:[\"north\",\"south\",\"west\",\"east\"]"
+    let either = "[\"true\",\"false\"]"
+    for (name, of) in [("chair", "campfire"), ("tipped_chair", "soul_campfire")] {
+        out.push((String(name), "\{template:\"minecraft:{of}\",properties:\{{ways},lit:{either},signal_fire:{either},waterlogged:{either}\},default:\{facing:\"north\",lit:\"false\",signal_fire:\"true\",waterlogged:\"false\"\}\}"))
+    }
+    // Wall one can walk through: tripwire in a state it's in only for a moment, as it's cut
+    let tripwire = "minecraft:tripwire[attached=true,disarmed=true,powered=true,north=NORTH,east=false,south=false,west=false]"
+    out.push((String("loose_wall"), "\{template:\"minecraft:structure_void\",hardness:0.0f,replaceable:0b,outline:[[0.0d,1.0d,0.0d,16.0d,2.5d,16.0d]],properties:\{part:[\"plain\",\"foot\"]\},states:[\{when:\{part:\"plain\"\},shown:\"{tripwire.replace("NORTH", "false")}\"\},\{when:\{part:\"foot\"\},shown:\"{tripwire.replace("NORTH", "true")}\"\}]\}"))
+    for (name, half) in [("fallen_tile", "bottom"), ("cable", "top")] {
+        out.push((String(name), "\{template:\"minecraft:iron_trapdoor\",properties:\{{ways},half:[\"top\",\"bottom\"],open:{either},powered:{either},waterlogged:{either}\},default:\{facing:\"north\",half:\"{half}\",open:\"false\",powered:\"true\",waterlogged:\"false\"\}\}"))
+    }
+    return out
+}
+
+/// How the game shows a tripwire with these sides: one of five models, turned.
+fn wire(attached: bool, n: bool, e: bool, s: bool, w: bool) -> String {
+    var count = 0
+    for on in [n, e, s, w] {
+        if on {
+            count += 1
+        }
+    }
+    let (shape, turn) = if count == 4 {
+        ("nsew", 0)
+    } else if count == 3 {
+        ("nse", if not w { 0 } else if not n { 90 } else if not e { 180 } else { 270 })
+    } else if count == 2 and ((n and s) or (e and w)) {
+        ("ns", if n { 0 } else { 90 })
+    } else if count == 2 {
+        ("ne", if n and e { 0 } else if e and s { 90 } else if s and w { 180 } else { 270 })
+    } else if count == 1 {
+        ("n", if n { 0 } else if e { 90 } else if s { 180 } else { 270 })
+    } else {
+        ("ns", 0)
+    }
+    return "\{\"model\": \"minecraft:block/tripwire{if attached { "_attached" } else { "" }}_{shape}\"{if turn == 0 { String() } else { ", \"y\": {turn}" }}\}"
+}
+
+pub fn models() ! Error {
+    let dir = "pack/assets/backrooms/models/block"
+    try make_dir_all(dir)
+    var foot: List<String> = [cube(0.0, 0.0)]
+    foot.extend(skirting())
+    try write_text("{dir}/wall.json", model([cube(0.0, 0.0)]))
+    try write_text("{dir}/wall_foot.json", model(foot))
+    for side in ["north", "east", "south", "west"] {
+        var with = foot.copy()
+        with.push(socket(side))
+        try write_text("{dir}/wall_socket_{side}.json", model(with))
+    }
+    try write_text("{dir}/ceiling.json", model([cube(0.0, 1.0)]))
+    try write_text("{dir}/carpet.json", model([cube(2.0, 0.0)]))
+    try write_text("{dir}/lamp.json", lamp_model())
+    try write_text("{dir}/vent.json", vent())
+    try write_text("{dir}/missing.json", missing())
+
+    try write_text("{dir}/chair.json", chair(false))
+    try write_text("{dir}/chair_tipped.json", chair(true))
+    try write_text("{dir}/fallen.json", fallen())
+    try write_text("{dir}/cable.json", cable())
+
+    let states = "pack/assets/minecraft/blockstates"
+    try make_dir_all(states)
+    // campfires and iron trapdoors stay as they were, but for the states that stand for our things
+    let ways: [(str, i32, i32); 4] = [("south", 0, 0), ("west", 90, 90), ("north", 180, 180), ("east", 270, 270)]
+    for (block_name, lit, seat) in [("campfire", "campfire", ("chair", "")), ("soul_campfire", "soul_campfire", ("chair_tipped", ", \"x\": 90"))] {
+        var fires: List<String> = []
+        for (facing, y, _) in ways {
+            fires.push("\"facing={facing},lit=true\": \{\"model\": \"minecraft:block/{lit}\", \"y\": {y}\}")
+            fires.push("\"facing={facing},lit=false,signal_fire=false\": \{\"model\": \"minecraft:block/campfire_off\", \"y\": {y}\}")
+            fires.push("\"facing={facing},lit=false,signal_fire=true\": \{\"model\": \"backrooms:block/{seat.0}\", \"y\": {y}{seat.1}\}")
+        }
+        try write_text("{states}/{block_name}.json", "\{\"variants\": \{\n{fires.join(",\n")}\n\}\}\n")
+    }
+    var doors: List<String> = []
+    for (facing, y, open) in [("north", 180, 0), ("east", 270, 90), ("south", 0, 180), ("west", 90, 270)] {
+        for (half, thing) in [("bottom", "fallen"), ("top", "cable")] {
+            doors.push("\"facing={facing},half={half},open=true\": \{\"model\": \"minecraft:block/iron_trapdoor_open\", \"y\": {open}\}")
+            doors.push("\"facing={facing},half={half},open=false,powered=false\": \{\"model\": \"minecraft:block/iron_trapdoor_{half}\"\}")
+            doors.push("\"facing={facing},half={half},open=false,powered=true\": \{\"model\": \"backrooms:block/{thing}\"{if half == "bottom" { ", \"y\": {y}" } else { "" }}\}")
+        }
+    }
+    // tripwire too, but for the state that stands for a loose wall
+    var wires: List<String> = []
+    for i in 0..32 {
+        let (attached, n, e, s, w) = (i & 16 != 0, i & 1 != 0, i & 2 != 0, i & 4 != 0, i & 8 != 0)
+        let where = "attached={attached},north={n},east={e},south={s},west={w}"
+        let looks = wire(attached, n, e, s, w)
+        if attached {
+            wires.push("\"disarmed=false,{where}\": {looks}")
+            wires.push("\"disarmed=true,powered=false,{where}\": {looks}")
+            wires.push("\"disarmed=true,powered=true,{where}\": \{\"model\": \"backrooms:block/{if n { "wall_foot" } else { "wall" }}\"\}")
+        } else {
+            wires.push("\"{where}\": {looks}")
+        }
+    }
+    try write_text("{states}/tripwire.json", "\{\"variants\": \{\n{wires.join(",\n")}\n\}\}\n")
+    try write_text("{states}/iron_trapdoor.json", "\{\"variants\": \{\n{doors.join(",\n")}\n\}\}\n")
+    var rows: List<String> = []
+    var others: List<String> = ["\{\"up\": \"false\"\}", "\{\"down\": \"true\"\}"]
+    for i in 0..15 {
+        let s = sides(i)
+        let when = "\"up\": \"true\", \"down\": \"false\", \"north\": \"{s.0}\", \"east\": \"{s.1}\", \"south\": \"{s.2}\", \"west\": \"{s.3}\""
+        if usize.wrap(i) < STEMS.len() {
+            rows.push("\{\"when\": \{{when}\}, \"apply\": \{\"model\": \"backrooms:block/{STEMS[usize.wrap(i)]}\"\}\}")
+        } else {
+            others.push("\{{when}\}")
+        }
+    }
+    others.push("\{\"up\": \"true\", \"down\": \"false\", \"north\": \"true\", \"east\": \"true\", \"south\": \"true\", \"west\": \"true\"\}")
+    for (side, turn) in [("north", ""), ("east", ", \"y\": 90"), ("south", ", \"y\": 180"), ("west", ", \"y\": 270"), ("up", ", \"x\": 270"), ("down", ", \"x\": 90")] {
+        for (has, looks) in [("true", "mushroom_stem"), ("false", "mushroom_block_inside")] {
+            let lock = if has == "true" and side != "north" { ", \"uvlock\": true" } else { "" }
+            rows.push("\{\"when\": \{\"AND\": [\{\"{side}\": \"{has}\"\}, \{\"OR\": [{others.join(", ")}]\}]\}, \"apply\": \{\"model\": \"minecraft:block/{looks}\"{turn}{lock}\}\}")
+        }
+    }
+    try write_text("{states}/mushroom_stem.json", "\{\"multipart\": [\n{rows.join(",\n")}\n]\}\n")
+}
+

@@ -7,20 +7,20 @@ import std.image.{Image, Kind}
 import std.math.{log}
 import std.zlib.{Format, compress, crc32_range}
 
-const SIDE: usize = 2048
-/// How far apart the values are that a square may have, a square at a time, row by row. 1 keeps it as it is, as the light
-/// and the plan have to be.
-const STEPS: [u32; 16] = [6, 12, 6, 12, 6, 12, 4, 3, 1, 1, 1, 1, 1, 1, 1, 1]
+/// The squares that aren't light are the first 2048 by 1024 pixels.
+const SQUARES: (usize, usize) = (2048, 1024)
+/// How far apart the values are that each of them may have, row by row. All the rest stays as it is.
+const STEPS: [u32; 8] = [6, 12, 6, 12, 6, 12, 4, 3]
 /// The wallpaper's bumps, of which only the green is read.
 const GREEN_ONLY: usize = 1
 
 /// The level's texture as a smaller PNG.
 pub fn squeeze(im: Image) -> List<u8> {
     let whole = im.to(Kind.Rgb)
-    assert(whole.width() == SIDE and whole.height() == SIDE)
+    let wide = whole.width()
     var px = whole.pixels.copy()
-    for y in 0..SIDE {
-        for x in 0..SIDE {
+    for y in 0..SQUARES.1 {
+        for x in 0..SQUARES.0 {
             // what the shader finds the texture by
             if x < 2 and y < 2 {
                 continue
@@ -28,7 +28,7 @@ pub fn squeeze(im: Image) -> List<u8> {
             let square = y / 512 * 4 + x / 512
             let step = STEPS[square]
             for c in 0..3usize {
-                let i = (y * SIDE + x) * 3 + c
+                let i = (y * wide + x) * 3 + c
                 if square == GREEN_ONLY and c != 1 {
                     px[i] = 128
                 } else {
@@ -37,7 +37,7 @@ pub fn squeeze(im: Image) -> List<u8> {
             }
         }
     }
-    return png(px, SIDE, SIDE)
+    return png(px, wide, whole.height())
 }
 
 fn put(out: mut List<u8>, v: u32) {

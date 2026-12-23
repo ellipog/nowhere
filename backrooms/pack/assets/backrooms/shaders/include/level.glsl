@@ -1,13 +1,19 @@
 // Draws the Backrooms: textures laid out in the world rather than by block, light worked out in advance, and stains.
 //
-// Everything comes from one texture of 2048 by 2048 in the block atlas, 16 squares of 512:
+// Everything comes from one texture of 3072 by 2688 in the block atlas. The first eight squares of 512 are:
 //
 //   wallpaper      its bumps      carpet        its bumps
 //   ceiling tiles  their bumps    small parts   noise
-//   floor light    ceiling light  wall light    wall light
-//   the plan
+//
+// Under them is the walls' light, and to the right the floor's, the ceiling's and the plan, for all the pieces the level is
+// made of.
 
-const int REPEAT = 60;
+#include <backrooms:pieces.glsl>
+
+const vec2 WHOLE = vec2(3072.0, 2688.0);
+const vec2 FLOOR_LIGHT = vec2(2064.0, 16.0);
+const vec2 CEILING_LIGHT = vec2(2064.0, 1776.0);
+const ivec2 PLAN = ivec2(2480, 1776);
 const float TOP = 3.0;
 
 // The corner of our texture in the atlas, in pixels. The biggest sprite comes first, after an edge whose width depends on
@@ -20,7 +26,7 @@ bool find_level(sampler2D atlas, vec2 uv, out ivec2 corner) {
         if (a == ivec3(11, 87, 199) && b == ivec3(203, 5, 61)) {
             corner = ivec2(p);
             vec2 at = uv * vec2(textureSize(atlas, 0)) - vec2(corner);
-            return all(greaterThan(at, vec2(-0.5))) && all(lessThan(at, vec2(2048.5)));
+            return all(greaterThan(at, vec2(-0.5))) && all(lessThan(at, WHOLE + 0.5));
         }
     }
     corner = ivec2(0);
@@ -116,17 +122,21 @@ vec3 unpack_light(vec3 t, float bad) {
     return much * vec3(1.0, 0.965 - (0.92 - blue) * 0.26, blue);
 }
 
+// What's in a block of the sheet: the light tile of the wall to one side of it in red and green, and in blue its lamp, whether
+// it's a wall, and what can be there.
 ivec3 plan(sampler2D atlas, ivec2 corner, ivec2 cell, int side) {
-    ivec2 c = ivec2(cell.x - REPEAT * int(floor(float(cell.x) / float(REPEAT))), cell.y - REPEAT * int(floor(float(cell.y) / float(REPEAT))));
-    return ivec3(texelFetch(atlas, corner + ivec2(c.x * 4 + side, 1536 + c.y), 0).rgb * 255.0 + 0.5);
+    ivec2 c = (cell + SHEET * 4) % SHEET;
+    return ivec3(texelFetch(atlas, corner + PLAN + ivec2(c.x * 4 + side, c.y), 0).rgb * 255.0 + 0.5);
 }
 
 bool is_wall(sampler2D atlas, ivec2 corner, ivec2 cell) {
     return (plan(atlas, corner, cell, 0).b & 16) != 0;
 }
 
+// The floor's light or the ceiling's, at a place on the sheet.
 vec3 flat_light(sampler2D atlas, ivec2 corner, vec2 xz, bool ceiling, float bad) {
-    vec2 at = vec2(corner) + vec2(ceiling ? 512.0 : 0.0, 1024.0) + 16.0 + mod(xz, float(REPEAT)) * 8.0;
+    vec2 on = mod(xz, vec2(SHEET));
+    vec2 at = vec2(corner) + (ceiling ? CEILING_LIGHT + on * 4.0 : FLOOR_LIGHT + on * 8.0);
     return unpack_light(smooth_light(atlas, at), bad);
 }
 
@@ -139,10 +149,10 @@ vec3 expose(vec3 c) {
 
 // A lit lamp is the only thing whose red is all the way up, which is how the camcorder knows it.
 
-// `p` is the place, from the level's north-west corner on the carpet; `eye` the same place from the camera.
+// `p` is the place, from the block `base` on the carpet; `eye` the same place from the camera.
 // `px` and `py` are how `eye` changes a pixel over and a pixel up, `tx` and `ty` how `texcoord` does. They have to be taken
 // before anything branches, or they're nonsense along the edges of blocks.
-vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, vec3 eye, vec3 px, vec3 py, vec2 tx, vec2 ty, float time) {
+vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base, vec3 eye, vec3 px, vec3 py, vec2 tx, vec2 ty, float time) {
     vec3 lamp_color = vec3(0.0);
     float lamp_on = 0.0;
 
@@ -158,6 +168,10 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, vec3 eye, 
     ivec2 cell = ivec2(floor(out_.xz));
     vec2 inside = out_.xz - vec2(cell);
     float dist = length(eye);
+    // to where this piece is on the sheet; what's just outside a piece is the same there as in the world
+    ivec2 to = to_sheet(base + cell) + base;
+    ivec2 spot = cell + to;
+    vec2 on = p.xz + vec2(to);
 
     // ---- light
 
@@ -167,24 +181,24 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, vec3 eye, 
     vec2 lean = vec2(0.0);
     float corner_dark = 1.0;
     if (under || over) {
-        light = flat_light(atlas, corner, p.xz, under, bad);
+        light = flat_light(atlas, corner, on, under, bad);
         float e = 0.12;
-        float lx = flat_light(atlas, corner, p.xz + vec2(e, 0.0), under, bad).r;
-        float lz = flat_light(atlas, corner, p.xz + vec2(0.0, e), under, bad).r;
+        float lx = flat_light(atlas, corner, on + vec2(e, 0.0), under, bad).r;
+        float lz = flat_light(atlas, corner, on + vec2(0.0, e), under, bad).r;
         lean = vec2(lx - light.r, lz - light.r) / max(light.r, 0.02) / e;
         // where the walls stand
         float near = 1.0;
-        if (is_wall(atlas, corner, cell + ivec2(1, 0))) near = min(near, 1.0 - inside.x);
-        if (is_wall(atlas, corner, cell - ivec2(1, 0))) near = min(near, inside.x);
+        if (is_wall(atlas, corner, spot + ivec2(1, 0))) near = min(near, 1.0 - inside.x);
+        if (is_wall(atlas, corner, spot - ivec2(1, 0))) near = min(near, inside.x);
         float nearz = 1.0;
-        if (is_wall(atlas, corner, cell + ivec2(0, 1))) nearz = min(nearz, 1.0 - inside.y);
-        if (is_wall(atlas, corner, cell - ivec2(0, 1))) nearz = min(nearz, inside.y);
+        if (is_wall(atlas, corner, spot + ivec2(0, 1))) nearz = min(nearz, 1.0 - inside.y);
+        if (is_wall(atlas, corner, spot - ivec2(0, 1))) nearz = min(nearz, inside.y);
         corner_dark = (1.0 - 0.34 * exp(-near * 15.0)) * (1.0 - 0.34 * exp(-nearz * 15.0));
         // and the softer shade further out, around their corners too
         float away = 1.0;
         for (int k = -1; k <= 1; k++) {
             for (int i = -1; i <= 1; i++) {
-                if ((i != 0 || k != 0) && is_wall(atlas, corner, cell + ivec2(i, k))) {
+                if ((i != 0 || k != 0) && is_wall(atlas, corner, spot + ivec2(i, k))) {
                     vec2 d = max(max(vec2(float(i), float(k)) - inside, inside - vec2(float(i + 1), float(k + 1))), 0.0);
                     away = min(away, length(d));
                 }
@@ -193,20 +207,20 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, vec3 eye, 
         corner_dark *= 1.0 - 0.26 * exp(-away * 4.6);
     } else {
         int side = n.x < -0.5 ? 0 : n.x > 0.5 ? 1 : n.z < -0.5 ? 2 : 3;
-        ivec3 slot = plan(atlas, corner, cell, side);
+        ivec3 slot = plan(atlas, corner, spot, side);
         int number = slot.r + slot.g * 256 - 1;
         float along = side < 2 ? inside.y : inside.x;
         float down = clamp(TOP - p.y, 0.0, TOP);
         if (number >= 0) {
-            vec2 at = vec2(corner) + vec2(1024.0 + float(number % 85) * 12.0, 1024.0 + float(number / 85) * 28.0) + 2.0;
+            vec2 at = vec2(corner) + vec2(float(number % 170) * 12.0, 1024.0 + float(number / 170) * 28.0) + 2.0;
             light = unpack_light(smooth_light(atlas, at + vec2(along, down) * 8.0), bad);
         } else {
-            light = mix(flat_light(atlas, corner, out_.xz, true, bad), flat_light(atlas, corner, out_.xz, false, bad), clamp(down / TOP, 0.0, 1.0));
+            light = mix(flat_light(atlas, corner, out_.xz + vec2(to), true, bad), flat_light(atlas, corner, out_.xz + vec2(to), false, bad), clamp(down / TOP, 0.0, 1.0));
         }
         ivec2 go = side < 2 ? ivec2(0, 1) : ivec2(1, 0);
         float near = 1.0;
-        if (is_wall(atlas, corner, cell + go)) near = min(near, 1.0 - along);
-        if (is_wall(atlas, corner, cell - go)) near = min(near, along);
+        if (is_wall(atlas, corner, spot + go)) near = min(near, 1.0 - along);
+        if (is_wall(atlas, corner, spot - go)) near = min(near, along);
         corner_dark = (1.0 - 0.30 * exp(-near * 13.0)) * (1.0 - 0.30 * exp(-down * 16.0));
         corner_dark *= (1.0 - 0.18 * exp(-near * 4.0)) * (1.0 - 0.18 * exp(-down * 3.6)) * (1.0 - 0.24 * exp(-max(p.y, 0.0) * 3.4));
     }
@@ -276,12 +290,12 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, vec3 eye, 
         color *= mix(vec3(1.0), vec3(0.52, 0.47, 0.40), damp * 0.62);
         shine = damp * 0.6;
         // under a chair, and under what fell
-        int thing = plan(atlas, corner, cell, 0).b;
+        int thing = plan(atlas, corner, spot, 0).b;
         float middle = length(inside - 0.5);
-        if ((thing & 64) != 0) {
+        if ((thing & 64) != 0 && chair_at(base + cell)) {
             corner_dark *= 1.0 - 0.60 * smoothstep(0.52, 0.14, middle);
         }
-        if ((thing & 128) != 0) {
+        if ((thing & 128) != 0 && hole_at(base + cell)) {
             corner_dark *= 1.0 - 0.45 * smoothstep(0.52, 0.30, middle);
             color = mix(color, vec3(0.50, 0.46, 0.35), 0.35 * smoothstep(0.50, 0.95, mid.b * 0.4 + (0.70 - middle) * 0.9));
         }
@@ -334,7 +348,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, vec3 eye, 
         color = to_linear(textureGrad(atlas, texcoord, tx, ty).rgb);
         vec2 in_part = texel - vec2(1024.0, 512.0);
         if (in_part.x < 240.0 && in_part.y < 480.0) {
-            int lamp = plan(atlas, corner, ivec2(floor(p.xz)), 0).b & 15;
+            int lamp = plan(atlas, corner, ivec2(floor(on)), 0).b & 15;
             float on = lamp == 1 ? 1.0 : lamp == 2 ? bad : 0.0;
             float edge = min(min(in_part.x, 240.0 - in_part.x), min(in_part.y, 480.0 - in_part.y));
             // from far off the frame can't be told from the glass
@@ -349,8 +363,8 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, vec3 eye, 
             corner_dark = 1.0;
         } else if (in_part.x > 330.0 && in_part.y > 44.0 && in_part.y < 132.0) {
             // a chair
-            vec3 floor_ = flat_light(atlas, corner, p.xz, false, bad);
-            vec3 ceiling_ = flat_light(atlas, corner, p.xz, true, bad);
+            vec3 floor_ = flat_light(atlas, corner, on, false, bad);
+            vec3 ceiling_ = flat_light(atlas, corner, on, true, bad);
             light = over ? floor_ * 1.05 : under ? floor_ * 0.16 : mix(floor_, ceiling_, 0.5) * (0.50 + 0.22 * abs(n.x)) * mix(0.55, 1.0, smoothstep(0.0, 0.45, p.y));
             float shiny = pow(1.0 - abs(dot(normalize(eye), n)), 4.0);
             light += ceiling_ * shiny * 0.6;
@@ -358,7 +372,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, vec3 eye, 
         } else if (p.y > TOP + 0.003) {
             // up in the dark, over the tiles
             light = light * exp(-(p.y - TOP) * 7.0) * 0.5;
-            int lamp = plan(atlas, corner, ivec2(floor(p.xz)), 0).b & 15;
+            int lamp = plan(atlas, corner, ivec2(floor(on)), 0).b & 15;
             float on = lamp == 1 ? 1.0 : lamp == 2 ? bad : 0.0;
             light += on * vec3(2.4, 2.3, 1.9);
             // from far off a lamp's frame is as bright as the lamp
@@ -386,7 +400,13 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, vec3 eye, 
     if (shine > 0.0) {
         vec3 r = reflect(normalize(eye), n);
         float up = over ? (TOP - p.y) / max(r.y, 0.06) : 0.0;
-        vec3 seen = over ? flat_light(atlas, corner, p.xz + r.xz * min(up, 6.0), true, bad) : light;
+        vec3 seen = light;
+        if (over) {
+            // that can be in the next piece
+            vec2 there = p.xz + r.xz * min(up, 6.0);
+            // and behind a wall, which nothing here checks, so a dark room doesn't shine with the light of the one next to it
+            seen = min(flat_light(atlas, corner, there + vec2(to_sheet(base + ivec2(floor(there))) + base), true, bad), 2.5 * flat_light(atlas, corner, on, true, bad));
+        }
         c += seen * shine * (0.02 + 0.5 * pow(slant, 5.0)) * 0.55;
     }
 

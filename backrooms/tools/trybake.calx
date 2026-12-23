@@ -1,7 +1,16 @@
+// Checks that the light goes on from each piece to every other that can be next to it, and draws it from above:
+// shots/bake.png is part of the level as it's laid out, with the floor's light over the ceiling's, and shots/walls.png the walls' tiles.
+//
+//   calx run --release trybake.calx -- 1     with this many bounces, 5 if it isn't given
+
+import std.env.{args}
 import std.image.{Color, Image, Kind}
-import bake.{Light, PER, TILE_H, TILE_W, bake, middle}
-import level.{N, make}
+import bake.{Baked, Light, PER, TILE_H, TILE_W, bake, middle, slot_at}
+import level.{D, FLICKER, LIT, OFF, W, make}
+import pieces.{ACROSS, DOWN, NORTHS, SIDE, WESTS, piece_at}
 import place.{enter}
+
+const SPAN: i32 = SIDE * PER
 
 fn tone(x: f64) -> u8 {
     return u8.wrap(i32.saturate((x / (1.0 + x)).sqrt() * 290.0).max(0).min(255))
@@ -11,27 +20,118 @@ fn show(v: Light, k: f64) -> Color {
     return Color.rgb(tone((v.steady.r + v.flicker.r) * k), tone((v.steady.g + v.flicker.g) * k), tone((v.steady.b + v.flicker.b) * k))
 }
 
+fn at(x: i32, z: i32) -> usize {
+    return usize.wrap(z.floor_mod(D * PER) * (W * PER) + x.floor_mod(W * PER))
+}
+
+fn apart(a: Light, b: Light) -> f64 {
+    let most = a.steady.r.max(b.steady.r).max(1.0e-6)
+    return (a.steady.r - b.steady.r).abs().max((a.steady.b - b.steady.b).abs()).max(a.flicker.r).max(b.flicker.r) / most
+}
+
+/// The most the light differs, as a share of itself, over the edges of pieces that can be next to each other.
+fn worst(map: List<Light>) -> f64 {
+    var most = 0.0
+    for row in 0..DOWN {
+        for column in 0..ACROSS {
+            for other_row in 0..DOWN {
+                for other in 0..ACROSS {
+                    if WESTS[usize.wrap((column + 1) % ACROSS)] == WESTS[usize.wrap(other)] {
+                        for s in 0..SPAN {
+                            for o in -3..3 {
+                                most = most.max(apart(map[at((column + 1) * SPAN + o, row * SPAN + s)], map[at(other * SPAN + o, other_row * SPAN + s)]))
+                            }
+                        }
+                    }
+                    if NORTHS[usize.wrap((row + 1) % DOWN)] == NORTHS[usize.wrap(other_row)] {
+                        for s in 0..SPAN {
+                            for o in -3..3 {
+                                most = most.max(apart(map[at(column * SPAN + s, (row + 1) * SPAN + o)], map[at(other * SPAN + s, other_row * SPAN + o)]))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return most
+}
+
+/// The same for the walls that go on over an edge: each tile's last samples against the next one's first.
+fn worst_wall(b: Baked) -> (f64, i32) {
+    var most = 0.0
+    var n = 0
+    for row in 0..DOWN {
+        for column in 0..ACROSS {
+            for other_row in 0..DOWN {
+                for other in 0..ACROSS {
+                    for s in 0..SIDE {
+                        for turned in [false, true] {
+                            let fits = if turned { NORTHS[usize.wrap((row + 1) % DOWN)] == NORTHS[usize.wrap(other_row)] } else { WESTS[usize.wrap((column + 1) % ACROSS)] == WESTS[usize.wrap(other)] }
+                            if not fits {
+                                continue
+                            }
+                            for side in if turned { [0usize, 1] } else { [2usize, 3] } {
+                                let (one, two) = if turned {
+                                    (slot_at(column * SIDE + s, row * SIDE + SIDE - 1, side), slot_at(other * SIDE + s, other_row * SIDE, side))
+                                } else {
+                                    (slot_at(column * SIDE + SIDE - 1, row * SIDE + s, side), slot_at(other * SIDE, other_row * SIDE + s, side))
+                                }
+                                let (p, q) = (b.slots[one], b.slots[two])
+                                if p < 0 or q < 0 {
+                                    continue
+                                }
+                                n += 1
+                                for k in 2..TILE_H - 2 {
+                                    for i in 0..4 {
+                                        most = most.max(apart(b.walls[usize.wrap(p)][usize.wrap(k * TILE_W + TILE_W - 4 + i)], b.walls[usize.wrap(q)][usize.wrap(k * TILE_W + i)]))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return (most, n)
+}
+
 fn main() ! Error {
     _ = try enter()
-    let b = bake(make(1), 4)
+    let given = args()
+    let l = make(1)
+    let b = bake(l, if given.len() > 0 { i32.parse(given[0]) ?? 5 } else { 5 })
     let mid = middle(b)
-    println("middle {mid} walls {b.walls.len()}")
-    let size = usize.wrap(N * PER)
-    var im = Image.new(size * 2, size, Kind.Rgb, Color.gray(0))
-    for k in 0usize..size {
-        for i in 0usize..size {
-            im.set(i, k, show(b.floor[k * size + i], 1.0 / mid))
-            im.set(i + size, k, show(b.ceiling[k * size + i], 1.0 / mid))
+    var lamps = [0, 0, 0]
+    for v in l.lamps {
+        lamps[0] += if v == LIT { 1 } else { 0 }
+        lamps[1] += if v == OFF { 1 } else { 0 }
+        lamps[2] += if v == FLICKER { 1 } else { 0 }
+    }
+    println("middle {mid}, {b.walls.len()} wall tiles, {lamps[0]} lamps on, {lamps[1]} off, {lamps[2]} that flicker")
+    println("most apart over an edge: floor {worst(b.floor)}, ceiling {worst(b.ceiling)}")
+    let (most, n) = worst_wall(b)
+    println("walls {most}, of {n} pairs")
+
+    let (across, down) = (7, 4)
+    var im = Image.new(usize.wrap(across * SPAN), usize.wrap(2 * down * SPAN), Kind.Rgb, Color.gray(0))
+    for z in 0..down * SPAN {
+        for x in 0..across * SPAN {
+            let (column, row) = piece_at(x / SPAN, z / SPAN)
+            let i = at(column * SPAN + x % SPAN, row * SPAN + z % SPAN)
+            im.set(usize.wrap(x), usize.wrap(z), show(b.floor[i], 1.0 / mid))
+            im.set(usize.wrap(x), usize.wrap(z + down * SPAN), show(b.ceiling[i], 1.0 / mid))
         }
     }
     try im.save("shots/bake.png")
     let w = usize.wrap(TILE_W)
     let h = usize.wrap(TILE_H)
-    var walls = Image.new(w * 80, h * 30, Kind.Rgb, Color.gray(0))
-    for (n, t) in b.walls.enumerate() {
-        if n < 2400 {
-            for (at, v) in t.enumerate() {
-                walls.set(n % 80 * w + at % w, n / 80 * h + at / w, show(v, 1.0 / mid))
+    var walls = Image.new(w * 128, h * 30, Kind.Rgb, Color.gray(0))
+    for (i, t) in b.walls.enumerate() {
+        if i < 3840 {
+            for (k, v) in t.enumerate() {
+                walls.set(i % 128 * w + k % w, i / 128 * h + k / w, show(v, 1.0 / mid))
             }
         }
     }

@@ -1,10 +1,39 @@
-// Prints the floor plan a seed gives: calx plan.calx 7
+// Prints the pieces' floor plans, or a part of the level as they're laid out in it.
+//
+//   calx run plan.calx                       the sheet
+//   calx run plan.calx -- 0 0 96 48          from x and z, this many blocks across and down
 
 import std.env.{args}
-import level.{draw, make}
+import level.{FLICKER, HEAD, LIT, NO_LAMP, WALL, draw, make}
+import pieces.{SIDE, chair_at, piece_at}
 
 fn main() {
-    let given = args()
-    let seed = if given.len() > 0 { u64.parse(given[0]) ?? 1 } else { 1 }
-    print(draw(make(seed)))
+    let l = make(1)
+    let given = args().map(|t| i32.parse(t) ?? 0)
+    if given.len() < 4 {
+        print(draw(l))
+        return
+    }
+    let (x0, z0) = (given[0], given[1])
+    var marks = String("      ")
+    for x in x0..x0 + given[2] {
+        marks.push_str(if x.floor_mod(6) == 0 { "{x}".pad_end(12, ' ') } else { "" })
+    }
+    println(marks)
+    for z in z0..z0 + given[3] {
+        var row = "{z}".pad_start(5, ' ')
+        row.push_str(" ")
+        for x in x0..x0 + given[2] {
+            let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
+            let (column, line) = piece_at(px, pz)
+            let (sx, sz) = (column * SIDE + x - px * SIDE, line * SIDE + z - pz * SIDE)
+            let (c, lamp) = (l.cell(sx, sz), l.lamp(sx, sz))
+            var chair = false
+            for spot in l.chairs {
+                chair = chair or (spot.x == sx and spot.z == sz and chair_at(x, z))
+            }
+            row.push_str(if c == WALL { "##" } else if c == HEAD { "^^" } else if chair { "h " } else if lamp == LIT { "o " } else if lamp == FLICKER { "~ " } else if lamp != NO_LAMP { "x " } else { "  " })
+        }
+        println(row)
+    }
 }

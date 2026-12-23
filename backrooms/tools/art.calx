@@ -1,22 +1,29 @@
-// Everything the shader reads, in one texture of 2048 by 2048, as 16 squares of 512:
+// Everything the shader reads, in one texture of 3072 by 2688. The first eight squares of 512 are:
 //
 //   wallpaper      its bumps      carpet        its bumps
 //   ceiling tiles  their bumps    small parts   noise
-//   floor light    ceiling light  wall light    wall light
-//   the plan       -              -             -
 //
-// A surface is 480 across for one block, with 16 more on each side that carry on around, for blending far away.
+// A surface is 480 across for one block, with 16 more on each side that carry on around, for blending far away. The walls'
+// light is under them. To the right are the floor's light, and under that the ceiling's and the plan.
 
 import std.image.{Image}
 import std.math.{PI, cos, pow, sin}
 import std.random.{Random}
-import bake.{Baked, Light, PER, TILE_H, TILE_W, middle, slot_at}
-import level.{FALLEN, FLICKER, HEAD, LIT, Level, N, NO_LAMP, OFF, filled}
+import bake.{Baked, Light, PER, Rgb, TILE_H, TILE_W, middle, slot_at}
+import level.{D, FLICKER, HEAD, LIT, Level, NO_LAMP, OFF, W, filled}
 
-pub const SIZE: usize = 2048
+pub const WIDE: usize = 3072
+pub const TALL: usize = 2688
 pub const PART: i32 = 512
 pub const PAD: i32 = 16
 pub const ACROSS: i32 = 480
+/// Where the light is, and the plan. level.glsl has the same numbers.
+const FLOOR: (i32, i32) = (2064, 16)
+const CEILING: (i32, i32) = (2064, 1776)
+const PLAN: (i32, i32) = (2480, 1776)
+const WALLS: i32 = 1024
+/// Tiles of wall in a row.
+const ROW: i32 = 170
 
 /// A square picture of three numbers a pixel, 0 to 1, that repeats at its edges.
 pub struct Sheet {
@@ -417,7 +424,7 @@ pub struct Atlas {
 
 impl Atlas {
     fn put(mut self, x: i32, y: i32, v: [f64; 3], dither: f64) {
-        let at = usize.wrap(y * 2048 + x) * 4
+        let at = usize.wrap(y) * WIDE * 4 + usize.wrap(x) * 4
         for i in 0usize..3 {
             self.pixels[at + i] = byte(v[i], dither)
         }
@@ -425,11 +432,17 @@ impl Atlas {
     }
 
     fn raw(mut self, x: i32, y: i32, r: u8, g: u8, b: u8) {
-        let at = usize.wrap(y * 2048 + x) * 4
+        let at = usize.wrap(y) * WIDE * 4 + usize.wrap(x) * 4
         self.pixels[at] = r
         self.pixels[at + 1] = g
         self.pixels[at + 2] = b
         self.pixels[at + 3] = 255
+    }
+
+    /// Light, with its steps broken up a little. The eye doesn't see those in its colour, and the file is smaller without.
+    fn light(mut self, x: i32, y: i32, v: Light, mid: f64, dither: f64) {
+        let p = packed(v, mid)
+        self.raw(x, y, byte(p[0], dither), byte(p[1], 0.5), byte(p[2], dither))
     }
 
     fn surface(mut self, column: i32, row: i32, s: Sheet) {
@@ -451,8 +464,8 @@ fn packed(v: Light, mid: f64) -> [f64; 3] {
 }
 
 pub fn atlas(l: Level, b: Baked, scan: Image, depth: Image) -> Atlas {
-    var out = Atlas { pixels: filled(SIZE * SIZE * 4, 0u8) }
-    for i in 0usize..SIZE * SIZE {
+    var out = Atlas { pixels: filled(WIDE * TALL * 4, 0u8) }
+    for i in 0usize..WIDE * TALL {
         out.pixels[i * 4 + 3] = 255
     }
     let (paper, paper_bumps) = wallpaper()
@@ -473,40 +486,55 @@ pub fn atlas(l: Level, b: Baked, scan: Image, depth: Image) -> Atlas {
         }
     }
     let mid = middle(b)
-    let size = N * PER
-    for k in -PAD..size + PAD {
-        for i in -PAD..size + PAD {
-            let at = usize.wrap(k.floor_mod(size) * size + i.floor_mod(size))
-            out.put(PAD + i, 2 * PART + PAD + k, packed(b.floor[at], mid), hash(i, k, 1))
-            out.put(PART + PAD + i, 2 * PART + PAD + k, packed(b.ceiling[at], mid), hash(i, k, 2))
+    let (wide, deep) = (W * PER, D * PER)
+    for k in -PAD..deep + PAD {
+        for i in -PAD..wide + PAD {
+            let at = usize.wrap(k.floor_mod(deep) * wide + i.floor_mod(wide))
+            out.light(FLOOR.0 + i, FLOOR.1 + k, b.floor[at], mid, hash(i, k, 1))
+        }
+    }
+    // the ceiling's changes slowly, so half as many samples each way do
+    for k in -PAD..deep / 2 + PAD {
+        for i in -PAD..wide / 2 + PAD {
+            var sum = Light { steady: Rgb { r: 0.0, g: 0.0, b: 0.0 }, flicker: Rgb { r: 0.0, g: 0.0, b: 0.0 } }
+            var n = 0.0
+            for (di, dk) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let v = b.ceiling[usize.wrap((k * 2 + dk).floor_mod(deep) * wide + (i * 2 + di).floor_mod(wide))]
+                if v.steady.r > 0.0 {
+                    sum.steady = sum.steady + v.steady
+                    sum.flicker = sum.flicker + v.flicker
+                    n += 1.0
+                }
+            }
+            let v = Light { steady: sum.steady * (1.0 / n.max(1.0)), flicker: sum.flicker * (1.0 / n.max(1.0)) }
+            out.light(CEILING.0 + i, CEILING.1 + k, v, mid, hash(i, k, 2))
         }
     }
     for (n, tile) in b.walls.enumerate() {
-        let x0 = 2 * PART + i32.wrap(u32.wrap(n % 85)) * TILE_W
-        let y0 = 2 * PART + i32.wrap(u32.wrap(n / 85)) * TILE_H
+        let i = i32.wrap(u32.wrap(n))
+        let (x0, y0) = (i % ROW * TILE_W, WALLS + i / ROW * TILE_H)
+        assert(y0 + TILE_H <= i32.wrap(u32.wrap(TALL)))
         for (at, v) in tile.enumerate() {
-            let x = i32.wrap(u32.wrap(at)) % TILE_W
-            let y = i32.wrap(u32.wrap(at)) / TILE_W
-            out.put(x0 + x, y0 + y, packed(v, mid), hash(x0 + x, y0 + y, 3))
+            let x = x0 + i32.wrap(u32.wrap(at)) % TILE_W
+            let y = y0 + i32.wrap(u32.wrap(at)) / TILE_W
+            out.light(x, y, v, mid, hash(x, y, 3))
         }
     }
-    // The plan: which wall tile each side of a cell has, and its lamp
-    for z in 0..N {
-        for x in 0..N {
+    // The plan: which wall tile each side of a cell has, its lamp, and what can stand there
+    for z in 0..D {
+        for x in 0..W {
             let lamp = l.lamp(x, z)
             let kind: u8 = if lamp == LIT { 1 } else if lamp == FLICKER { 2 } else if lamp == OFF { 3 } else { 0 }
             assert(kind != 0 or lamp == NO_LAMP)
-            let what: u8 = kind + (if l.is_wall(x, z) { 16 } else if l.cell(x, z) == HEAD { 32 } else { 0 })
+            var what: u8 = kind + (if l.is_wall(x, z) { 16 } else if l.cell(x, z) == HEAD { 32 } else { 0 })
+            for c in l.chairs {
+                what += if c.x == x and c.z == z { 64 } else { 0 }
+            }
+            what += if l.missing(x, z) { 128 } else { 0 }
             for side in 0usize..4 {
                 let slot = b.slots[slot_at(x, z, side)] + 1
-                out.raw(x * 4 + i32.wrap(u32.wrap(side)), 3 * PART + z, u8.wrap(slot % 256), u8.wrap(slot / 256), what)
+                out.raw(PLAN.0 + x * 4 + i32.wrap(u32.wrap(side)), PLAN.1 + z, u8.wrap(slot % 256), u8.wrap(slot / 256), what)
             }
-        }
-    }
-    for t in l.things {
-        for side in 0..4 {
-            let at = usize.wrap((3 * PART + t.z) * 2048 + t.x * 4 + side) * 4 + 2
-            out.pixels[at] += if t.kind == FALLEN { 128 } else { 64 }
         }
     }
     // Four pixels the shader knows the texture by

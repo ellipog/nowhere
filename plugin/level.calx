@@ -1,7 +1,8 @@
 // Made by backrooms/tools/build.calx.
 
-/// Blocks from one copy of the level to the next.
-pub const N: i32 = 60
+/// Blocks across the sheet all the pieces are on, and down it.
+pub const W: i32 = 96
+pub const D: i32 = 216
 /// The carpet's own height.
 pub const BOTTOM: i32 = 63
 pub const LAYERS: i32 = 5
@@ -23,41 +24,55 @@ pub const BLOCKS: [(str, str); 13] = [
     ("cable", #"{template:"minecraft:iron_trapdoor",properties:{facing:["north","south","west","east"],half:["top","bottom"],open:["true","false"],powered:["true","false"],waterlogged:["true","false"]},default:{facing:"north",half:"top",open:"false",powered:"true",waterlogged:"false"}}"#),
 ]
 
-/// What the level's bytes stand for.
-pub const STATES: [str; 26] = [
+/// What the sheet's bytes stand for.
+pub const STATES: [str; 31] = [
     "minecraft:air",
-    "nowhere:carpet",
-    "nowhere:skirting",
-    "nowhere:wall",
     "nowhere:ceiling",
-    "nowhere:socket[facing=north]",
-    "nowhere:hole",
-    "nowhere:vent",
-    "nowhere:socket[facing=south]",
-    "minecraft:light[level=15]",
-    "nowhere:lamp[state=on]",
-    "nowhere:lamp[state=off]",
-    "nowhere:socket[facing=east]",
-    "nowhere:lamp[state=flicker]",
-    "nowhere:chair[facing=north]",
-    "nowhere:chair[facing=west]",
-    "nowhere:chair[facing=east]",
-    "nowhere:tipped_chair[facing=east]",
-    "nowhere:fallen_tile[facing=south]",
-    "nowhere:cable[facing=south]",
-    "nowhere:fallen_tile[facing=east]",
-    "nowhere:cable[facing=east]",
+    "nowhere:carpet",
     "nowhere:fallen_tile[facing=north]",
     "nowhere:cable[facing=north]",
+    "nowhere:hole",
+    "nowhere:skirting",
+    "nowhere:wall",
+    "nowhere:fallen_tile[facing=east]",
+    "nowhere:cable[facing=east]",
+    "nowhere:socket[facing=east]",
+    "nowhere:fallen_tile[facing=south]",
+    "nowhere:cable[facing=south]",
     "nowhere:fallen_tile[facing=west]",
     "nowhere:cable[facing=west]",
+    "nowhere:vent",
+    "minecraft:light[level=15]",
+    "nowhere:lamp[state=on]",
+    "nowhere:socket[facing=north]",
+    "nowhere:lamp[state=off]",
+    "nowhere:lamp[state=flicker]",
+    "nowhere:socket[facing=south]",
+    "nowhere:socket[facing=west]",
+    "nowhere:chair[facing=west]",
+    "nowhere:chair[facing=north]",
+    "nowhere:chair[facing=east]",
+    "nowhere:chair[facing=south]",
+    "nowhere:tipped_chair[facing=west]",
+    "nowhere:tipped_chair[facing=east]",
+    "nowhere:tipped_chair[facing=south]",
+    "nowhere:tipped_chair[facing=north]",
 ]
 
-/// The level's blocks, a layer at a time from the carpet up, north to south and west to east.
-pub const LEVEL: [u8; 18000] = embed("level.bin")
+pub const WITH_CHAIR: u8 = 1
+pub const WITH_HOLE: u8 = 2
 
-/// Walls one can come in through: where, and which way they face.
-pub const LANDINGS: [(i32, i32, i32, i32); 24] = [(47, 1, -1, 0), (13, 2, 0, 1), (24, 3, -1, 0), (24, 4, -1, 0), (45, 6, 0, 1), (4, 7, 0, 1), (39, 14, 1, 0), (26, 15, 0, -1), (28, 15, 0, -1), (27, 21, 0, -1), (36, 21, 0, -1), (57, 21, 0, -1), (24, 24, -1, 0), (27, 25, 0, 1), (55, 29, 0, -1), (8, 30, -1, 0), (53, 34, 1, 0), (53, 43, 1, 0), (45, 46, 0, -1), (6, 50, 0, 1), (4, 55, 0, -1), (6, 55, 0, -1), (38, 55, 0, -1), (53, 56, -1, 0)]
+/// When each of them is there, if that isn't always, and which is there otherwise.
+pub const WHEN: [(u8, u8); 31] = [(0, 0), (0, 0), (0, 0), (2, 0), (2, 0), (2, 1), (0, 0), (0, 0), (2, 0), (2, 0), (0, 0), (2, 0), (2, 0), (2, 0), (2, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (1, 0), (1, 0), (1, 0), (1, 0), (1, 0), (1, 0), (1, 0), (1, 0)]
 
-/// The lamps that flicker.
-pub const BUZZING: [(i32, i32); 1] = [(4, 34)]
+/// The sheet's blocks, a layer at a time from the carpet up, north to south and west to east.
+pub const LEVEL: [u8; 103680] = embed("level.bin")
+
+/// Walls one can come in through: where in their piece, and which way they face.
+pub const LANDINGS: [(i32, i32, i32, i32); 195] = [(21, 12, 0, 1), (9, 8, 0, 1), (12, 19, 1, 0), (4, 12, 0, 1), (10, 8, 0, 1), (12, 18, 1, 0), (8, 3, -1, 0), (12, 3, 1, 0), (12, 4, 1, 0), (12, 16, 1, 0), (8, 2, -1, 0), (12, 14, 1, 0), (20, 11, 0, -1), (16, 11, 0, -1), (8, 13, -1, 0), (8, 14, -1, 0), (8, 4, -1, 0), (15, 11, 0, -1), (8, 3, -1, 0), (8, 4, -1, 0), (12, 5, 1, 0), (12, 2, 1, 0), (12, 4, 1, 0), (12, 21, 1, 0), (9, 12, 0, 1), (18, 8, 0, -1), (2, 12, 0, 1), (10, 12, 0, 1), (15, 8, 0, -1), (20, 8, 0, -1), (8, 15, -1, 0), (8, 16, -1, 0), (4, 12, 0, 1), (16, 11, 0, 1), (11, 17, 1, 0), (11, 19, 1, 0), (2, 20, 0, -1), (3, 20, 0, -1), (12, 2, 1, 0), (8, 2, -1, 0), (12, 3, 1, 0), (3, 7, 0, -1), (11, 21, -1, 0), (8, 3, -1, 0), (11, 19, -1, 0), (21, 12, 0, 1), (14, 4, 1, 0), (16, 18, 0, -1), (4, 15, 1, 0), (14, 11, 1, 0), (2, 8, 0, -1), (2, 12, 0, 1), (14, 3, 1, 0), (17, 10, 0, -1), (11, 21, 1, 0), (3, 20, 0, -1), (5, 3, 1, 0), (2, 20, 0, -1), (11, 10, -1, 0), (4, 15, -1, 0), (3, 7, 0, 1), (21, 8, 0, -1), (2, 20, 0, -1), (11, 16, -1, 0), (11, 7, 0, -1), (11, 17, -1, 0), (11, 15, -1, 0), (12, 12, 0, 1), (13, 12, 0, 1), (10, 12, 0, 1), (14, 3, -1, 0), (20, 12, 0, 1), (14, 12, 0, 1), (12, 18, 1, 0), (13, 11, 0, -1), (15, 11, 0, -1), (17, 11, 0, 1), (16, 11, 0, 1), (14, 11, 0, -1), (20, 11, 0, -1), (21, 11, 0, -1), (19, 11, 0, -1), (10, 5, 0, -1), (21, 12, 0, 1), (8, 5, 0, -1), (9, 15, 0, 1), (10, 15, 0, 1), (9, 5, 0, -1), (2, 12, 0, 1), (20, 12, 0, -1), (5, 20, 1, 0), (5, 6, 1, 0), (5, 5, 1, 0), (19, 11, 0, -1), (21, 11, 0, -1), (20, 11, 0, -1), (7, 9, 0, 1), (17, 4, 0, -1), (9, 4, 0, 1), (15, 4, 0, -1), (8, 20, 0, -1), (16, 4, 0, -1), (3, 20, 0, -1), (11, 2, 1, 0), (2, 20, 0, -1), (2, 12, 0, 1), (14, 16, 0, 1), (11, 3, -1, 0), (21, 8, 0, -1), (14, 12, 0, -1), (11, 5, -1, 0), (8, 16, -1, 0), (2, 12, 0, 1), (8, 15, -1, 0), (8, 18, -1, 0), (8, 11, 1, 0), (8, 14, -1, 0), (4, 15, -1, 0), (19, 8, 1, 0), (4, 17, -1, 0), (4, 16, -1, 0), (11, 2, 1, 0), (16, 16, -1, 0), (2, 20, 0, -1), (11, 4, 1, 0), (11, 2, 1, 0), (11, 3, 1, 0), (4, 8, 0, 1), (20, 12, 0, 1), (16, 18, 0, 1), (3, 8, 0, 1), (5, 14, 1, 0), (21, 12, 0, 1), (12, 3, 1, 0), (3, 8, 0, -1), (4, 8, 0, -1), (9, 15, 0, -1), (12, 2, 1, 0), (6, 8, 0, -1), (12, 7, 1, 0), (5, 20, 1, 0), (5, 19, 1, 0), (12, 5, 1, 0), (12, 4, 1, 0), (12, 3, 1, 0), (6, 13, -1, 0), (21, 8, 0, -1), (3, 7, 0, 1), (6, 12, -1, 0), (8, 2, -1, 0), (19, 12, 0, 1), (20, 12, 0, 1), (11, 2, 1, 0), (21, 12, 0, 1), (11, 3, 1, 0), (21, 8, 0, -1), (19, 11, 0, 1), (5, 12, 0, 1), (11, 21, 1, 0), (21, 11, 0, -1), (11, 20, 1, 0), (2, 12, 0, 1), (11, 18, 1, 0), (3, 7, 0, -1), (11, 20, 1, 0), (8, 7, 0, -1), (11, 21, 1, 0), (5, 7, 0, -1), (4, 15, -1, 0), (16, 11, 1, 0), (4, 17, -1, 0), (16, 13, 1, 0), (16, 12, -1, 0), (11, 3, 1, 0), (20, 12, 0, 1), (21, 12, 0, 1), (14, 3, -1, 0), (9, 8, 0, -1), (14, 5, -1, 0), (10, 8, 0, -1), (3, 12, 0, 1), (3, 8, 0, -1), (2, 12, 0, 1), (2, 8, 0, -1), (8, 18, -1, 0), (8, 19, -1, 0), (17, 18, 1, 0), (3, 7, 0, 1), (8, 17, -1, 0), (19, 18, 0, -1), (20, 8, 0, -1), (21, 8, 0, -1), (12, 20, 1, 0), (12, 21, 1, 0), (18, 18, 0, -1)]
+
+/// The first of each piece's, and one more for where the last ends.
+pub const FIRST: [usize; 37] = [0, 6, 12, 18, 24, 30, 36, 39, 44, 50, 55, 61, 67, 73, 79, 82, 88, 93, 96, 102, 105, 111, 117, 123, 127, 133, 139, 145, 150, 156, 162, 168, 174, 180, 184, 189, 195]
+
+/// The lamps that flicker: the piece's column and row on the sheet, and where in it.
+pub const BUZZING: [(i32, i32, i32, i32); 12] = [(2, 0, 7, 14), (3, 0, 16, 10), (2, 2, 10, 10), (3, 2, 10, 14), (2, 3, 10, 10), (1, 4, 10, 10), (2, 4, 10, 10), (0, 7, 16, 10), (1, 7, 10, 14), (1, 8, 13, 10), (2, 8, 13, 14), (3, 8, 13, 10)]

@@ -1,14 +1,15 @@
 /// Which slip a place belongs to, and where in the level each one comes out.
 module slips
 
-import level.{BOTTOM, LANDINGS, N}
+import level.{BOTTOM, FIRST, LANDINGS}
+import pieces.{ACROSS, SIDE, piece_at}
 
 /// A slip covers about this many blocks each way, so people who go through the same wall meet.
 const SIZE: i32 = 32
-/// Copies of the level a slip can come out in, from the middle each way.
-const FAR: i32 = 4000
-/// One copy of the level in this many has a way out.
-const EXIT_IN: u64 = 12
+/// How far out a slip can come out, in pieces of the level from the middle each way.
+const FAR: i32 = 10000
+/// One piece in this many has a way out.
+const EXIT_IN: u64 = 75
 
 fn mix(a: u64, b: u64) -> u64 {
     var h = (a ^ b) + 0x9E3779B97F4A7C15
@@ -60,9 +61,13 @@ pub struct Landing {
 }
 
 impl Landing {
-    fn of(tile_x: i32, tile_z: i32, which: u64) -> Landing {
-        let (x, z, dx, dz) = LANDINGS[usize.wrap(which % u64(LANDINGS.len()))]
-        return Landing { x: tile_x * N + x, z: tile_z * N + z, dx: dx, dz: dz }
+    /// One of the walls of the piece at a place, counted in pieces.
+    fn of(x: i32, z: i32, which: u64) -> Landing {
+        let (column, row) = piece_at(x, z)
+        let piece = usize.wrap(row * ACROSS + column)
+        let from = FIRST[piece]
+        let (in_x, in_z, dx, dz) = LANDINGS[from + usize.wrap(which % u64(FIRST[piece + 1] - from))]
+        return Landing { x: x * SIDE + in_x, z: z * SIDE + in_z, dx: dx, dz: dz }
     }
 
     pub fn y() -> i32 {
@@ -82,13 +87,13 @@ pub fn landing(slip: u64) -> Landing {
     return Landing.of(i32.wrap(i64.wrap(h % wide)) - FAR, i32.wrap(i64.wrap((h >> 24) % wide)) - FAR, h >> 48)
 }
 
-/// The way out in a copy of the level, if it has one.
-pub fn way_out(tile_x: i32, tile_z: i32) -> Landing? {
-    let h = at(77, tile_x, tile_z)
+/// The way out in a piece of the level, if it has one.
+pub fn way_out(x: i32, z: i32) -> Landing? {
+    let h = at(77, x, z)
     if h % EXIT_IN != 0 {
         return none
     }
-    return some(Landing.of(tile_x, tile_z, h >> 32))
+    return some(Landing.of(x, z, h >> 32))
 }
 
 /// Whether a hidden spot is here, with one in every square of `every` blocks.

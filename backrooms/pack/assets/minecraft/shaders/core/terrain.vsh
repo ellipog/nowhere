@@ -31,9 +31,10 @@ layout(location = 2) out vec2 away;
 layout(location = 3) out float shown;
 layout(location = 4) out vec3 level_place;
 layout(location = 5) out vec3 camera_place;
+layout(location = 6) flat out ivec2 level_base;
 
-// The level repeats after this many blocks, and its carpet is at this height.
-const int REPEAT = 60;
+// Stains and such repeat after this many blocks, a whole number of pieces and of sections. The carpet is at GROUND.
+const int REPEAT = 240;
 const int GROUND = 64;
 
 int byte_of(uint word, int n) {
@@ -66,8 +67,8 @@ void main() {
     // Sections fade in when they load, but never right by the camera
     shown = mix(1.0, ChunkVisibility, clamp(length(eye) / 16.0 - 1.0, 0.0, 1.0));
 
-    // Whole numbers first, or places far out would be too coarse
-    ivec2 copy = ivec2(floor(vec2(ChunkPosition.xz) / float(REPEAT)));
-    level_place = place + vec3(ChunkPosition.x - REPEAT * copy.x, ChunkPosition.y - GROUND, ChunkPosition.z - REPEAT * copy.y);
+    // Whole numbers first, or places far out would be too coarse. They divide towards 0, so they're moved above it
+    level_base = ((ChunkPosition.xz + REPEAT * 200000) / REPEAT - 200000) * REPEAT;
+    level_place = place + vec3(ChunkPosition - ivec3(level_base.x, GROUND, level_base.y));
     camera_place = eye;
 }

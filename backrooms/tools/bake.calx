@@ -3,9 +3,10 @@
 // Floor and ceiling get 8 samples a block. Each block of wall face gets a tile of its own, 8 by 24, with an edge two
 // wide on every side that holds what its neighbours have, so the shader can blend across them.
 
-import std.math.{PI, cos, sin}
+import std.math.{PI, cos, pow, sin}
 import std.random.{Random}
-import level.{FLICKER, HEAD, HIGH, LIT, Level, N, WALL, filled}
+import level.{D, FLICKER, HEAD, HIGH, LIT, Level, Near, W, WALL, age, at, filled, near}
+import pieces.{ACROSS, DOWN, NORTHS, SIDE, WESTS}
 
 pub const PER: i32 = 8
 pub const EDGE: i32 = 2
@@ -67,7 +68,7 @@ struct Spot {
 pub const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)]
 
 pub struct Baked {
-    /// N * PER squared, from the north-west.
+    /// PER by PER for each block, from the north-west.
     pub floor: List<Light>
     pub ceiling: List<Light>
     /// TILE_W by TILE_H each, from the top left as one looks at the wall.
@@ -81,7 +82,7 @@ fn int(x: f64) -> i32 {
 }
 
 pub fn slot_at(x: i32, z: i32, side: usize) -> usize {
-    return usize.wrap(z.floor_mod(N) * N + x.floor_mod(N)) * 4 + side
+    return at(x, z) * 4 + side
 }
 
 /// Whether anything is between two places. Heads are only in the way over 2 blocks up.
@@ -129,12 +130,6 @@ const REACH: i32 = 13
 const GRID_X: i32 = 3
 const GRID_Z: i32 = 5
 
-/// How old each lamp is, from 0 to 1.
-fn age(x: i32, z: i32) -> f64 {
-    var h = (u32.wrap(x.floor_mod(N)) * 374761393) ^ (u32.wrap(z.floor_mod(N)) * 668265263)
-    h = (h ^ (h >> 13)) * 1274126177
-    return f64(h ^ (h >> 16)) / 4294967296.0
-}
 
 /// What comes straight from the lamps.
 fn direct(l: Level, s: Spot, r: mut Random) -> Light {
@@ -183,10 +178,10 @@ fn direct(l: Level, s: Spot, r: mut Random) -> Light {
 }
 
 fn flat(map: List<Light>, x: f64, z: f64) -> Light {
-    let size = N * PER
-    let i = int(x * f64(PER)).floor_mod(size)
-    let k = int(z * f64(PER)).floor_mod(size)
-    return map[usize.wrap(k * size + i)]
+    let (wide, deep) = (W * PER, D * PER)
+    let i = int(x * f64(PER)).floor_mod(wide)
+    let k = int(z * f64(PER)).floor_mod(deep)
+    return map[usize.wrap(k * wide + i)]
 }
 
 /// The first surface a ray meets, and the light that leaves it.
@@ -316,10 +311,10 @@ struct Face {
 
 fn soften(from: List<Light>, w: i32, h: i32, wrap: bool, skip: List<bool>) -> List<Light> {
     var out = from.copy()
-    parallel for at in 0usize..from.len() {
-        if skip.len() == 0 or not skip[at] {
-            let x = i32.wrap(u32.wrap(at)) % w
-            let y = i32.wrap(u32.wrap(at)) / w
+    parallel for n in 0usize..from.len() {
+        if skip.len() == 0 or not skip[n] {
+            let x = i32.wrap(u32.wrap(n)) % w
+            let y = i32.wrap(u32.wrap(n)) / w
             var sum = DARK
             var all: f64 = 0.0
             for dy in -1..2 {
@@ -336,7 +331,7 @@ fn soften(from: List<Light>, w: i32, h: i32, wrap: bool, skip: List<bool>) -> Li
                     all += k
                 }
             }
-            out[at] = Light { steady: sum.steady * (1.0 / all), flicker: sum.flicker * (1.0 / all) }
+            out[n] = Light { steady: sum.steady * (1.0 / all), flicker: sum.flicker * (1.0 / all) }
         }
     }
     return out
@@ -344,21 +339,21 @@ fn soften(from: List<Light>, w: i32, h: i32, wrap: bool, skip: List<bool>) -> Li
 
 /// Fills what's inside the walls from what's beside it, so blending at a wall's foot doesn't pull in black.
 fn spread(map: mut List<Light>, solid: List<bool>) {
-    let size = N * PER
+    let (wide, deep) = (W * PER, D * PER)
     var done = solid.map(|s| not s)
     for _ in 0..3 {
         let before = map.copy()
         let was = done.copy()
-        for k in 0..size {
-            for i in 0..size {
-                let at = usize.wrap(k * size + i)
-                if was[at] {
+        for k in 0..deep {
+            for i in 0..wide {
+                let here = usize.wrap(k * wide + i)
+                if was[here] {
                     continue
                 }
                 var sum = DARK
                 var n: f64 = 0.0
                 for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    let o = usize.wrap((k + dz).floor_mod(size) * size + (i + dx).floor_mod(size))
+                    let o = usize.wrap((k + dz).floor_mod(deep) * wide + (i + dx).floor_mod(wide))
                     if was[o] {
                         sum.steady = sum.steady + before[o].steady
                         sum.flicker = sum.flicker + before[o].flicker
@@ -366,21 +361,237 @@ fn spread(map: mut List<Light>, solid: List<bool>) {
                     }
                 }
                 if n > 0.0 {
-                    map[at] = Light { steady: sum.steady * (1.0 / n), flicker: sum.flicker * (1.0 / n) }
-                    done[at] = true
+                    map[here] = Light { steady: sum.steady * (1.0 / n), flicker: sum.flicker * (1.0 / n) }
+                    done[here] = true
                 }
             }
         }
     }
 }
 
+// ---- light that goes on from piece to piece
+
+/// Samples to either side of a piece's edge that are the same wherever that kind of side comes back. The shader reads up to
+/// three over the edge.
+const CORE: i32 = 4
+/// How far from the edge the floor and ceiling are still brought nearer to that, and the walls.
+const FAR: i32 = 44
+const WALL_FAR: i32 = 16
+const PIECE: i32 = SIDE * PER
+
+fn smooth(a: f64, b: f64, x: f64) -> f64 {
+    let u = ((x - a) / (b - a)).max(0.0).min(1.0)
+    return u * u * (3.0 - 2.0 * u)
+}
+
+/// Samples to the nearest edge between two pieces, below 0 on its west or north side.
+fn off(i: i32) -> i32 {
+    return (i + PIECE / 2).floor_mod(PIECE) - PIECE / 2
+}
+
+fn steps(o: i32) -> i32 {
+    return if o < 0 { -1 - o } else { o }
+}
+
+/// The bad lamps' light fades out before the next piece, which doesn't know about them.
+fn calm(x: f64, z: f64) -> f64 {
+    let gap = |v: f64| {
+        let m = v - (v / f64(PIECE)).floor() * f64(PIECE)
+        m.min(f64(PIECE) - m)
+    }
+    return smooth(f64(CORE), f64(FAR), gap(x)) * smooth(f64(CORE), f64(FAR), gap(z))
+}
+
+struct Mean {
+    sum: Rgb
+    n: f64
+}
+
+const NOTHING: Mean = Mean { sum: BLACK, n: 0.0 }
+
+impl Mean {
+    fn add(mut self, v: Rgb) {
+        if v.r > 1.0e-9 {
+            self.sum = self.sum + v
+            self.n += 1.0
+        }
+    }
+
+    fn get(self) -> Rgb {
+        return if self.n > 0.0 { self.sum * (1.0 / self.n) } else { BLACK }
+    }
+}
+
+/// How much more of each colour there is in one than in the other.
+fn ratio(a: Rgb, b: Rgb) -> Rgb {
+    if a.r < 1.0e-9 or b.r < 1.0e-9 {
+        return Rgb { r: 1.0, g: 1.0, b: 1.0 }
+    }
+    let k = |v: f64, w: f64| (v / w).max(0.25).min(4.0)
+    return Rgb { r: k(a.r, b.r), g: k(a.g, b.g), b: k(a.b, b.b) }
+}
+
+fn part(k: Rgb, much: f64) -> Rgb {
+    return Rgb { r: pow(k.r, much), g: pow(k.g, much), b: pow(k.b, much) }
+}
+
+/// Which of a kind of side an edge is, and how many kinds there are. `turned` is for those between north and south.
+fn kind_at(turned: bool, edge: i32) -> i32 {
+    return if turned { NORTHS[usize.wrap(edge.floor_mod(DOWN))] } else { WESTS[usize.wrap(edge.floor_mod(ACROSS))] }
+}
+
+fn look(m: List<Light>, i: i32, k: i32) -> Rgb {
+    return m[usize.wrap(k.floor_mod(D * PER) * (W * PER) + i.floor_mod(W * PER))].steady
+}
+
+/// A sample this far over an edge, and this far along it.
+fn look_over(m: List<Light>, turned: bool, o: i32, edge: i32, s: i32) -> Rgb {
+    return if turned { look(m, s, edge * PIECE + o) } else { look(m, edge * PIECE + o, s) }
+}
+
+/// Makes the light the same around every corner, and then along every side of the same kind.
+fn even(from: List<Light>) -> List<Light> {
+    let (wide, deep) = (W * PER, D * PER)
+    let core = 2 * CORE
+    var map = from.copy()
+    parallel for n in 0usize..map.len() {
+        let (i, k) = (i32.wrap(u32.wrap(n)) % wide, i32.wrap(u32.wrap(n)) / wide)
+        map[n].flicker = map[n].flicker * calm(f64(i) + 0.5, f64(k) + 0.5)
+    }
+    // around the corners, which all look alike
+    var all = filled(usize.wrap(core * core), NOTHING)
+    for row in 0..DOWN {
+        for column in 0..ACROSS {
+            for k in 0..core {
+                for i in 0..core {
+                    all[usize.wrap(k * core + i)].add(look(map, column * PIECE + i - CORE, row * PIECE + k - CORE))
+                }
+            }
+        }
+    }
+    let corners = all.map(|m| m.get())
+    var last = map.copy()
+    parallel for n in 0usize..map.len() {
+        let (i, k) = (i32.wrap(u32.wrap(n)) % wide, i32.wrap(u32.wrap(n)) / wide)
+        let (oi, ok_) = (off(i), off(k))
+        if steps(oi) < CORE and steps(ok_) < CORE {
+            map[n].steady = corners[usize.wrap((ok_ + CORE) * core + oi + CORE)]
+        } else if steps(oi) < FAR and steps(ok_) < FAR {
+            // as much brighter or darker as the nearest quarter of the corner became
+            var mine = NOTHING
+            var its = NOTHING
+            for c in 0..CORE {
+                for d in 0..CORE {
+                    let (a, b) = (if oi < 0 { -1 - c } else { c }, if ok_ < 0 { -1 - d } else { d })
+                    mine.add(look(last, i - oi + a, k - ok_ + b))
+                    its.add(corners[usize.wrap((b + CORE) * core + a + CORE)])
+                }
+            }
+            let much = (1.0 - smooth(f64(CORE), f64(FAR), f64(steps(oi)))) * (1.0 - smooth(f64(CORE), f64(FAR), f64(steps(ok_))))
+            map[n].steady = tint(map[n].steady, part(ratio(its.get(), mine.get()), much))
+        }
+    }
+    for turned in [false, true] {
+        last = map.copy()
+        let (edges, long) = if turned { (DOWN, wide) } else { (ACROSS, deep) }
+        var sides = filled(usize.wrap(3 * core * PIECE), NOTHING)
+        for edge in 0..edges {
+            for s in 0..long {
+                for o in 0..core {
+                    sides[usize.wrap((kind_at(turned, edge) * core + o) * PIECE + s % PIECE)].add(look_over(last, turned, o - CORE, edge, s))
+                }
+            }
+        }
+        let means = sides.map(|m| m.get())
+        parallel for n in 0usize..map.len() {
+            let (i, k) = (i32.wrap(u32.wrap(n)) % wide, i32.wrap(u32.wrap(n)) / wide)
+            let (over, s) = if turned { (k, i) } else { (i, k) }
+            let o = off(over)
+            if steps(o) >= FAR {
+                continue
+            }
+            let edge = (over - o) / PIECE
+            let row = kind_at(turned, edge) * core
+            if steps(o) < CORE {
+                map[n].steady = means[usize.wrap((row + o + CORE) * PIECE + s % PIECE)]
+                continue
+            }
+            var mine = NOTHING
+            var its = NOTHING
+            for c in 0..CORE {
+                for d in -CORE..CORE + 1 {
+                    let a = if o < 0 { -1 - c } else { c }
+                    mine.add(look_over(last, turned, a, edge, s + d))
+                    its.add(means[usize.wrap((row + a + CORE) * PIECE + (s + d).floor_mod(PIECE))])
+                }
+            }
+            // not where the corner has seen to it
+            let much = (1.0 - smooth(f64(CORE), f64(FAR), f64(steps(o)))) * smooth(f64(CORE) - 1.0, f64(3 * CORE), f64(steps(off(s))))
+            map[n].steady = tint(map[n].steady, part(ratio(its.get(), mine.get()), much))
+        }
+    }
+    return map
+}
+
+/// The same for the walls that go on from one piece into the next.
+fn even_walls(b: mut Baked, faces: List<Face>) {
+    // each wall by what it's the same as elsewhere: the kind of side, where along and over it, and which way it faces
+    var same = LinkedMap<i32, usize>()
+    var groups: List<List<usize>> = []
+    var member: List<usize?> = []
+    for (n, f) in faces.enumerate() {
+        let (dx, dz) = SIDES[f.side]
+        let (over, along) = ((f.x + 2).floor_mod(SIDE), (f.z + 2).floor_mod(SIDE))
+        let key = match near(f.x + dx, f.z + dz) {
+            Near.West(kind, down) => if dx == 0 { ((kind * 4 + over) * SIDE + down) * 4 + i32.wrap(u32.wrap(f.side)) } else { -1 },
+            Near.North(kind, down) => if dz == 0 { 100000 + ((kind * 8 + along) * SIDE + down) * 4 + i32.wrap(u32.wrap(f.side)) } else { -1 },
+            _ => -1,
+        }
+        if key < 0 {
+            member.push(none)
+            continue
+        }
+        let group = same.get(key) ?? groups.len()
+        if group == groups.len() {
+            groups.push([])
+            same.insert(key, group)
+        }
+        groups[group].push(n)
+        member.push(some(group))
+    }
+    let last = b.walls.copy()
+    for (n, f) in faces.enumerate() {
+        let (dx, dz) = SIDES[f.side]
+        for k in 0..TILE_H {
+            for i in 0..TILE_W {
+                let pixel = usize.wrap(k * TILE_W + i)
+                let along = f64(i - EDGE) + 0.5
+                let x = f64(f.x * PER) + (if dx == 0 { along } else if dx > 0 { f64(PER) } else { 0.0 })
+                let z = f64(f.z * PER) + (if dz == 0 { along } else if dz > 0 { f64(PER) } else { 0.0 })
+                var v = last[n][pixel]
+                if let group = member[n] {
+                    var mean = NOTHING
+                    for other in groups[group] {
+                        mean.add(last[other][pixel].steady)
+                    }
+                    let o = steps(off(int(if dx == 0 { x } else { z })))
+                    let much = 1.0 - smooth(f64(CORE), f64(WALL_FAR), f64(o))
+                    v.steady = v.steady * (1.0 - much) + mean.get() * much
+                }
+                v.flicker = v.flicker * calm(x, z)
+                b.walls[n][pixel] = v
+            }
+        }
+    }
+}
+
 pub fn bake(l: Level, bounces: i32) -> Baked {
-    let size = N * PER
-    let count = usize.wrap(size * size)
+    let (wide, deep) = (W * PER, D * PER)
+    let count = usize.wrap(wide * deep)
     var faces: List<Face> = []
-    var slots = filled(usize.wrap(N * N) * 4, -1)
-    for z in 0..N {
-        for x in 0..N {
+    var slots = filled(usize.wrap(W * D) * 4, -1)
+    for z in 0..D {
+        for x in 0..W {
             if l.is_wall(x, z) {
                 continue
             }
@@ -395,8 +606,8 @@ pub fn bake(l: Level, bounces: i32) -> Baked {
     }
     let tile = usize.wrap(TILE_W * TILE_H)
     var solid: List<bool> = []
-    for k in 0..size {
-        for i in 0..size {
+    for k in 0..deep {
+        for i in 0..wide {
             solid.push(flat_spot(l, i, k, false) == none)
         }
     }
@@ -405,22 +616,22 @@ pub fn bake(l: Level, bounces: i32) -> Baked {
     var first = Baked { floor: filled(count, DARK), ceiling: filled(count, DARK), walls: empty.copy(), slots: got.slots.copy() }
     for pass in 0..bounces + 1 {
         let last = got.copy()
-        parallel for at in 0usize..count {
-            let i = i32.wrap(u32.wrap(at)) % size
-            let k = i32.wrap(u32.wrap(at)) / size
-            var r = Random.new(u64(u32.wrap(at)) * 8 + u64(u32.wrap(pass)))
+        parallel for n in 0usize..count {
+            let i = i32.wrap(u32.wrap(n)) % wide
+            let k = i32.wrap(u32.wrap(n)) / wide
+            var r = Random.new(u64(u32.wrap(n)) * 8 + u64(u32.wrap(pass)))
             if let s = flat_spot(l, i, k, false) {
                 if pass == 0 {
-                    first.floor[at] = direct(l, s, mut r)
-                    got.floor[at] = first.floor[at]
+                    first.floor[n] = direct(l, s, mut r)
+                    got.floor[n] = first.floor[n]
                 } else {
                     let more = bounced(l, last, s, mut r)
-                    got.floor[at] = Light { steady: first.floor[at].steady + more.steady, flicker: first.floor[at].flicker + more.flicker }
+                    got.floor[n] = Light { steady: first.floor[n].steady + more.steady, flicker: first.floor[n].flicker + more.flicker }
                 }
             }
             if let s = flat_spot(l, i, k, true) {
                 if pass > 0 {
-                    got.ceiling[at] = bounced(l, last, s, mut r)
+                    got.ceiling[n] = bounced(l, last, s, mut r)
                 }
             }
         }
@@ -429,29 +640,32 @@ pub fn bake(l: Level, bounces: i32) -> Baked {
             var r = Random.new(u64(u32.wrap(f)) * 8 + 7777777 + u64(u32.wrap(pass)))
             for k in 0..TILE_H {
                 for i in 0..TILE_W {
-                    let at = usize.wrap(k * TILE_W + i)
+                    let pixel = usize.wrap(k * TILE_W + i)
                     let s = wall_spot(l, face.x, face.z, face.side, i, k)
                     if pass == 0 {
-                        first.walls[f][at] = direct(l, s, mut r)
-                        got.walls[f][at] = first.walls[f][at]
+                        first.walls[f][pixel] = direct(l, s, mut r)
+                        got.walls[f][pixel] = first.walls[f][pixel]
                     } else {
                         let more = bounced(l, last, s, mut r)
-                        got.walls[f][at] = Light { steady: first.walls[f][at].steady + more.steady, flicker: first.walls[f][at].flicker + more.flicker }
+                        got.walls[f][pixel] = Light { steady: first.walls[f][pixel].steady + more.steady, flicker: first.walls[f][pixel].flicker + more.flicker }
                     }
                 }
             }
         }
         println("light, pass {pass}")
     }
-    got.floor = soften(got.floor, size, size, true, solid)
-    got.ceiling = soften(got.ceiling, size, size, true, solid)
-    got.ceiling = soften(got.ceiling, size, size, true, solid)
+    got.floor = soften(got.floor, wide, deep, true, solid)
+    got.ceiling = soften(got.ceiling, wide, deep, true, solid)
+    got.ceiling = soften(got.ceiling, wide, deep, true, solid)
+    got.floor = even(got.floor)
+    got.ceiling = even(got.ceiling)
     spread(mut got.floor, solid)
     spread(mut got.ceiling, solid)
     let none_skipped: List<bool> = []
     for w in mut got.walls {
         w = soften(w, TILE_W, TILE_H, false, none_skipped)
     }
+    even_walls(mut got, faces)
     return got
 }
 

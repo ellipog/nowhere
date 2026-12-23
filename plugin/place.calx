@@ -4,7 +4,8 @@ module place
 import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, REGISTRY_BIOME, WORLDGEN_STAGE_BIOMES, WORLDGEN_STAGE_STRUCTURE_STARTS, WORLDGEN_STAGE_TERRAIN, WORLD_OPEN_STATE_FAILED, WORLD_OPEN_STATE_READY, World, WorldgenCtx}
 import calcite.attrs.{Owner, every, on, override, session}
 import calcite.kit.{Event, log, to_bytes}
-import level.{BOTTOM, LAYERS, LEVEL, N, STATES}
+import level.{BOTTOM, D, LAYERS, LEVEL, STATES, W, WHEN, WITH_CHAIR, WITH_HOLE}
+import pieces.{SIDE, chair_at, hole_at, piece_at}
 import slips.{Landing, way_out}
 import std.nbt.{Tag}
 
@@ -66,7 +67,15 @@ pub fn generator(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! Abi
         states.push(try ctx.block_state_resolve(String(name)))
     }
     let loose = try ctx.block_state_resolve(String("nowhere:loose_wall[part=plain]"))
-    let n = usize.wrap(N)
+    // where each column of the chunk is on the sheet
+    var columns: List<(i32, i32, bool, bool)> = []
+    for z in stage.chunk_z * 16..stage.chunk_z * 16 + 16 {
+        for x in stage.chunk_x * 16..stage.chunk_x * 16 + 16 {
+            let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
+            let (column, row) = piece_at(px, pz)
+            columns.push((x + (column - px) * SIDE, z + (row - pz) * SIDE, chair_at(x, z), hole_at(x, z)))
+        }
+    }
     for sy in BOTTOM.floor_div(16)..(BOTTOM + LAYERS - 1).floor_div(16) + 1 {
         var section = try ctx.worldgen_section_read(sy)
         for y in 0..16 {
@@ -74,17 +83,16 @@ pub fn generator(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! Abi
             if layer < 0 or layer >= LAYERS {
                 continue
             }
-            for z in 0..16 {
-                let row = (usize.wrap(layer) * n + usize.wrap((stage.chunk_z * 16 + z).floor_mod(N))) * n
-                for x in 0..16 {
-                    let cell = LEVEL[row + usize.wrap((stage.chunk_x * 16 + x).floor_mod(N))]
-                    section.states[usize.wrap((y * 16 + z) * 16 + x)] = states[usize(cell)]
-                }
+            for (i, (x, z, chair, hole)) in columns.enumerate() {
+                let cell = LEVEL[usize.wrap((layer * D + z) * W + x)]
+                let (when, otherwise) = WHEN[usize(cell)]
+                let there = (when != WITH_CHAIR or chair) and (when != WITH_HOLE or hole)
+                section.states[usize.wrap(y) * 256 + i] = states[usize(if there { cell } else { otherwise })]
             }
         }
         // a wall to get out through
         for (corner_x, corner_z) in [(0, 0), (15, 0), (0, 15), (15, 15)] {
-            let out = way_out((stage.chunk_x * 16 + corner_x).floor_div(N), (stage.chunk_z * 16 + corner_z).floor_div(N)) else continue
+            let out = way_out((stage.chunk_x * 16 + corner_x).floor_div(SIDE), (stage.chunk_z * 16 + corner_z).floor_div(SIDE)) else continue
             let (x, z) = (out.x - stage.chunk_x * 16, out.z - stage.chunk_z * 16)
             if x >= 0 and x < 16 and z >= 0 and z < 16 {
                 for y in Landing.y()..Landing.y() + 2 {
