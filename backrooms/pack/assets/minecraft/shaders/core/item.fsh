@@ -84,7 +84,17 @@ bool of_level(out vec4 c) {
     Start start;
     if (rooms) {
         // someone who walks out of a lift's car sees where they get, until they're there. In the car that's in a wall, so there's nothing
-        start = from_here(origin, CameraOffset, CameraBlockPos - ivec3(0, by_a_car(float(CameraBlockPos.y)) ? int(CAR_UP) : 0, 0));
+        bool aboard = by_a_car(float(CameraBlockPos.y));
+        start = from_here(origin, CameraOffset, CameraBlockPos - ivec3(0, aboard ? int(CAR_UP) : 0, 0));
+        int faces = int(plain + 0.5);
+        if (aboard && faces > 0) {
+            // before a lift there's nothing for a few steps, and behind the front half of its car there's its own wall
+            ivec2 ahead_ = faces == 1 ? ivec2(0, -1) : faces == 2 ? ivec2(1, 0) : faces == 3 ? ivec2(0, 1) : ivec2(-1, 0);
+            ivec2 cell = ivec2(floor(start.at.xz)) + ahead_;
+            if (is_wall(Sampler0, corner, cell + to_sheet(start.base + cell) + start.base)) {
+                discard;
+            }
+        }
     } else if (lit.w == 5.0) {
         // out of the car, and out of the wall that's in. Its frame is as deep
         vec3 n = normalize(normal);
@@ -111,8 +121,8 @@ bool of_level(out vec4 c) {
         if (far < 0.0 || far < 1.3 && by_a_car(float(CameraBlockPos.y))) {
             discard;
         }
-        // a little before what's there
-        vec4 at = vec4(origin + normalize(eye - origin) * (far * 0.9998 - 0.0012), 1.0);
+        // a little before what's there, but not before what hangs on it: a lift's front is only 0.002 off its wall
+        vec4 at = vec4(origin + normalize(eye - origin) * (far * 0.99998 - 0.0006), 1.0);
         float depth = dot(deep, at) / dot(wide, at);
         gl_FragDepth = abs(gl_FragCoord.z - 0.25) < 0.05 ? depth : depth * 0.5 + 0.5;
     }
@@ -211,9 +221,13 @@ void main() {
     if (lit.w > 3.5 && lit.w != 6.0) {
         discard;
     }
-    if (lit.w == 6.0 && hash(gl_FragCoord.xy + fract(GameTime * 1200.0) * 61.0) > shown_of(int(area.x + 0.5), normalize(eye - origin))) {
+    if (lit.w == 6.0) {
         // in the hands of somebody in the floor, which shows only some of its pixels as it can't be see-through
-        discard;
+        vec2 on = on_floor(eye, origin, float(CameraBlockPos.y - 64) - CameraOffset.y, vec2(CameraBlockPos.xz % 240) - CameraOffset.xz);
+        float wide_ = max(max(length(dFdx(on)), length(dFdy(on))), 0.0005);
+        if (hash(gl_FragCoord.xy + fract(GameTime * 1200.0) * 61.0) > shown_of(area, normalize(eye - origin), on, wide_)) {
+            discard;
+        }
     }
     if (lit.w > 1.5 && lit.w < 2.5) {
         // what tells the camcorder that someone reads. record.fsh knows this color

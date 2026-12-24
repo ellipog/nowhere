@@ -125,7 +125,9 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     }
     bool sign_ = inside && is_color(1.0);
-    bool rooms = is_color(7.0);
+    // for whoever is in a lift it says which way that faces: from north around by the east, 1 to 4
+    int faces = is_color(20.0) ? 1 : is_color(23.0) ? 2 : is_color(26.0) ? 3 : is_color(29.0) ? 4 : 0;
+    bool rooms = is_color(7.0) || faces > 0;
     bool thing = is_color(253.0);
     if (sign_) {
         // someone holds a sheet of paper, which the camcorder has to know: a few pixels in a corner, right before the camera
@@ -209,6 +211,7 @@ void main() {
         deep = vec4(all_[0][2], all_[1][2], all_[2][2], all_[3][2]);
         wide = vec4(all_[0][3], all_[1][3], all_[2][3], all_[3][3]);
         lit.w = 4.0;
+        plain = float(faces);
     } else if (is_color(10.0)) {
         lit.w = 5.0;
         plain = float(UV2.x >> 4);

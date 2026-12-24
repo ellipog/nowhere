@@ -14,7 +14,7 @@ import bake.{Baked, Light, PER, Rgb, TILE_H, TILE_W, lamps_of, middle, slot_at}
 import furnish.{Furniture}
 import level.{D, FLICKER, HEAD, LIT, Level, NO_LAMP, OFF, W, filled}
 import glyphs.{COUNT, is_lit}
-import noise.{clamp, clouds, hash, int, mix, smooth}
+import noise.{blotches, clamp, clouds, hash, int, mix, smooth}
 import patches.{LIT as LIT_PART, PLAIN, ROUND, SHINY as SHINY_PART, TALL, WIDE, develop, patches}
 import pieces.{SIDE}
 import programs.{Program, programs}
@@ -396,8 +396,8 @@ fn stains() -> Sheet {
             let v = (f64(y) + 0.5) / f64(PART)
             let bend = (clouds(u, v, 6, 6, 3, 401) - 0.5) * 0.03
             out.put(x, y, [
-                clamp((clouds(u, v, 4, 4, 7, 101) - 0.5) * 1.9 + 0.5),
-                clamp((clouds(u, v, 9, 9, 6, 211) - 0.5) * 1.9 + 0.5),
+                f64(blotches(f32.nearest(u), f32.nearest(v), 4.0, 7, 101.0)),
+                f64(blotches(f32.nearest(u), f32.nearest(v), 9.0, 6, 211.0)),
                 clamp((clouds(u + bend, v, 48, 2, 5, 307) - 0.5) * 2.0 + 0.5),
             ])
         }
@@ -545,6 +545,16 @@ impl Atlas {
                 }
                 self.raw(LAMPS.0 + x * 2, LAMPS.1 + z, six[0], six[1], six[2])
                 self.raw(LAMPS.0 + x * 2 + 1, LAMPS.1 + z, six[3], six[4], six[5])
+            }
+        }
+    }
+
+    /// What the level's shaders read as `stain`.
+    pub fn stain(mut self) {
+        let noises = stains()
+        for y in 0..PART {
+            for x in 0..PART {
+                self.put(3 * PART + x, PART + y, noises.at(x, y), 0.5)
             }
         }
     }
@@ -704,11 +714,10 @@ pub fn atlas(l: Level, sets: List<Furniture>, b: Baked, scan: Image, depth: Imag
     out.surface(0, 1, tiles)
     out.surface(1, 1, tile_bumps)
     let small = parts()
-    let noises = stains()
+    out.stain()
     for y in 0..PART {
         for x in 0..PART {
             out.put(2 * PART + x, PART + y, small.at(x, y), 0.5)
-            out.put(3 * PART + x, PART + y, noises.at(x, y), 0.5)
         }
     }
     let mid = middle(b)

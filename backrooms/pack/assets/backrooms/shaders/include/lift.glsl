@@ -257,11 +257,6 @@ float in_glass(vec2 at) {
     return min(rim.x, rim.y);
 }
 
-// How much of its silver has gone there, which is mostly in the corners.
-float worn_off(sampler2D atlas, ivec2 corner, vec2 at) {
-    vec2 rim = GLASS.zw - abs(at - GLASS.xy);
-    return smoothstep(0.76, 0.90, stain(atlas, corner, at * 0.55 + 0.3).g * 0.8 + 0.42 * exp(-min(rim.x, rim.y) * 26.0) + 0.20 * exp(-length(rim) * 9.0));
-}
 
 // The same place, and the mirror's frame.
 vec3 car_inside(sampler2D atlas, ivec2 corner, vec3 q, int side, float w, int state, Now now) {
@@ -333,7 +328,7 @@ vec3 lift_front(sampler2D atlas, ivec2 corner, int state, float u, float y, vec3
     vec4 there = car_meets(q, way_);
     float deep_ = there.z;
     vec3 tint = vec3(1.25);
-    if (int(there.w) == 0 && in_glass(there.xy) > 0.0 && worn_off(atlas, corner, there.xy) < 0.5) {
+    if (int(there.w) == 0 && in_glass(there.xy) > 0.0 && worn_off(there.xy, stain(atlas, corner, there.xy * 0.55 + 0.3).g) < 0.5) {
         there = car_meets(there.xyz - vec3(0.0, 0.0, 0.001), vec3(s, -1.0));
         deep_ = 2.0 * CAR.z - there.z;
         tint *= GLASS_TINT;

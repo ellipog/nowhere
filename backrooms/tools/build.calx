@@ -258,6 +258,7 @@ fn main() ! Error {
         for _ in old.pixels.len()..WIDE * TALL * 4 {
             old.pixels.push(255)
         }
+        old.stain()
         try old.furnish(l, sets)
         old
     } else {

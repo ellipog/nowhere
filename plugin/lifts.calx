@@ -543,7 +543,7 @@ fn view(ctx: RegionCtx, world: World, l: Lift, now: i64) ! AbiError {
     var all: List<Thing>? = none
     for r in l.riders {
         let p = try ctx.player_by_uuid(r.who)
-        try cover(ctx, p, f64(l.spot.x), f64(l.spot.z), now, 12)
+        try cover(ctx, p, f64(l.spot.x), f64(l.spot.z), now, 12, l.spot.faces)
         for there in [false, true] {
             if not (try keeps(ctx, p, o, there, now, 12)) {
                 if all == none {
@@ -622,7 +622,7 @@ fn walk(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
         if goes_out and below {
             // into the room that's under it
             let p = try ctx.player_by_uuid(s.who)
-            try cover(ctx, p, f64(l.spot.x), f64(l.spot.z), now, 40)
+            try cover(ctx, p, f64(l.spot.x), f64(l.spot.z), now, 40, l.spot.faces)
             try ctx.player_move_by(p, Vec3 { x: 0.0, y: f64(-UP), z: 0.0 })
             for name in ["lift_music", "lift_way"] {
                 try hush(ctx, p, name)

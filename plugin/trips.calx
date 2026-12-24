@@ -489,7 +489,10 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try dress(ctx, p, mut trip)
         let now = try ctx.server_tick()
         try still_there(ctx, p, at, now)
-        try for_sodium(ctx, p, at.x, at.z, now, inside.since, cfg.sodium_hint)
+        if at.y > 30.0 {
+            // the lifts see to it for whoever is in one
+            try for_sodium(ctx, p, at.x, at.z, now, inside.since, cfg.sodium_hint)
+        }
         try uncover(ctx, p, now, false)
         try clear_away(ctx, p, now, false)
         try wade(ctx, p, at, now)

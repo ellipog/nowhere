@@ -156,7 +156,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     }
 
     // some rooms have been left longer than others
-    float left = smoothstep(0.46, 0.70, stain(atlas, corner, p.xz / 60.0 + vec2(0.37, 0.11)).r);
+    float left = left_long(stain(atlas, corner, p.xz / 60.0 + vec2(0.37, 0.11)).r);
 
     // Along a wall, to the right as one looks at it, and which wall it is
     vec3 right = n.x > 0.5 ? vec3(0.0, 0.0, -1.0) : n.x < -0.5 ? vec3(0.0, 0.0, 1.0) : n.z > 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(-1.0, 0.0, 0.0);
@@ -329,7 +329,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                     there = at.xyz;
                     part_ = int(at.w);
                     seen = GLASS_TINT;
-                } else if (part_ == 0 && in_glass(there.xy) > 0.0 && worn_off(atlas, corner, there.xy) < 0.5) {
+                } else if (part_ == 0 && in_glass(there.xy) > 0.0 && worn_off(there.xy, stain(atlas, corner, there.xy * 0.55 + 0.3).g) < 0.5) {
 #ifdef THINGS
                     // there's no hole in it, so this goes on behind it
                     further_in = 4.0;
@@ -373,8 +373,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         } else if (within(texel, MIRROR)) {
             // old glass: what's in front of it, less where the silver has gone, which is mostly at its edges
             vec2 q = (texel - MIRROR.xy) / MIRROR.zw;
-            vec2 rim = min(q, 1.0 - q) * vec2(0.72, 1.0);
-            float gone = smoothstep(0.62, 0.80, stain(atlas, corner, q * 0.55 + one * 7.0).g * 0.8 + 0.55 * exp(-min(rim.x, rim.y) * 18.0));
+            float gone = silver_gone(q, stain(atlas, corner, q * 0.55 + one * 7.0).g);
             float film = stain(atlas, corner, q * 0.21 + one * 3.0).r;
             ray_rough = 0.004 + 0.02 * film;
             ray_seen = vec3(0.84, 0.91, 0.87) * (1.0 - 0.88 * gone) * (0.72 + 0.28 * film);

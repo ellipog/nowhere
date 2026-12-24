@@ -6,6 +6,40 @@ float hash(vec2 p) {
     return fract((q.x + q.y) * q.z);
 }
 
+// The first two kinds of `stain`, worked out. Whoever is in a mirror or a puddle is drawn without the picture those are in, and what one
+// sees of them has to end where the glass or the water does. tools/noise.calx makes the picture with the same numbers.
+float blotches(vec2 at, float cells, int octaves, float seed) {
+    float sum = 0.0;
+    float all_ = 0.0;
+    float much = 1.0;
+    for (int i = 0; i < octaves; i++) {
+        vec2 q = fract(at) * cells;
+        vec2 a = floor(q);
+        vec2 f = q - a;
+        f *= f * (3.0 - 2.0 * f);
+        vec2 b = mod(a + 1.0, cells);
+        float one = seed + 17.0 * float(i);
+        sum += much * mix(mix(hash(a + one), hash(vec2(b.x, a.y) + one), f.x), mix(hash(vec2(a.x, b.y) + one), hash(b + one), f.x), f.y);
+        all_ += much;
+        much *= 0.55;
+        cells *= 2.0;
+    }
+    return clamp((sum / all_ - 0.5) * 1.9 + 0.5, 0.0, 1.0);
+}
+
+float stain_r(vec2 at) {
+    return blotches(at, 4.0, 7, 101.0);
+}
+
+float stain_g(vec2 at) {
+    return blotches(at, 9.0, 6, 211.0);
+}
+
+// How much of a pixel `wide` across a line covers, `off` away from its middle.
+float line_cover(float off, float half_, float wide) {
+    return clamp((min(off + 0.5 * wide, half_) - max(off - 0.5 * wide, -half_)) / wide, 0.0, 1.0);
+}
+
 vec3 to_linear(vec3 c) {
     return c * c * (c * 0.305306011 + 0.682171111) + c * 0.012522878;
 }

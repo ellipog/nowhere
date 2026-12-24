@@ -43,11 +43,76 @@ float shown_in(float straight, float gloss, float rough) {
     return gloss * (mix(0.035, 0.12, smoothstep(0.010, 0.003, rough)) + 0.80 * pow(1.0 - straight, 5.0) / (1.0 + 6.0 * rough));
 }
 
-// How much of somebody one sees in the floor of an area: water, glazed tiles, old polish or bare concrete. It's a little more than of the
-// rooms, or one would hardly notice them.
-float shown_of(int kind, vec3 way) {
-    vec2 on = kind == 2 ? vec2(1.0, 0.002) : kind == 3 ? vec2(0.85, 0.02) : kind == 4 || kind == 6 ? vec2(0.55, 0.05) : vec2(0.0);
+// What the stains do to a floor. `stain` or stain_r and stain_g say what those are at a place.
+//
+// How long nobody has seen to it, from 0 to 1.
+float left_long(float big) {
+    return smoothstep(0.46, 0.70, big);
+}
+
+// How deep water stands on the floor, in no particular unit: over 0 there's some, and just under it's wet.
+float depth_of(float big, float mid, float much) {
+    return much * 1.12 - 0.92 + (big - 0.5) * 1.5 + (mid - 0.5) * 0.35;
+}
+
+// How much of another area it takes until its own floor shows, where the carpet is torn. It would be `when` if that ended straight.
+float carpet_until(float rag, float shred, float when, float other) {
+    // well inside, nothing of the edge is left
+    float most = mix(1.0, 0.3, smoothstep(0.75, 0.99, other));
+    if (other > 0.99) {
+        return min(when, most);
+    }
+    return clamp(0.5 + 0.75 * (rag - 0.5) + 0.05 * (shred - 0.5), 0.04, min(most, 0.96));
+}
+
+// Whether a tile has come off.
+float tile_off(vec2 tile, float left, float weak) {
+    return step(0.998 - (0.004 + 0.45 * smoothstep(0.58, 0.80, weak)) * left, hash(tile + 31.0));
+}
+
+// How worn a floor of vinyl is.
+float walked_on(float big, float mid) {
+    return smoothstep(0.35, 0.75, big * 0.7 + mid * 0.35);
+}
+
+// How much of somebody one sees at a place on the floor, by what `area_at` says is there: in water, glazed tiles, old polish or bare
+// concrete, but not in what's between the tiles, nor beside a puddle. It's a little more than of the rooms, or one would hardly notice them.
+// A pixel is this `wide` there.
+float shown_of(vec2 area, vec3 way, vec2 xz, float wide) {
+    int kind = int(area.x + 0.5);
+    if (kind < 2 || kind == 5) {
+        return 0.0;
+    }
+    float pool = kind == 4 ? 0.0 : smoothstep(-0.004, 0.015, depth_of(stain_g(xz / 20.0 + 0.41), stain_r(xz.yx / 6.0), area.y * (kind == 2 ? 1.0 : kind == 3 ? 0.80 : 0.62)));
+    vec2 on = vec2(0.0, 0.1);
+    bool bare_ = kind > 2 && area.y > carpet_until(stain_g(xz / 5.0), stain_g(xz / 0.8), 0.5, area.y);
+    if (kind == 6 && !bare_) {
+        // no water gets on the carpet by a cellar
+        pool = 0.0;
+    }
+    if (kind == 3 && bare_) {
+        vec2 q = xz * 8.0;
+        vec2 off = 0.5 - abs(fract(q) - 0.5);
+        float joint = max(line_cover(off.x, 0.028, wide * 8.0), line_cover(off.y, 0.028, wide * 8.0));
+        vec2 tile = mod(floor(q), 1920.0);
+        float off_ = tile_off(tile, left_long(stain_r(xz / 60.0 + vec2(0.37, 0.11))), stain_g((tile + 0.5) / 30.0));
+        on = vec2(0.85 * (1.0 - joint) * (1.0 - off_), 0.02);
+    } else if (kind == 4 && bare_) {
+        vec2 off = (0.5 - abs(fract(xz * 2.0) - 0.5)) * 0.5;
+        float joint = max(line_cover(off.x, 0.0022, wide), line_cover(off.y, 0.0022, wide));
+        float worn = walked_on(stain_g(xz / 15.0), stain_g(xz.yx / 4.0));
+        on = vec2(mix(0.80, 0.28, worn) * (1.0 - 0.5 * joint), mix(0.015, 0.09, worn));
+    } else if (kind == 6 && bare_) {
+        on = vec2(0.42, 0.07);
+    }
+    on = mix(on, vec2(1.0, 0.002), pool);
     return min(1.8 * shown_in(clamp(-way.y, 0.0, 1.0), on.x, on.y), 0.9);
+}
+
+// Where on the floor one sees something that's in it, `eye` and `from` from the camera, which is `up` over it and `at` in the level.
+vec2 on_floor(vec3 eye, vec3 from, float up, vec2 at) {
+    vec3 way = eye - from;
+    return at + (from + way * min((-up - from.y) / min(way.y, -0.01), 1.0)).xz;
 }
 
 // Which way the camera looks along the floor, also where it looks straight down.

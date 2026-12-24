@@ -104,7 +104,7 @@ void main() {
         from = abs(center.w) > 1e-9 ? center.xyz / center.w : vec3(0.0);
     }
     if (is_image(Position - CameraOffset, -CameraOffset, float(CameraBlockPos.y), lit.z, from, seen, close, glass)
-        || hangs(Position - CameraOffset, -CameraOffset, float(CameraBlockPos.y), lit.z, from, seen, close, glass)) {
+        || hangs(Position - CameraOffset, -CameraOffset, CameraBlockPos, lit.z, from, seen, close, glass)) {
         gl_Position = ProjMat * ModelViewMat * vec4(close, 1.0);
         eye = seen;
         // it isn't on fire in there

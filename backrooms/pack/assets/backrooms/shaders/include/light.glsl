@@ -87,10 +87,6 @@ vec3 surface(sampler2D atlas, ivec2 corner, vec2 part, vec2 at, vec2 gx, vec2 gy
     return mix(sum.rgb / float(n), mean / 255.0, smoothstep(fine, fine * 4.5, each));
 }
 
-// How much of a pixel `wide` across a line covers, `off` away from its middle.
-float line_cover(float off, float half_, float wide) {
-    return clamp((min(off + 0.5 * wide, half_) - max(off - 0.5 * wide, -half_)) / wide, 0.0, 1.0);
-}
 
 // Noise that repeats when `at` goes up by 1.
 vec3 stain(sampler2D atlas, ivec2 corner, vec2 at) {

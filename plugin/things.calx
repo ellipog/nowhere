@@ -212,6 +212,10 @@ pub fn behind(o: Opening) -> List<Thing> {
         for l in LAYERS_FIRST[state]..LAYERS_FIRST[state + 1] {
             let (first, many, turn, parts) = LAYERS[usize(l)]
             let which = choose(seed_at(x, y, z), parts, usize(many))
+            if o.way > 3 and MODELS[usize(first) + which] == "lift" and (x - o.x).abs().max((z - o.z).abs()) <= 1 {
+                // the lift one looks out of is open, and here its doors are shut
+                continue
+            }
             out.push(Thing { model: String(MODELS[usize(first) + which]), turn: i32(turn), x: x, y: y, z: z })
         }
         if out.len() >= MOST {

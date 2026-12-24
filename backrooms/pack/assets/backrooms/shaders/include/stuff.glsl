@@ -40,8 +40,7 @@ Look glazed(sampler2D atlas, ivec2 corner, vec2 at, float wide, vec3 tone, float
     vec3 mid = stain(atlas, corner, at / 3.0);
     look.color = tone * (1.0 + (r * 0.20 - 0.10) * clear);
     // some have cracks, and some have come off
-    float weak = smoothstep(0.58, 0.80, stain(atlas, corner, (floor(q) + 0.5) / 28.0).b);
-    float broken = step(0.998 - (0.004 + 0.45 * weak) * left, hash(tile + 31.0)) * clear;
+    float broken = tile_off(tile, left, stain(atlas, corner, (tile + 0.5) / 30.0).g) * clear;
     vec3 in_hole = into_hole(in_, slant, 0.13);
     if (broken > 0.0 && w < 0.5) {
         // the mortar is where the ray meets it, with ridges where the trowel went, and on its way there it can meet the side of the next tile
@@ -193,7 +192,7 @@ Look vinyl(sampler2D atlas, ivec2 corner, vec2 xz, vec2 gx, vec2 gy, float left)
     color *= 1.0 + 0.10 * (hash(tile + 9.0) - 0.5);
     color = mix(color, vec3(0.045, 0.042, 0.030), joint);
     // the way people went is worn, and the rest has old polish on it
-    float worn = smoothstep(0.35, 0.75, big.g * 0.7 + mid.g * 0.35);
+    float worn = walked_on(big.g, mid.g);
     color = mix(color, mix(vec3(dot(color, vec3(0.333))), vec3(0.27, 0.25, 0.18), 0.5), worn * 0.40);
     color = mostly(color, vec3(0.62, 0.54, 0.38), smoothstep(0.45, 0.85, big.r) * mix(0.3, 0.9, left));
     look.color = color;
@@ -205,11 +204,9 @@ Look vinyl(sampler2D atlas, ivec2 corner, vec2 xz, vec2 gx, vec2 gy, float left)
     return look;
 }
 
-// How deep water stands on the floor, in no particular unit: over 0 there's some, and just under it's wet.
+
 float depth_at(sampler2D atlas, ivec2 corner, vec2 xz, float much) {
-    vec3 big = stain(atlas, corner, xz / 20.0 + 0.41);
-    vec3 mid = stain(atlas, corner, xz.yx / 6.0);
-    return much * 1.12 - 0.92 + (big.g - 0.5) * 1.5 + (mid.r - 0.5) * 0.35;
+    return depth_of(stain(atlas, corner, xz / 20.0 + 0.41).g, stain(atlas, corner, xz.yx / 6.0).r, much);
 }
 
 // The light that water gathers in a web of lines on what's under it, from 0 to about 3. It moves. `far` softens it.
@@ -333,14 +330,17 @@ float torn(sampler2D atlas, ivec2 corner, vec3 p, bool over, float u, float plan
     if (other <= 0.0) {
         return when;
     }
+    if (over) {
+        return carpet_until(stain(atlas, corner, p.xz / 5.0).g, stain(atlas, corner, p.xz / 0.8).g, when, other);
+    }
     // well inside, nothing of the edge is left
     float most = mix(1.0, 0.3, smoothstep(0.75, 0.99, other));
     if (other > 0.99) {
         return min(when, most);
     }
-    vec2 at = over ? p.xz : vec2(u + plane * 3.7, p.y * 0.6);
+    vec2 at = vec2(u + plane * 3.7, p.y * 0.6);
     vec3 rag = stain(atlas, corner, at / 5.0);
     vec3 shred = stain(atlas, corner, at / 0.8);
-    when = over ? 0.5 + 0.75 * (rag.g - 0.5) + 0.05 * (shred.g - 0.5) : mix(0.5, when, 0.6) + 0.8 * (rag.r - 0.5) + 0.35 * (rag.b - 0.5) + 0.06 * (shred.g - 0.5);
+    when = mix(0.5, when, 0.6) + 0.8 * (rag.r - 0.5) + 0.35 * (rag.b - 0.5) + 0.06 * (shred.g - 0.5);
     return clamp(when, 0.04, min(most, 0.96));
 }

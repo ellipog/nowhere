@@ -36,6 +36,8 @@ pub struct Cover {
     pub second: bool = false
     /// Whether the last one is still there as well.
     pub both: bool = false
+    /// Which way the lift faces that they have it for, or -1.
+    pub faces: i32 = -1
 }
 
 /// Whether someone's game draws the terrain by itself, as with Sodium, so the rooms are only right with this on all the time.
@@ -67,14 +69,15 @@ pub fn for_sodium(ctx: RegionCtx, p: Player, x: f64, z: f64, now: i64, since: i3
 const NEAR: f64 = 32.0
 
 /// Gives it to someone for so many ticks, or longer if they have it for longer. It's where they'll be: a game leaves out what's in chunks it
-/// doesn't have, and those of where they came from can be gone at once.
-pub fn cover(ctx: RegionCtx, p: Player, x: f64, z: f64, now: i64, ticks: i64) ! AbiError {
+/// doesn't have, and those of where they came from can be gone at once. In a lift it needs to know which way that `faces`: there's only
+/// something to see before its doors, and not in what's behind it, which can be a room too.
+pub fn cover(ctx: RegionCtx, p: Player, x: f64, z: f64, now: i64, ticks: i64, faces: i32 = -1) ! AbiError {
     var c = try Cover.of(ctx, p)
-    let far = c.on and ((c.x - x).abs() > NEAR or (c.z - z).abs() > NEAR)
+    let far = c.on and ((c.x - x).abs() > NEAR or (c.z - z).abs() > NEAR or c.faces != faces)
     if far or not c.on {
         let was = c
-        c = Cover { on: true, x: x, z: z, second: far and not was.second, until: was.until, both: far }
-        try put(ctx, p, x, z, number_of(c))
+        c = Cover { on: true, x: x, z: z, second: far and not was.second, until: was.until, both: far, faces: faces }
+        try put(ctx, p, x, z, number_of(c), if faces < 0 { String("nowhere:room") } else { "nowhere:room_{faces}" })
     } else if c.both {
         // a game shows a new one from its next tick on, so the last one went on until now
         try take(ctx, p, other_of(c))
@@ -98,7 +101,7 @@ fn take(ctx: RegionCtx, p: Player, number: usize) ! AbiError {
     try send(ctx, p, REMOVE, out)
 }
 
-fn put(ctx: RegionCtx, p: Player, x: f64, z: f64, number: usize) ! AbiError {
+fn put(ctx: RegionCtx, p: Player, x: f64, z: f64, number: usize, model: String) ! AbiError {
     var out: List<u8> = []
     varint(mut out, number)
     out.extend(NUMBER_ID[0usize..15])
@@ -120,7 +123,7 @@ fn put(ctx: RegionCtx, p: Player, x: f64, z: f64, number: usize) ! AbiError {
     varint(mut data, PAPER)
     // one part of its own, and none of a sheet's that it hasn't
     data.extend([1u8, 0, MODEL])
-    put_text(mut data, String("nowhere:room"))
+    put_text(mut data, model)
     data.push(255)
     try send(ctx, p, DATA, data)
 }

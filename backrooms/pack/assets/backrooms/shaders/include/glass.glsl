@@ -12,6 +12,18 @@ const vec2 LIFT_DOOR = vec2(0.75, 2.25);
 const vec4 GLASS = vec4(0.0, 1.625, 0.84, 0.575);
 const vec3 GLASS_TINT = vec3(0.86, 0.90, 0.85);
 
+// How much of a lift's mirror has lost its silver there, which is mostly in the corners.
+float worn_off(vec2 at, float spots) {
+    vec2 rim = GLASS.zw - abs(at - GLASS.xy);
+    return smoothstep(0.76, 0.90, spots * 0.8 + 0.42 * exp(-min(rim.x, rim.y) * 26.0) + 0.20 * exp(-length(rim) * 9.0));
+}
+
+// The same for a mirror on a wall, `q` from 0 to 1 across it and down.
+float silver_gone(vec2 q, float spots) {
+    vec2 rim = min(q, 1.0 - q) * vec2(0.72, 1.0);
+    return smoothstep(0.62, 0.80, spots * 0.8 + 0.55 * exp(-min(rim.x, rim.y) * 18.0));
+}
+
 // How far a change is, from 0 to 1. The block comes a little before its round begins.
 float lift_since(float time) {
     float s = fract(time / 3.2);
@@ -75,7 +87,8 @@ const float HANGS_TOWARDS = 0.3;
 const float HANGS_OUT = 0.0125;
 const vec3 HANGS = vec3(1.5625, 0.2406, 0.3281);
 
-bool hangs(vec3 at, vec3 eye, float up, float lit, vec3 from, out vec3 seen, out vec3 flat_, out vec4 glass) {
+bool hangs(vec3 at, vec3 eye, ivec3 block, float lit, vec3 from, out vec3 seen, out vec3 flat_, out vec4 glass) {
+    float up = float(block.y);
     seen = vec3(0.0);
     flat_ = vec3(0.0);
     glass = vec4(0.0);
@@ -102,15 +115,20 @@ bool hangs(vec3 at, vec3 eye, float up, float lit, vec3 from, out vec3 seen, out
     vec3 close = start + (there - start) * ((-way * (to_front - 0.012 + 0.008 * clamp(d - far, -0.8, 0.8)) - start.z) / (-way * d - start.z));
     seen = along_x ? there : there.zyx;
     flat_ = along_x ? close : close.zyx;
-    glass = vec4(along_x ? 6.0 : 7.0, to_front, floor(l) + 0.5 - (along_x ? eye.x : eye.z), 0.0);
+    // the block the glass is in tells it from others, as in draw_level
+    ivec2 cell = ivec2(floor(l), floor(n) + way);
+    float one = hash(vec2((block.xz + (along_x ? cell : cell.yx)) % 240) + 101.0);
+    glass = vec4(along_x ? 6.0 : 7.0, to_front, floor(l) + 0.5 - (along_x ? eye.x : eye.z), one);
     return true;
 }
 
-bool in_hanging(vec3 seen, vec3 from, vec4 glass, float up) {
+// Where on that glass one sees something, from 0 to 1 across it and down.
+vec2 on_hanging(vec3 seen, vec3 from, vec4 glass, float up) {
     vec3 start = glass.x < 6.5 ? from : from.zyx;
     vec3 way = (glass.x < 6.5 ? seen : seen.zyx) - start;
     vec2 on = start.xy + vec2(-glass.z, up) + way.xy * ((glass.y - sign(way.z) * start.z) / max(abs(way.z), 0.01));
-    return abs(on.x) < HANGS.y && abs(on.y - HANGS.x) < HANGS.z;
+    on.x *= glass.x < 6.5 ? -sign(way.z) : sign(way.z);
+    return 0.5 + 0.5 * vec2(on.x, HANGS.x - on.y) / HANGS.yz;
 }
 
 // Whether one sees that in the mirror, past the doors. `up` is how high the camera is over the carpet.
@@ -122,5 +140,9 @@ bool in_mirror(vec3 seen, vec3 from, vec4 glass, float up, float time) {
     vec2 door = to + way.xy * ((glass.y - side * start.z) / max(abs(way.z), 0.01));
     vec2 on = to + way.xy * ((glass.y + CAR.z - side * start.z) / max(abs(way.z), 0.01));
     float gap = LIFT_DOOR.x * (glass.w < 0.35 ? opening(time) : glass.w > 0.65 ? 1.0 - opening(time) : 1.0);
-    return abs(door.x) < gap && door.y < LIFT_DOOR.y && all(lessThan(abs(on - GLASS.xy), GLASS.zw - 0.012));
+    if (abs(door.x) > gap || door.y > LIFT_DOOR.y || any(greaterThan(abs(on - GLASS.xy), GLASS.zw - 0.012))) {
+        return false;
+    }
+    on.x *= glass.x < 1.5 ? -side : side;
+    return worn_off(on, stain_g(on * 0.55 + 0.3)) < 0.5;
 }

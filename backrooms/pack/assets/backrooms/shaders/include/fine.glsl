@@ -22,7 +22,7 @@ Look fine_look(sampler2D atlas, ivec2 corner, vec3 at, vec3 n, vec3 way, vec2 me
     bool ward = now.area.w > when;
     bool tiled = now.area.z > when;
     bool cellar = now.cellar > when;
-    float left = smoothstep(0.46, 0.70, stain(atlas, corner, at.xz / 60.0 + vec2(0.37, 0.11)).r);
+    float left = left_long(stain(atlas, corner, at.xz / 60.0 + vec2(0.37, 0.11)).r);
     Look look;
     if (n.y < -0.5) {
         vec4 made;

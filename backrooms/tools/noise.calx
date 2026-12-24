@@ -54,3 +54,44 @@ pub fn clouds(u: f64, v: f64, cells_x: i32, cells_y: i32, octaves: i32, seed: i3
     }
     return sum / all
 }
+
+fn part(x: f32) -> f32 {
+    return x - x.floor()
+}
+
+fn hashed(x: f32, y: f32) -> f32 {
+    var a = part(x * 0.1031)
+    var b = part(y * 0.1030)
+    var c = part(x * 0.0973)
+    let d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33)
+    a += d
+    b += d
+    c += d
+    return part((a + b) * c)
+}
+
+/// Noise that repeats, by the same numbers as `blotches` in lamps.glsl, so a shader that can't see the picture still knows what's in it.
+pub fn blotches(u: f32, v: f32, first: f32, octaves: i32, seed: f32) -> f32 {
+    var sum: f32 = 0.0
+    var all: f32 = 0.0
+    var much: f32 = 1.0
+    var cells = first
+    for i in 0..octaves {
+        let x = part(u) * cells
+        let y = part(v) * cells
+        let ax = x.floor()
+        let ay = y.floor()
+        let bx: f32 = if ax + 1.0 >= cells { 0.0 } else { ax + 1.0 }
+        let by: f32 = if ay + 1.0 >= cells { 0.0 } else { ay + 1.0 }
+        let fx = (x - ax) * (x - ax) * (3.0 - 2.0 * (x - ax))
+        let fy = (y - ay) * (y - ay) * (3.0 - 2.0 * (y - ay))
+        let one = seed + 17.0 * f32.nearest(i)
+        let top = hashed(ax + one, ay + one) * (1.0 - fx) + hashed(bx + one, ay + one) * fx
+        let low = hashed(ax + one, by + one) * (1.0 - fx) + hashed(bx + one, by + one) * fx
+        sum += much * (top * (1.0 - fy) + low * fy)
+        all += much
+        much *= 0.55
+        cells *= 2.0
+    }
+    return ((sum / all - 0.5) * 1.9 + 0.5).max(0.0).min(1.0)
+}
