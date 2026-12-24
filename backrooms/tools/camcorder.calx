@@ -1,0 +1,91 @@
+/// Runs the pack's effects over a picture, the way the game runs `end_of_frame.json` at the end of every frame.
+module camcorder
+
+import std.fs.{read_text}
+import std.image.{Image, Kind}
+import std.json
+import std.json.{Json}
+import std.zip.{Zip}
+import gl.{Gl, Target}
+import shaders.{shader}
+
+/// The first texture unit the effects use, over those the level is drawn with.
+const UNIT: u32 = 6
+
+struct Pass {
+    program: u32
+    /// Each sampler, what's in it, and whether it's blended between pixels.
+    inputs: List<(String, String, bool)>
+    output: String
+}
+
+pub struct Camcorder {
+    passes: List<Pass>
+    pictures: Map<String, Target>
+}
+
+fn text(j: Json, key: str) -> String {
+    return (j.get(key) ?? Json.Null).as_str() ?? ""
+}
+
+fn whole(j: Json, key: str) -> i32 {
+    return i32.wrap((j.get(key) ?? Json.Null).as_i64() ?? 0)
+}
+
+impl Camcorder {
+    pub fn open(g: Gl, jar: Zip) -> Camcorder ! Error {
+        let chain = try json.parse((try read_text("pack/assets/minecraft/post_effect/end_of_frame.json")) ?? "")
+        var pictures: Map<String, Target> = Map()
+        pictures.insert("minecraft:main", g.target(g.wide, g.tall))
+        let targets = chain.get("targets") ?? Json.Null
+        for name in targets.keys() {
+            let t = targets.get(name) ?? Json.Null
+            pictures.insert(name.copy(), g.target(whole(t, "width"), whole(t, "height")))
+        }
+        var passes: List<Pass> = []
+        let all = chain.get("passes") ?? Json.Null
+        for i in 0usize..all.len() {
+            let p = all.at(i) ?? Json.Null
+            let program = try g.program(try shader(text(p, "vertex_shader"), "vsh", "", jar), try shader(text(p, "fragment_shader"), "fsh", "", jar))
+            var inputs: List<(String, String, bool)> = []
+            let given = p.get("inputs") ?? Json.Null
+            for k in 0usize..given.len() {
+                let one = given.at(k) ?? Json.Null
+                var from = text(one, "target")
+                if from.is_empty() {
+                    // a picture out of the pack
+                    from = text(one, "location")
+                    let (space, path) = from.split_once(":") else fail "{from} has no namespace"
+                    let picture = (try Image.open("pack/assets/{space}/textures/effect/{path}.png")).to(Kind.Rgba)
+                    let to = g.target(i32.wrap(u32.wrap(picture.width())), i32.wrap(u32.wrap(picture.height())))
+                    g.fill(to, picture.pixels)
+                    pictures.insert(from.copy(), to)
+                }
+                inputs.push(("{text(one, "sampler_name")}Sampler", from, (one.get("bilinear") ?? Json.Null).as_bool() ?? false))
+            }
+            passes.push(Pass { program: program, inputs: inputs, output: text(p, "output") })
+        }
+        return Camcorder { passes: passes, pictures: pictures }
+    }
+
+    /// Forgets what it filmed before, as the picture before hangs on in the next.
+    pub fn forget(self, g: Gl) {
+        for name in ["held", "meter"] {
+            g.empty(self.pictures[name])
+        }
+    }
+
+    /// Films what was drawn. `globals` are the bytes of the game's uniforms of that name.
+    pub fn film(self, g: Gl, globals: List<u8>) {
+        g.grab(self.pictures["minecraft:main"])
+        for p in self.passes {
+            g.use_again(p.program)
+            _ = g.uniforms(p.program, "Globals", 7, globals)
+            for (i, (name, from, soft)) in p.inputs.enumerate() {
+                let picture = self.pictures.find(from) else panic("nothing makes {from}")
+                g.sample(p.program, name.copy(), UNIT + u32.wrap(i), picture, soft)
+            }
+            g.cover(p.program, if p.output == "minecraft:main" { none } else { some(self.pictures[p.output]) })
+        }
+    }
+}

@@ -23,13 +23,15 @@ pub fn model(parts: List<String>) -> String {
 
 pub const SIDES: [str; 6] = ["north", "south", "west", "east", "up", "down"]
 
-/// A whole block of one surface, by its square of the texture.
-pub fn cube(column: f64, row: f64) -> String {
+/// A whole block of one surface, by its square of the texture, without a side nobody can get to.
+pub fn cube(column: f64, row: f64, without: str = "") -> String {
     let x = column * 512.0 + 16.0
     let y = row * 512.0 + 16.0
     var faces: List<String> = []
     for s in SIDES {
-        faces.push(face(s, x, y, x + 480.0, y + 480.0, s))
+        if s != without {
+            faces.push(face(s, x, y, x + 480.0, y + 480.0, s))
+        }
     }
     return part((0.0, 0.0, 0.0), (16.0, 16.0, 16.0), faces)
 }
@@ -41,7 +43,8 @@ pub const SKIRT: f64 = 1.45
 pub fn skirting() -> List<String> {
     let long = |s: str, cull: str| face(s, 1280.0, 512.0, 1536.0, 552.0, cull)
     let top = |cull: str| face("up", 1280.0, 513.0, 1536.0, 518.0, cull)
-    let end = |s: str| face(s, 1280.0, 512.0, 1288.0, 552.0, "")
+    // an end shows only where the wall does too
+    let end = |s: str| face(s, 1280.0, 512.0, 1288.0, 552.0, s)
     let far = 16.0 + OUT
     return [
         part((-OUT, 0.0, -OUT), (far, SKIRT, 0.0), [long("north", "north"), top("north"), end("west"), end("east")]),

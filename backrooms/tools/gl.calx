@@ -25,6 +25,9 @@ type Name = extern "C" fn(u32, *const u8) -> u32
 type Attach = extern "C" fn(u32, u32, u32, u32)
 type Renderbuffer = extern "C" fn(u32, u32, i32, i32)
 type Draw = extern "C" fn(u32, i32, i32, usize)
+type AttachPicture = extern "C" fn(u32, u32, u32, u32, i32)
+type Blit = extern "C" fn(i32, i32, i32, i32, i32, i32, i32, i32, u32, u32)
+type Run = extern "C" fn(u32, i32, i32)
 type New = extern "C" fn(u32) -> u32
 type Nothing = extern "C" fn() -> u32
 
@@ -36,11 +39,34 @@ const UNIFORMS: u32 = 0x8A11
 const FRAME: u32 = 0x8D40
 const DEPTH: u32 = 0x8D41
 
+/// The texture unit nothing's kept in.
+const SPARE: u32 = 15
+
+/// A picture that can be drawn into, and out of.
+pub struct Target {
+    pub wide: i32
+    pub tall: i32
+    picture: u32
+    frame: u32
+}
+
 pub struct Gl {
     system: CLibrary
     find: Proc
+    // looking these up each time takes longer than drawing
+    bind_block: Three
+    draw_some: Draw
+    main: u32
     pub wide: i32
     pub tall: i32
+}
+
+fn filled(n: usize) -> List<u8> {
+    var out: List<u8> = []
+    for _ in 0usize..n {
+        out.push(0)
+    }
+    return out
 }
 
 fn text(s: String) -> List<u8> {
@@ -75,13 +101,17 @@ impl Gl {
                 fail "there's no OpenGL here"
             }
             let find = system.symbol("wglGetProcAddress").to_fn<Proc>()
-            let g = Gl { system: system, find: find, wide: wide, tall: tall }
+            let bind_block = find(text("glBindBufferBase").as_ptr())
+            let draw_some = system.symbol("glDrawElements").to_fn<Draw>()
+            assert(bind_block != 0)
+            var g = Gl { system: system, find: find, bind_block: bind_block.to_fn<Three>(), draw_some: draw_some, main: 0, wide: wide, tall: tall }
             // a picture to draw into, with depth
             var ids: List<u32> = [0, 0, 0]
             let bind_vertices = g.at("glBindVertexArray").to_fn<One>()
             g.at("glGenVertexArrays").to_fn<Make>()(1, ids.as_mut_ptr())
             bind_vertices(ids[0])
             g.at("glGenFramebuffers").to_fn<Make>()(1, ids.as_mut_ptr())
+            g.main = ids[0]
             g.at("glBindFramebuffer").to_fn<Two>()(FRAME, ids[0])
             g.at("glGenRenderbuffers").to_fn<Make>()(2, ids.as_mut_ptr().add(1))
             for (i, kind, how) in [(1usize, 0x8058u32, 0x8CE0u32), (2, 0x81A6, 0x8D00)] {
@@ -152,15 +182,22 @@ impl Gl {
         }
     }
 
-    /// Gives a block of the program's uniforms its bytes.
-    pub fn uniforms(self, program: u32, name: String, slot: u32, bytes: List<u8>) {
+    /// Gives a block of the program's uniforms its bytes. Returns the buffer they're in.
+    pub fn uniforms(self, program: u32, name: String, slot: u32, bytes: List<u8>) -> u32 {
         unsafe {
+            let made = self.buffer(UNIFORMS, bytes)
             let block = self.at("glGetUniformBlockIndex").to_fn<Name>()(program, text(name).as_ptr())
             if block != 0xFFFFFFFF {
                 self.at("glUniformBlockBinding").to_fn<Three>()(program, block, slot)
-                self.at("glBindBufferBase").to_fn<Three>()(UNIFORMS, slot, self.buffer(UNIFORMS, bytes))
+                self.bind(slot, made)
             }
+            return made
         }
+    }
+
+    /// Puts a buffer that `uniforms` made in a slot.
+    pub fn bind(self, slot: u32, buffer: u32) {
+        unsafe { (self.bind_block)(UNIFORMS, slot, buffer) }
     }
 
     unsafe fn texture(self, program: u32, name: String, slot: u32, kind: u32) {
@@ -208,13 +245,106 @@ impl Gl {
         unsafe { _ = self.buffer(INDICES, bytes) }
     }
 
+    /// A picture to draw into, of this size and without depth. It starts out empty.
+    pub fn target(self, wide: i32, tall: i32) -> Target {
+        unsafe {
+            var ids: List<u32> = [0, 0]
+            self.at("glGenTextures").to_fn<Make>()(1, ids.as_mut_ptr())
+            self.at("glActiveTexture").to_fn<One>()(0x84C0 + SPARE)
+            self.at("glBindTexture").to_fn<Two>()(TEXTURE, ids[0])
+            let nothing: List<u8> = filled(usize.wrap(wide * tall) * 4)
+            self.at("glTexImage2D").to_fn<Pixels>()(TEXTURE, 0, 0x8058, wide, tall, 0, 0x1908, 0x1401, nothing.as_ptr())
+            let set = self.at("glTexParameteri").to_fn<Number>()
+            for (what, to) in [(0x2801u32, 0x2600), (0x2800, 0x2600), (0x2802, 0x812F), (0x2803, 0x812F), (0x813D, 0)] {
+                set(TEXTURE, what, to)
+            }
+            self.at("glGenFramebuffers").to_fn<Make>()(1, ids.as_mut_ptr().add(1))
+            self.at("glBindFramebuffer").to_fn<Two>()(FRAME, ids[1])
+            self.at("glFramebufferTexture2D").to_fn<AttachPicture>()(FRAME, 0x8CE0, TEXTURE, ids[0], 0)
+            self.at("glBindFramebuffer").to_fn<Two>()(FRAME, self.main)
+            return Target { wide: wide, tall: tall, picture: ids[0], frame: ids[1] }
+        }
+    }
+
+    /// How many milliseconds the card spends on what `draws` has it draw.
+    pub fn timed<F: Fn()>(self, draws: F) -> f64 {
+        unsafe {
+            var id: List<u32> = [0]
+            self.at("glGenQueries").to_fn<Make>()(1, id.as_mut_ptr())
+            _ = self.at("glFinish").to_fn<Nothing>()()
+            self.at("glBeginQuery").to_fn<Two>()(0x88BF, id[0])
+            draws()
+            self.at("glEndQuery").to_fn<One>()(0x88BF)
+            var took: List<i32> = [0, 0]
+            self.at("glGetQueryObjectiv").to_fn<Ask>()(id[0], 0x8866, took.as_mut_ptr())
+            return f64(took[0]) / 1.0e6
+        }
+    }
+
+    /// Takes everything out of a picture.
+    pub fn empty(self, to: Target) {
+        self.fill(to, filled(usize.wrap(to.wide * to.tall) * 4))
+    }
+
+    /// Puts a picture of four bytes a pixel in one, from the top left.
+    pub fn fill(self, to: Target, pixels: List<u8>) {
+        unsafe {
+            self.at("glActiveTexture").to_fn<One>()(0x84C0 + SPARE)
+            self.at("glBindTexture").to_fn<Two>()(TEXTURE, to.picture)
+            self.at("glTexImage2D").to_fn<Pixels>()(TEXTURE, 0, 0x8058, to.wide, to.tall, 0, 0x1908, 0x1401, pixels.as_ptr())
+        }
+    }
+
+    /// Copies what was drawn into a picture of the same size.
+    pub fn grab(self, to: Target) {
+        unsafe {
+            self.at("glBindFramebuffer").to_fn<Two>()(0x8CA8, self.main)
+            self.at("glBindFramebuffer").to_fn<Two>()(0x8CA9, to.frame)
+            self.at("glBlitFramebuffer").to_fn<Blit>()(0, 0, self.wide, self.tall, 0, 0, to.wide, to.tall, 0x4000, 0x2600)
+            self.at("glBindFramebuffer").to_fn<Two>()(FRAME, self.main)
+        }
+    }
+
+    /// Gives one of the program's samplers a picture that was drawn into, blended between its pixels or not.
+    pub fn sample(self, program: u32, name: String, slot: u32, from: Target, soft: bool) {
+        unsafe {
+            self.at("glActiveTexture").to_fn<One>()(0x84C0 + slot)
+            self.at("glBindTexture").to_fn<Two>()(TEXTURE, from.picture)
+            let set = self.at("glTexParameteri").to_fn<Number>()
+            set(TEXTURE, 0x2801, if soft { 0x2601 } else { 0x2600 })
+            set(TEXTURE, 0x2800, if soft { 0x2601 } else { 0x2600 })
+            let where = self.at("glGetUniformLocation").to_fn<Name>()(program, text(name).as_ptr())
+            self.at("glUniform1i").to_fn<Two>()(where, slot)
+        }
+    }
+
+    /// Runs a program over every pixel of a picture, or of the one everything is drawn into.
+    pub fn cover(self, program: u32, to: Target?) {
+        unsafe {
+            self.at("glUseProgram").to_fn<One>()(program)
+            let (frame, wide, tall) = if let t = to { (t.frame, t.wide, t.tall) } else { (self.main, self.wide, self.tall) }
+            self.at("glBindFramebuffer").to_fn<Two>()(FRAME, frame)
+            self.at("glViewport").to_fn<Ints>()(0, 0, wide, tall)
+            self.at("glDisable").to_fn<One>()(0x0B71)
+            self.at("glDrawArrays").to_fn<Run>()(4, 0, 3)
+            self.at("glEnable").to_fn<One>()(0x0B71)
+            self.at("glBindFramebuffer").to_fn<Two>()(FRAME, self.main)
+            self.at("glViewport").to_fn<Ints>()(0, 0, self.wide, self.tall)
+        }
+    }
+
+    /// Goes back to a program.
+    pub fn use_again(self, program: u32) {
+        unsafe { self.at("glUseProgram").to_fn<One>()(program) }
+    }
+
     pub fn clear(self) {
         unsafe { self.at("glClear").to_fn<One>()(0x4100) }
     }
 
     /// Draws this many corners as triangles.
     pub fn draw(self, corners: i32) {
-        unsafe { self.at("glDrawElements").to_fn<Draw>()(4, corners, 0x1405, 0) }
+        unsafe { (self.draw_some)(4, corners, 0x1405, 0) }
     }
 
     /// What was drawn, three bytes a pixel from the top left.

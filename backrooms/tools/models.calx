@@ -38,7 +38,6 @@ fn beside() -> String {
     return part((8.0, 0.0, 0.0), (16.0, 16.0, 16.0), [
         face("down", x + 240.0, y, x + 480.0, y + 480.0, "down"),
         face("west", 1290.0, 910.0, 1380.0, 1000.0, ""),
-        face("up", x + 240.0, y, x + 480.0, y + 480.0, "up"),
         face("north", x + 240.0, y, x + 480.0, y + 480.0, "north"),
         face("south", x + 240.0, y, x + 480.0, y + 480.0, "south"),
         face("east", x, y, x + 480.0, y + 480.0, "east"),
@@ -61,7 +60,7 @@ fn frame(deep: f64) -> List<String> {
 fn lamp_model() -> String {
     var parts: List<String> = [beside()]
     parts.extend(frame(0.42))
-    parts.push(part((0.0, 0.42, 0.0), (8.0, 16.0, 16.0), [face("down", 1024.0, 512.0, 1264.0, 992.0, "down"), face("up", 1290.0, 910.0, 1380.0, 1000.0, "up")]))
+    parts.push(part((0.0, 0.42, 0.0), (8.0, 16.0, 16.0), [face("down", 1024.0, 512.0, 1264.0, 992.0, "down")]))
     return model(parts)
 }
 
@@ -237,8 +236,8 @@ pub fn models() ! Error {
         with.push(socket(side))
         try write_text("{dir}/wall_socket_{side}.json", model(with))
     }
-    try write_text("{dir}/ceiling.json", model([cube(0.0, 1.0)]))
-    try write_text("{dir}/carpet.json", model([cube(2.0, 0.0)]))
+    try write_text("{dir}/ceiling.json", model([cube(0.0, 1.0, without: "up")]))
+    try write_text("{dir}/carpet.json", model([cube(2.0, 0.0, without: "down")]))
     try write_text("{dir}/lamp.json", lamp_model())
     try write_text("{dir}/vent.json", vent())
     try write_text("{dir}/missing.json", missing())

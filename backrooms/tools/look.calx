@@ -224,7 +224,7 @@ fn main() ! Error {
             for v in [eye.0, eye.1, eye.2, 0.0, f64.nearest(WIDE), f64.nearest(TALL), f64(LIT.0), f64(LIT.1)] {
                 float(mut bytes, v)
             }
-            g.uniforms(program, "Look", 0, bytes)
+            _ = g.uniforms(program, "Look", 0, bytes)
             g.clear()
             g.draw(count * 6)
             try g.check()

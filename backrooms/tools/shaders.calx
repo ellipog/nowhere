@@ -1,0 +1,47 @@
+/// Reads the pack's shaders as the game does, with the includes that are the game's own out of its jar.
+module shaders
+
+import std.env.{variable}
+import std.fs.{is_file, read, read_text}
+import std.zip.{Zip}
+
+/// The game's files.
+pub fn game() -> Zip ! Error {
+    let home = variable("USERPROFILE") ?? "."
+    for at in ["{home}/.gradle/caches/fabric-loom/26.4.1/minecraft-client.jar", "{home}/AppData/Roaming/.minecraft/versions/26.4.1/26.4.1.jar"] {
+        if is_file(at) {
+            return try Zip.open(try read(at.copy()))
+        }
+    }
+    fail "Minecraft 26.4.1 isn't on this computer"
+}
+
+/// One of the pack's files as text, or else the game's.
+fn file(path: String, jar: Zip) -> String ! Error {
+    if is_file("pack/{path}") {
+        return (try read_text("pack/{path}")) ?? ""
+    }
+    return String.from_utf8(try jar.read_named(path)) ?? ""
+}
+
+fn with_includes(text: String, jar: Zip) -> String ! Error {
+    var out = String()
+    for line in text.lines() {
+        let name = line.trim()
+        if not name.starts_with("#include <") {
+            out.push_str("{line}\n")
+            continue
+        }
+        let (space, path) = name[10..name.len() - 1].split_once(":") else fail "what's {line}?"
+        out.push_str(try with_includes(try file("assets/{space}/shaders/include/{path}", jar), jar))
+    }
+    return out
+}
+
+/// A shader by its name, such as `minecraft:core/terrain` and `vsh`, with what's defined for it.
+pub fn shader(name: String, end: str, defines: String, jar: Zip) -> String ! Error {
+    let (space, path) = name.split_once(":") else fail "{name} has no namespace"
+    let all = try with_includes(try file("assets/{space}/shaders/{path}.{end}", jar), jar)
+    // the names as they are outside Vulkan
+    return all.replace("#version 330", "#version 330\n{defines}").replace("gl_VertexIndex", "gl_VertexID")
+}
