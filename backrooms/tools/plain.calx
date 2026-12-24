@@ -1,10 +1,11 @@
 /// Makes the furniture right for a game that draws the terrain with its own shaders, such as one with Sodium.
 ///
 /// Those light it as any block. So no side is darker for the way it faces, and there's no shade in corners that would only be dirt on
-/// something this small. What hangs on a wall is part of the wall's block, where it's dark, so that gets some light of its own. The pack's
-/// shaders don't look at any of it.
+/// something this small. What hangs on a wall is part of its block, and big furniture is a whole one, where it's dark, so those get some light
+/// of their own. The pack's shaders don't look at any of it.
 module plain
 
+import furniture.{BIG}
 import std.fs.{read_text, walk, write_text}
 
 const HEAD: str = "\"parent\": \"minecraft:block/block\", "
@@ -28,7 +29,7 @@ fn is(name: String, called: str) -> bool {
 
 /// How lit a model is at least.
 fn light_of(name: String) -> i32 {
-    return if LAMPS.any(|b| is(name, b)) { BRIGHT } else if ON_WALLS.any(|b| is(name, b)) or name.starts_with("wall_socket") or name.starts_with("lift") { DIM } else { 0 }
+    return if LAMPS.any(|b| is(name, b)) { BRIGHT } else if ON_WALLS.any(|b| is(name, b)) or BIG.any(|b| is(name, b)) or name.starts_with("wall_socket") or name.starts_with("lift") { DIM } else { 0 }
 }
 
 pub fn make_plain() ! Error {

@@ -29,7 +29,7 @@ fn foot(all: bool) -> List<String> {
 // is as big as the thing is.
 
 /// As big as a block.
-const BIG: [str; 21] = ["cabinet", "cupboard", "cupboard_top", "shelf", "boxes", "copier", "cooler", "vending", "bedside", "trolley", "pool_locker", "armchair", "side_table", "luggage_cart", "counter", "tall_clock", "tall_clock_top", "boiler", "boiler_top", "barrel", "crate"]
+pub const BIG: [str; 21] = ["cabinet", "cupboard", "cupboard_top", "shelf", "boxes", "copier", "cooler", "vending", "bedside", "trolley", "pool_locker", "armchair", "side_table", "luggage_cart", "counter", "tall_clock", "tall_clock_top", "boiler", "boiler_top", "barrel", "crate"]
 /// What's drawn by the block below it.
 const DRAWN: [str; 3] = ["shelf_top", "vending_top", "pool_locker_top"]
 /// On walls.
