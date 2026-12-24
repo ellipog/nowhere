@@ -135,11 +135,20 @@ fn features(name: String) -> List<String> {
     return out
 }
 
+/// One shader with one set of features.
+struct Job {
+    path: String
+    name: String
+    code: String
+    vertex: bool
+    with: String
+}
+
 fn main() ! Error {
     _ = try enter()
     let jar = try game()
     let compiler = try Compiler.open()
-    var (built, bad) = (0, 0)
+    var jobs: List<Job> = []
     for at in try walk("pack/assets") {
         let path = at.path.replace("\\", "/")
         let vertex = path.ends_with(".vsh")
@@ -150,26 +159,37 @@ fn main() ! Error {
         let space = parts[0].split("/")
         let name = "{space[space.len() - 1]}:{parts[1][..parts[1].len() - 4]}"
         let code = try source(name, if vertex { "vsh" } else { "fsh" }, jar)
-        var said: List<String> = []
         for f in features(name) {
-            var defines: List<(String, String)> = [("RENDERPEARL_DEPTH_IS_ZERO_TO_ONE", ""), ("PER_FACE_INCREMENT", "2"), ("PER_BAKED_FACE_INCREMENT", "8"), ("PER_BAKED_FACE_VERTEX_INCREMENT", "2")]
-            for one in f.split("|") {
-                if let (key, value) = one.split_once("=") {
-                    defines.push((key.copy(), value.copy()))
-                } else if not one.is_empty() {
-                    defines.push((one.copy(), String()))
-                }
+            jobs.push(Job { path: path.copy(), name: name.copy(), code: code.copy(), vertex: vertex, with: f.copy() })
+        }
+    }
+    // as many at once as there are processors. The compiler lets several use it
+    var whys: List<String?> = []
+    for _ in jobs {
+        whys.push(none)
+    }
+    parallel for n in 0usize..jobs.len() {
+        var defines: List<(String, String)> = [("RENDERPEARL_DEPTH_IS_ZERO_TO_ONE", ""), ("PER_FACE_INCREMENT", "2"), ("PER_BAKED_FACE_INCREMENT", "8"), ("PER_BAKED_FACE_VERTEX_INCREMENT", "2")]
+        for one in jobs[n].with.split("|") {
+            if let (key, value) = one.split_once("=") {
+                defines.push((key.copy(), value.copy()))
+            } else if not one.is_empty() {
+                defines.push((one.copy(), String()))
             }
-            built += 1
-            if let why = compiler.wrong(name, code, vertex, defines) {
-                bad += 1
-                if not said.contains(why) {
-                    println("{path} with {f}:\n{why}")
-                    said.push(why)
-                }
+        }
+        whys[n] = compiler.wrong(jobs[n].name.copy(), jobs[n].code.copy(), jobs[n].vertex, defines)
+    }
+    var said: List<String> = []
+    var bad = 0
+    for (n, had) in whys.enumerate() {
+        if let why = had {
+            bad += 1
+            if not said.contains(why) {
+                println("{jobs[n].path} with {jobs[n].with}:\n{why}")
+                said.push(why.copy())
             }
         }
     }
-    println("{built} built, {bad} of them wrong")
+    println("{jobs.len()} built, {bad} of them wrong")
     assert(bad == 0)
 }

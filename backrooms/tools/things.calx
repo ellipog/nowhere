@@ -391,6 +391,21 @@ fn door() -> Thing {
 fn exit() -> Thing {
     var t = hung()
     let (x0, y0, x1, y1) = (1.7, 2.4, 14.3, 8.6)
+    // two lamps on its battery, for when the others go out. signs.glsl knows where they are and point
+    t.soft((3.0, y1 - 0.1, 15.9), (13.0, y1 + 0.5, 17.2), 0.1, "alu", [])
+    for (x, way) in [(4.2, -34.0), (11.8, 34.0)] {
+        t.round("y", (x, 0.0, 16.7), 0.62, y1 + 0.4, y1 + 0.9, 10, "dark")
+        t.round("y", (x, 0.0, 16.7), 0.26, y1 + 0.8, y1 + 1.6, 8, "chrome")
+        t.turn("y", way, (x, 10.9, 16.9))
+        t.turn("x", 24.0, (x, 10.9, 16.9))
+        t.soft((x - 1.5, 9.5, 16.3), (x + 1.5, 12.3, 18.1), 0.22, "white_plastic", [])
+        t.soft((x - 1.0, 9.9, 15.7), (x + 1.0, 11.9, 16.4), 0.22, "white_plastic", [])
+        for (a, b, c, d) in [(-1.6, 1.15, 1.6, 1.5), (-1.6, -1.5, 1.6, -1.15), (-1.6, -1.5, -1.3, 1.5), (1.3, -1.5, 1.6, 1.5)] {
+            t.solid((x + a, 10.9 + b, 17.9), (x + c, 10.9 + d, 18.35), "white_plastic")
+        }
+        t.front(x - 1.3, 9.75, x + 1.3, 12.05, 18.14, "lens", ALL)
+        t.straight()
+    }
     t.soft((x0, y0, 15.9), (x1, y1, 17.4), 0.12, "alu", [])
     for (a, b, c, d) in [(x0, y1 - 0.5, x1, y1), (x0, y0, x1, y0 + 0.5), (x0, y0, x0 + 0.5, y1), (x1 - 0.5, y0, x1, y1)] {
         t.soft((a, b, 17.2), (c, d, 17.75), 0.07, "alu", [])

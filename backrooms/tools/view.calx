@@ -4,10 +4,12 @@
 //   calx run --release view.calx                     the places in tools/views.txt, into shots/view-NAME.png
 //   calx run --release view.calx -- hall pillars     just those
 //   calx run --release view.calx -- at 5.5 64 9.5 90 0
+//                                                    several places after each other go on one picture
 //   calx run --release view.calx -- near desk shelf:2   the first desk and the second shelf, all in shots/near.png
 //
 // Any of these can come with it:
 //
+//   to=name   into shots/name.png, so several of these can run at once
 //   cam       through the camcorder, into shots/cam-NAME.png
 //   film=8    films it for this many seconds, into shots/NAME.mp4. Takes ffmpeg
 //   walk=3    walks this far ahead while filming
@@ -183,8 +185,11 @@ fn views(given: List<String>) -> List<View> ! Error {
         let n = v.map(|t| f64.parse(t) ?? 0.0)
         View { name: name.copy(), x: n[0], y: n[1], z: n[2], yaw: n[3], pitch: n[4] }
     }
-    if given.len() == 6 and given[0] == "at" {
-        return [read_one("at", given[1..].copy())]
+    if given.len() > 0 and given[0] == "at" {
+        for i in 0usize..(given.len() - 1) / 5 {
+            out.push(read_one("at", given[1 + i * 5..6 + i * 5].copy()))
+        }
+        return out
     }
     for line in ((try read_text("tools/views.txt")) ?? "").lines() {
         var parts: List<String> = []
@@ -299,6 +304,7 @@ fn main() ! Error {
     var runs = String()
     var stood: List<f64> = []
     var (lifts, car) = (String(), String())
+    var named = String()
     for a in args() {
         if a == "cam" {
             cam = true
@@ -308,6 +314,8 @@ fn main() ! Error {
             plain = true
         } else if a == "count" {
             count_them = true
+        } else if let ("to", s) = a.split_once("=") {
+            named = s.copy()
         } else if let ("time", s) = a.split_once("=") {
             seconds = f64.parse(s) ?? seconds
         } else if let ("film", s) = a.split_once("=") {
@@ -454,6 +462,7 @@ fn main() ! Error {
         all_views = programs().map(|p| View { name: String(p.name), x: one.x, y: one.y, z: one.z, yaw: one.yaw, pitch: one.pitch })
         seconds -= 1000.0
     }
+    let on_one = by_name or runs == "all" or (all_views.len() > 1 and given.len() > 0 and given[0] == "at")
     for v in all_views {
         if runs == "all" {
             seconds += 1000.0
@@ -576,7 +585,7 @@ fn main() ! Error {
         if film > 0.0 {
             let c = camera else panic("there's no camcorder")
             let wide = DOWN * 4 / 3
-            let to = "shots/{v.name}.mp4"
+            let to = "shots/{if named.len() > 0 { named.copy() } else { v.name.copy() }}.mp4"
             var maker = try Command.new("ffmpeg").args(["-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "{wide}x{DOWN}", "-r", "30", "-i", "-", "-c:v", "libx264", "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart", to.copy()]).stdin(Stdio.Pipe).spawn()
             c.forget(g)
             for i in 0..i32.saturate(film * 30.0) {
@@ -630,7 +639,7 @@ fn main() ! Error {
             g.use_again(program)
         }
         try g.check()
-        if by_name or runs == "all" {
+        if on_one {
             sheet_.push(halved(g.pixels()))
             println("{v.name}: {(v.x * 10.0).floor() / 10.0} 64 {(v.z * 10.0).floor() / 10.0} {v.yaw.floor()} {v.pitch.floor()}")
             continue
@@ -641,7 +650,7 @@ fn main() ! Error {
             let wide = usize.wrap(DOWN) * 4 / 3
             picture = picture.crop((usize.wrap(ACROSS) - wide) / 2, 0, wide, usize.wrap(DOWN))
         }
-        let to = "shots/{if cam { "cam" } else { "view" }}-{v.name}.png"
+        let to = if named.len() > 0 { "shots/{named}.png" } else { "shots/{if cam { "cam" } else { "view" }}-{v.name}.png" }
         try picture.save(to.copy())
         println(to)
     }
@@ -658,7 +667,8 @@ fn main() ! Error {
                 }
             }
         }
-        try Image.from_pixels(w * 2, h * rows, Kind.Rgb, all).save("shots/near.png")
-        println("shots/near.png")
+        let to = "shots/{if named.len() > 0 { named } else { String("near") }}.png"
+        try Image.from_pixels(w * 2, h * rows, Kind.Rgb, all).save(to.copy())
+        println(to)
     }
 }

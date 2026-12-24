@@ -321,6 +321,14 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                 look.color = burning(atlas, corner, (texel - FIRE.xy) / FIRE.zw, one, now.time);
             } else if (within(texel, SHADE) || within(texel, BULB)) {
                 light = vec3(1.30, 1.22, 1.10) * mix(0.10 + 0.4 * lit, 1.0, still_on(lamp_of(cell), now.dark, now.time));
+            } else if (within(texel, LENS)) {
+                // one of the two on a sign, which hangs on the block behind it
+                vec2 ahead = abs(facing.x) > abs(facing.z) ? vec2(sign(facing.x), 0.0) : vec2(0.0, sign(facing.z));
+                vec2 on_wall = p.xz - ahead * 0.4;
+                vec2 its = battery(ivec2(floor(on_wall)), now);
+                float much = dot(fract(on_wall) - 0.5, vec2(ahead.y, -ahead.x)) < 0.0 ? its.x : its.y;
+                light = around;
+                gleam = COLD * much * (1.6 + 5.0 * look.color.r);
             } else if (within(texel, LED)) {
                 light = vec3(1.6) * (0.25 + 0.75 * step(0.5, fract(now.time * 0.5 + one)));
             } else if (within(texel, SKY)) {

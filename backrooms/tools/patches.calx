@@ -4,7 +4,7 @@ module patches
 
 import std.fs.{is_file}
 import std.image.{Image, Kind}
-import std.math.{pow}
+import std.math.{PI, atan2, cos, pow}
 import noise.{clamp, clouds, mix, smooth}
 
 /// The texture's size.
@@ -52,7 +52,7 @@ pub const PLAIN: [(i32, i32, i32, i32); 4] = [(0, 2432, 2048, 256), (0, 2688, 25
 /// Name, width, height, file and crop.
 type Row = (str, i32, i32, str, Rect)
 
-const GLOWING: [Row; 12] = [
+const GLOWING: [Row; 13] = [
     ("window", 232, 364, "vending", (133.0, 319.0, 522.0, 929.0)),
     ("brand", 270, 64, "vending", (106.0, 128.0, 651.0, 257.0)),
     ("exit", 270, 122, "exit", (205.0, 169.0, 1139.0, 589.0)),
@@ -63,6 +63,7 @@ const GLOWING: [Row; 12] = [
     ("pane", 40, 64, "", EVERY),
     ("sky", 60, 60, "", EVERY),
     ("led", 12, 12, "", EVERY),
+    ("lens", 48, 48, "", EVERY),
     ("lift", 160, 72, "chrome", EVERY),
     ("car_walls", 80, 96, "", EVERY),
 ]
@@ -453,6 +454,21 @@ fn car_side(what: i32, side: i32, u: f64) -> Color {
     return named(if open { "#050403" } else { ["#5a2f18", "#8a6a34", "#4c2714", "#4c2714", "#5a1512", "#d8c49a"][usize.wrap(side.max(0).min(5))] })
 }
 
+/// A lamp behind ribbed glass, with its mirror around it.
+fn lens(x: f64, y: f64) -> Color {
+    let far = (x * x + y * y).sqrt()
+    let edge = x.abs().max(y.abs())
+    let c = if far < 0.10 {
+        mixed(named("#f4ecd2"), named("#7d7868"), smooth(0.04, 0.10, far))
+    } else if far < 0.43 {
+        mixed(named("#4c5052"), named("#c2c8c8"), 0.5 + 0.5 * cos(atan2(y, x) * 12.0) * smooth(0.10, 0.25, far) - 0.6 * far)
+    } else {
+        named("#6c7070")
+    }
+    let rib = 0.82 + 0.18 * cos(x * 2.0 * PI * 11.0)
+    return times(c, rib * (1.0 - 0.6 * smooth(0.45, 0.5, edge)))
+}
+
 /// What there's no photograph of. `c` is what it's made of so far.
 fn painted(name: str, x: i32, y: i32, w: i32, h: i32, c: Color) -> Color {
     let (u, v) = ((f64(x) + 0.5) / f64(w), (f64(y) + 0.5) / f64(h))
@@ -468,6 +484,7 @@ fn painted(name: str, x: i32, y: i32, w: i32, h: i32, c: Color) -> Color {
         "shade" => times(mixed(named("#ffb163"), named("#ffe0a8"), 1.0 - (v - 0.55).abs() * 1.7), (0.55 + 0.45 * clamp(1.0 - (v - 0.55).abs() * 1.8)) * (0.80 + 0.8 * c[1])),
         "bulb" => named("#fff0d0"),
         "led" => named("#ff1a08"),
+        "lens" => lens(u - 0.5, v - 0.5),
         "lift" => times(c, lift_front((u * 5.0).floor(), u * 5.0 - (u * 5.0).floor(), v)),
         "car_walls" => car_side(i32.saturate(u * 5.0), i32.saturate(v * 6.0), u * 5.0 - (u * 5.0).floor()),
         // an overcast day, through dirt

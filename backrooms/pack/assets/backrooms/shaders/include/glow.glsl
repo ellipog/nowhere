@@ -51,7 +51,7 @@ struct Shine {
 };
 
 // `bits` says what it is and where, from the block `there`. The surface at `p` faces `n`.
-Shine shine_of(int bits, int set, ivec2 there, vec3 p, vec3 n) {
+Shine shine_of(int bits, int set, ivec2 there, vec3 p, vec3 n, float dark) {
     int kind = glow_kind(bits, set);
     vec2 ahead = AHEAD[bits >> 8 & 3];
     ivec2 cell = there + ivec2(bits >> 4 & 15, bits & 15) - 8;
@@ -63,7 +63,8 @@ Shine shine_of(int bits, int set, ivec2 there, vec3 p, vec3 n) {
     // what has a shade or stands free throws it all around, and a chandelier most of it down
     float leaves = kind == CHANDELIER ? 0.55 + 0.45 * way.y : kind >= SCONCE && kind < OVEN ? 1.0 : max(-dot(way.xz, ahead), 0.0);
     float much = leaves * (0.12 + 0.88 * max(dot(n, way), 0.0)) * smoothstep(-0.12, 0.0, dot(n, way)) / (far + 0.20) * smoothstep(reach * reach, reach * reach * 0.3, far);
-    return Shine(kind == 0 ? 0.0 : much * GLOW_POWER[kind], g, kind, bits, cell);
+    // a sign's lamps, which are on when it's dark, count for more than its red
+    return Shine(kind == 0 ? 0.0 : much * GLOW_POWER[kind] * (kind == SIGN ? 1.0 + 5.0 * dark : 1.0), g, kind, bits, cell);
 }
 
 // What falls in through a window straight from the sun outside, or from the lamp in the street. The window's middle is `g` from
@@ -141,7 +142,7 @@ Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell,
             fade = smoothstep(3.0, 1.0, over);
         }
         for (int j = 0; j < 4 && four[j] != 0; j++) {
-            Shine s = shine_of(four[j], set, there, p, n);
+            Shine s = shine_of(four[j], set, there, p, n, now.dark);
             s.much *= fade;
             if (s.much > first.much) {
                 second = first;
@@ -157,7 +158,7 @@ Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell,
             break;
         }
         int kind = s.kind;
-        vec3 light = kind == DAYLIGHT ? daylight(s.cell, AHEAD[s.bits >> 8 & 3], now) : kind >= SCONCE ? lamp_light(kind, s.cell, now) : kind == MONITOR ? screen_light(s.cell, now) : kind == SIGN ? vec3(1.0, 0.33, 0.25) : vec3(0.95, 1.0, 1.05) * still_on(lamp_of(s.cell), now.dark, now.time);
+        vec3 light = kind == DAYLIGHT ? daylight(s.cell, AHEAD[s.bits >> 8 & 3], now) : kind >= SCONCE ? lamp_light(kind, s.cell, now) : kind == MONITOR ? screen_light(s.cell, now) : kind == SIGN ? vec3(1.0, 0.33, 0.25) / (1.0 + 5.0 * now.dark) : vec3(0.95, 1.0, 1.05) * still_on(lamp_of(s.cell), now.dark, now.time);
         vec4 shape = GLOW_SHAPE[kind];
         vec2 wide = vec2(shape.z * (kind == CHANDELIER || kind == TABLE_LAMP ? 1.0 : max(abs(dot(normalize(s.g.xz + 1e-4), AHEAD[s.bits >> 8 & 3])), 0.15)), shape.w);
         // it comes in gradually from where it's too little to see
@@ -166,6 +167,9 @@ Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell,
         light *= s.much - 0.004 - 0.012 * lit;
         if (kind == DAYLIGHT) {
             light += falls_in(s.cell, AHEAD[s.bits >> 8 & 3], s.g, n, dist, now) * smoothstep(0.004 + 0.012 * lit, 0.03 + 0.012 * lit, s.much);
+        }
+        if (kind == SIGN && now.dark > 0.5) {
+            light += from_battery(s.cell, AHEAD[s.bits >> 8 & 3], s.g, n, now) * smoothstep(0.004 + 0.012 * lit, 0.02 + 0.012 * lit, s.much);
         }
         if (kind == FAN) {
             light += past_blades(base + s.cell, AHEAD[s.bits >> 8 & 3], s.g, n, now) * smoothstep(0.004 + 0.012 * lit, 0.02 + 0.012 * lit, s.much);

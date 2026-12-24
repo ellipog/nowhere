@@ -21,7 +21,7 @@ const int OVEN = 9;
 const int DAYLIGHT = 10;
 const int FAN = 11;
 // How far each kind goes, how far its front is from the middle of its block, how high up, half its width and its height, and how strong it is.
-const float GLOW_REACH[12] = float[12](0.0, 6.5, 5.5, 3.6, 5.5, 4.5, 6.0, 4.5, 5.0, 5.0, 7.0, 7.0);
+const float GLOW_REACH[12] = float[12](0.0, 6.5, 7.5, 3.6, 5.5, 4.5, 6.0, 4.5, 5.0, 5.0, 7.0, 7.0);
 const vec4 GLOW_SHAPE[12] = vec4[12](vec4(0.0), vec4(0.56, 1.05, 0.33, 0.50), vec4(0.66, 2.35, 0.37, 0.17), vec4(0.15, 1.27, 0.17, 0.12), vec4(0.60, 1.50, 0.40, 0.22),
                                      vec4(0.69, 1.69, 0.28, 0.09), vec4(0.0, 2.69, 0.42, 0.06), vec4(0.0, 1.24, 0.20, 0.15), vec4(0.66, 2.37, 0.12, 0.12), vec4(0.47, 0.50, 0.17, 0.12),
                                      vec4(0.52, 1.55, 0.40, 0.68), vec4(0.57, 2.50, 0.37, 0.37));
@@ -105,6 +105,49 @@ vec3 screen_light(ivec2 cell, Now now) {
     return look == LOOK_GREEN ? vec3(0.05, 0.52, 0.17) : look == LOOK_AMBER ? vec3(0.55, 0.27, 0.03) : look == LOOK_PAPER ? vec3(0.95, 0.98, 0.98) : look == LOOK_COLOR ? vec3(0.28, 0.36, 0.70) : vec3(0.38, 0.43, 0.50);
 }
 
+// The two lamps on top of a sign, which come on when the others go out: how far to each side and how high up they are, and where
+// they point: to the side, up, and ahead.
+const vec2 HEADS = vec2(0.2375, 2.68);
+const vec3 POINTS = vec3(0.511, -0.407, 0.757);
+const vec3 COLD = vec3(0.80, 0.93, 1.0);
+
+// How far on the left one and the right one are, of the sign in the block `cell`.
+vec2 battery(ivec2 cell, Now now) {
+    if (now.dark < 0.5) {
+        return vec2(0.0);
+    }
+    float one = hash(vec2(lamp_of(cell)) + 141.0);
+    // some have a flat battery, and in others a bulb has gone
+    vec2 works = one < 0.14 ? vec2(0.0) : one < 0.24 ? vec2(1.0, 0.0) : one < 0.34 ? vec2(0.0, 1.0) : vec2(1.0);
+    float on = step(0.62 + 0.30 * fract(one * 17.0), now.dark);
+    if (fract(one * 29.0) < 0.22) {
+        // nearly flat
+        float slot = now.time * 9.0;
+        on *= 0.10 + 0.55 * mix(hash(vec2(floor(slot), one)), hash(vec2(floor(slot) + 1.0, one)), fract(slot)) * step(0.35, hash(vec2(floor(now.time * 0.8), one)));
+    }
+    return works * on;
+}
+
+// Their light on a surface that faces `n`. The middle of the sign is `g` from there.
+vec3 from_battery(ivec2 cell, vec2 ahead, vec3 g, vec3 n, Now now) {
+    vec2 on = battery(cell, now);
+    float sum = 0.0;
+    vec3 side = vec3(ahead.y, 0.0, -ahead.x);
+    for (int k = 0; k < 2 && on != vec2(0.0); k++) {
+        float s = k == 0 ? -1.0 : 1.0;
+        vec3 to = g + side * s * HEADS.x + vec3(0.0, HEADS.y - 2.35, 0.0);
+        float far = dot(to, to);
+        vec3 way = to / sqrt(max(far, 1e-4));
+        vec3 points = side * s * POINTS.x + vec3(ahead.x * POINTS.z, POINTS.y, ahead.y * POINTS.z);
+        float c = -dot(way, points);
+        // the mirror behind each throws a spot and a ring around it, and the ribs in its glass spread that to the sides
+        float across = acos(clamp(c, -1.0, 1.0));
+        float beam = 0.62 * smoothstep(0.34, 0.10, across) + 0.34 * smoothstep(0.66, 0.36, across) * (0.85 + 0.15 * cos(across * 44.0)) + 0.050 * smoothstep(1.7, 0.5, across);
+        sum += on[k] * beam * (0.06 + 0.94 * max(dot(n, way), 0.0)) / (far + 0.35) * smoothstep(56.0, 26.0, far);
+    }
+    return COLD * 17.0 * sum;
+}
+
 // A picture that shines, on the front of a block: from where along it and how high up, and to where.
 const vec4 SIGN_FRONT = vec4(-0.366, 2.178, 0.366, 2.509);
 const vec4 WINDOW_FRONT = vec4(-0.390, 0.534, 0.228, 1.505);
@@ -140,6 +183,10 @@ vec3 shines_at(sampler2D atlas, ivec2 corner, ivec3 texel, ivec2 near, ivec2 the
         return max(off.x, off.y) >= 0.0 ? vec3(0.0) : kind == DAYLIGHT ? 0.8 * daylight(there, ahead, now) : 1.4 * lamp_light(kind, there, now);
     }
     if (kind == SIGN) {
+        if (on.y > 2.56) {
+            vec2 off = abs(vec2(abs(on.x) - HEADS.x - 0.03, on.y - HEADS.y + 0.02));
+            return max(off.x, off.y) < 0.075 ? COLD * 4.0 * dot(battery(there, now), vec2(step(on.x, 0.0), step(0.0, on.x))) : vec3(0.0);
+        }
         return picture_at(atlas, corner, EXIT, SIGN_FRONT, on);
     }
     if (kind == FILMS) {
