@@ -2,10 +2,12 @@
 /// stands in there who looks like the one in front of it and does as they do.
 module mirror
 
-import calcite.{AbiError, BlockBox, Entity, Location, Player, REGISTRY_ENTITY_TYPE, RegionCtx, Vec3, VirtualObject, World}
+import calcite.{AbiError, BlockBox, Entity, Location, Player, REGISTRY_ENTITY_TYPE, RegionCtx, Uuid, Vec3, VirtualObject, World}
 import calcite.attrs.{nbt}
 import calcite.kit.{from_bytes, to_bytes}
 import figure.{part as part_of}
+import sight.{ADD, DATA, REMOVE, send, varint}
+import std.bytes.{put_f64_be}
 import std.nbt.{Tag, parse_snbt}
 
 /// Someone behind the glass, or nobody while it's 0.
@@ -136,4 +138,118 @@ pub fn go(ctx: RegionCtx, g: mut Guest) ! AbiError {
     }
     g.body = 0
     g.head = 0
+}
+
+// ---- for whoever looks in from outside
+
+/// Play's `move_entity_rot`, `rotate_head` and `update_attributes` in protocol 779, a mannequin among the kinds of entities, and how big
+/// something is among the attributes.
+const TURN: u32 = 58
+const HEAD: u32 = 86
+const ATTRIBUTES: u32 = 135
+const MANNEQUIN: usize = 86
+const SCALE: usize = 30
+/// Its number, which is far from any the server gives.
+const NUMBER: usize = 2147480011
+const NUMBER_ID: [u8; 16] = [0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, 4]
+/// How big it is and how high up in the wall. glass.glsl has the same, and puts it where the mirror would show it.
+const SIZE: f64 = 0.2
+const UP_AT: f64 = 65.35
+
+/// Someone before an open lift, as their own image was told last. `into` is how far into the wall that is, which says what the doors do.
+@nbt
+pub struct Looks {
+    pub who: Uuid = Uuid {}
+    pub yaw: i32 = 0
+    pub pitch: i32 = 0
+    pub low: bool = false
+    pub into: f64 = 0.0
+}
+
+fn put_text(out: mut List<u8>, text: String) {
+    let bytes = text.to_bytes()
+    varint(mut out, bytes.len())
+    out.extend(bytes)
+}
+
+/// Whether it's on fire, which only means that it's bright, and whether it crouches: its flags and its pose.
+fn put_pose(out: mut List<u8>, low: bool) {
+    out.extend([0u8, 0, if low { 3 } else { 1 }, 6, 20, if low { 5 } else { 0 }])
+}
+
+/// Has a player, and only them, be in the mirror of the lift they stand before. `x` and `z` are where in its wall that's kept.
+pub fn look_in(ctx: RegionCtx, p: Player, x: f64, z: f64, now: Looks, was: Looks?) ! AbiError {
+    let (yaw, pitch) = (u8.wrap(now.yaw), u8.wrap(now.pitch))
+    if let w = was {
+        if w.into == now.into {
+            if w.low != now.low {
+                var data: List<u8> = []
+                varint(mut data, NUMBER)
+                put_pose(mut data, now.low)
+                data.push(255)
+                try send(ctx, p, DATA, data)
+            }
+            if w.yaw != now.yaw or w.pitch != now.pitch {
+                var body: List<u8> = []
+                varint(mut body, NUMBER)
+                body.extend([yaw, pitch, 1])
+                try send(ctx, p, TURN, body)
+                var head: List<u8> = []
+                varint(mut head, NUMBER)
+                head.push(yaw)
+                try send(ctx, p, HEAD, head)
+            }
+            return
+        }
+        try look_away(ctx, p)
+    }
+    var out: List<u8> = []
+    varint(mut out, NUMBER)
+    out.extend(NUMBER_ID)
+    varint(mut out, MANNEQUIN)
+    for v in [x, UP_AT, z] {
+        put_f64_be(mut out, v)
+    }
+    out.extend([0u8, pitch, yaw, yaw, 0])
+    try send(ctx, p, ADD, out)
+    var data: List<u8> = []
+    varint(mut data, NUMBER)
+    put_pose(mut data, now.low)
+    // its right hand is on the left, and all of the skin's outer parts show
+    data.extend([15u8, 42, 0, 16, 0, 127, 17, 41, 1])
+    let who = try ctx.player_uuid(p)
+    for n in [who.most, who.least] {
+        for shift in [56u32, 48, 40, 32, 24, 16, 8, 0] {
+            data.push(u8.wrap(n >> shift))
+        }
+    }
+    put_text(mut data, try ctx.player_name(p))
+    let skin = try from_bytes(try ctx.player_skin(p))
+    let (value, signature) = (words(skin, "value"), words(skin, "signature"))
+    data.push(if value.is_empty() { 0 } else { 1 })
+    if not value.is_empty() {
+        put_text(mut data, String("textures"))
+        put_text(mut data, value)
+        data.push(if signature.is_empty() { 0 } else { 1 })
+        if not signature.is_empty() {
+            put_text(mut data, signature)
+        }
+    }
+    // nothing of its own in place of the skin, the cape and the wings, nor how wide its arms are, and nothing written over it
+    data.extend([0u8, 0, 0, 0, 19, 6, 0, 255])
+    try send(ctx, p, DATA, data)
+    var size: List<u8> = []
+    varint(mut size, NUMBER)
+    size.push(1)
+    varint(mut size, SCALE)
+    put_f64_be(mut size, SIZE)
+    size.push(0)
+    try send(ctx, p, ATTRIBUTES, size)
+}
+
+/// And not any more.
+pub fn look_away(ctx: RegionCtx, p: Player) ! AbiError {
+    var out: List<u8> = [1]
+    varint(mut out, NUMBER)
+    try send(ctx, p, REMOVE, out)
 }

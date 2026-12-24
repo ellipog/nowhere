@@ -11,10 +11,10 @@ import std.math.{PI, asin, atan2}
 import std.nbt.{Tag}
 
 /// Play's `add_entity`, `remove_entities`, `set_camera`, `set_entity_data` and `teleport_entity` in protocol 779.
-const ADD: u32 = 1
-const REMOVE: u32 = 79
+pub const ADD: u32 = 1
+pub const REMOVE: u32 = 79
 const CAMERA: u32 = 96
-const DATA: u32 = 102
+pub const DATA: u32 = 102
 const TELEPORT: u32 = 129
 /// A block display, and which of its values says how many ticks it takes to get somewhere.
 const DISPLAY: usize = 15
@@ -41,7 +41,7 @@ impl Sight {
     }
 }
 
-fn varint(out: mut List<u8>, value: usize) {
+pub fn varint(out: mut List<u8>, value: usize) {
     var v = value
     while v >= 128 {
         out.push(u8.wrap(v & 127) | 128)
@@ -50,11 +50,11 @@ fn varint(out: mut List<u8>, value: usize) {
     out.push(u8.wrap(v))
 }
 
-fn send(ctx: RegionCtx, p: Player, packet: u32, body: List<u8>) ! AbiError {
+pub fn send(ctx: RegionCtx, p: Player, packet: u32, body: List<u8>) ! AbiError {
     try ctx.packet_send(try ctx.player_connection(p), PROTOCOL_STATE_PLAY, packet, body)
 }
 
-fn turned(degrees: f64) -> u8 {
+pub fn turned(degrees: f64) -> u8 {
     return u8.wrap(i32.saturate((degrees * 256.0 / 360.0).floor()))
 }
 

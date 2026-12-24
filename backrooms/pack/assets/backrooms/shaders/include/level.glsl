@@ -19,6 +19,7 @@
 #include <backrooms:glow.glsl>
 #include <backrooms:drawn.glsl>
 #include <backrooms:outside.glsl>
+#include <backrooms:glass.glsl>
 #include <backrooms:lift.glsl>
 
 // Where the furniture's pictures are, the same as in tools/patches.calx: all below the last, what's below the third in the

@@ -8,12 +8,13 @@ import calcite.{AbiError, BlockBox, BlockPos, Chunk, Location, Player, RegionCtx
 import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import config.{Config}
-import mirror.{Guest, Image, go, leave, stand, visit, wipe}
+import mirror.{Guest, Image, Looks, go, leave, look_away, look_in, stand, visit, wipe}
 import noises.{AHEAD, EYES, Ears, floor, quiet}
 import pack.{hush}
 import pieces.{CELLAR, HOTEL, SIDE, TILES, WARD, kind_at}
 import place.{WORLD}
 import plan.{lift_in}
+import sight.{turned}
 import slips.{Landing}
 import sounds.{chance, play}
 import std.math.{PI, atan2, cos, sin}
@@ -134,6 +135,8 @@ pub struct Lift {
     pub found: bool = false
     pub riders: List<Rider> = []
     pub guest: Guest = Guest {}
+    /// Those who see themselves in the mirror from outside.
+    pub before: List<Looks> = []
 }
 
 /// The lifts in a chunk that do something.
@@ -315,6 +318,7 @@ pub fn turn(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     var lifts = try Lifts.of(ctx, chunk)
     for l in mut lifts.all {
         try next(ctx, world, mut l, now)
+        try before(ctx, world, mut l)
     }
     lifts.all.retain(|l| l.does != IDLE)
     lifts.seen = now
@@ -502,6 +506,41 @@ fn while_there(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
     if l.guest.seen > 45 or (l.guest.seen > 6 and not looked) {
         try go(ctx, mut l.guest)
     }
+}
+
+/// Has those who stand before the open doors see themselves in the mirror in there.
+fn before(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
+    let into = if l.does == OPENS { 0.25 } else if l.does == OPEN { 0.5 } else if l.does == CLOSES { 0.75 } else { 0.0 }
+    if into == 0.0 and l.before.is_empty() {
+        return
+    }
+    var here: List<Looks> = []
+    if into > 0.0 {
+        let (x, z) = l.spot.outside(0.0, into)
+        // where the level isn't loaded that far nobody is there to look
+        let them = match l.spot.people(ctx, world, -7, -1, Landing.y()) {
+            ok(all) => all,
+            err(_) => [],
+        }
+        for s in them {
+            if s.deep > -0.1 or s.right.abs() > 1.2 or not s.seen {
+                continue
+            }
+            let yaw = if l.spot.faces % 2 == 0 { 180.0 - s.yaw } else { -s.yaw }
+            let now = Looks { who: s.who, yaw: i32(turned(yaw)), pitch: i32(turned(s.pitch)), low: s.low, into: into }
+            try look_in(ctx, try ctx.player_by_uuid(s.who), x, z, now, l.before.find(|b| b.who == s.who))
+            here.push(now)
+        }
+    }
+    for b in l.before {
+        if not here.any(|h| h.who == b.who) {
+            // they can have left
+            if let ok(p) = ctx.player_by_uuid(b.who) {
+                try look_away(ctx, p)
+            }
+        }
+    }
+    l.before = here
 }
 
 /// Takes someone out of a car that's there, to where that is.

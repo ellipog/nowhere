@@ -17,25 +17,13 @@ const int CAR_LEAVES = 2;
 const int CAR_ARRIVES = 3;
 const int CAR_THERE = 4;
 
-// Half as wide as the car is, how high and how deep, from the wall's surface. Its doors are this thick, half as wide and as high.
-const vec3 CAR = vec3(0.95, 2.4, 1.9);
-const float CAR_DOOR = 0.08;
-const vec2 LIFT_DOOR = vec2(0.75, 2.25);
 // How far down the car's place in the level is under it.
 const float CAR_UP = 136.0;
 
 const vec3 STEEL = vec3(0.285, 0.29, 0.285);
 const vec3 BRONZE = vec3(0.36, 0.235, 0.095);
 
-// How far a change is, from 0 to 1. The block comes a little before its round begins.
-float lift_since(float time) {
-    float s = fract(time / 3.2);
-    return s > 0.93 ? 0.0 : s;
-}
 
-float opening(float time) {
-    return smoothstep(0.02, 0.44, lift_since(time));
-}
 
 // The number of the floor a place is on: a cellar, offices, the pools, a ward and a hotel.
 int floor_here(Now now) {
@@ -264,9 +252,7 @@ vec4 car_meets(vec3 q, vec3 way) {
 // The mirror at its back: where its middle is and half its size. For whoever is in the car it's a hole, with the car the other way around
 // behind it, so the plugin can have someone stand in there who does as they do. What's behind it is one side that far in, which is
 // all drawn by what one would see in the glass.
-const vec4 GLASS = vec4(0.0, 1.625, 0.84, 0.575);
 const float BEHIND = 4.10;
-const vec3 GLASS_TINT = vec3(0.86, 0.90, 0.85);
 
 // How far within the mirror's rim a place on the back is.
 float in_glass(vec2 at) {

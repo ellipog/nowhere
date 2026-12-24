@@ -11,6 +11,7 @@
 #include <minecraft:light.glsl>
 #endif
 #include <backrooms:pieces.glsl>
+#include <backrooms:glass.glsl>
 
 layout(location = 0) in vec3 Position;
 layout(location = 1) in vec4 Color;
@@ -39,6 +40,8 @@ layout(location = 6) out vec2 area;
 layout(location = 7) flat out vec4 lit;
 // What the game's own lights add up to, on the front and on the back
 layout(location = 8) out vec2 plain;
+// Of whoever looks into a lift's mirror from outside: which way that is, how far off, and what its doors do. See glass.glsl
+layout(location = 9) flat out vec4 glass;
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
@@ -66,6 +69,14 @@ void main() {
 #if !defined(EMISSIVE) && !defined(OIT_ALPHA_ONLY)
     lit.xy = texelFetch(Sampler2, ivec2(0, 8), 0).rg;
 #endif
+    vec3 seen;
+    vec3 close;
+    if (is_image(Position - CameraOffset, -CameraOffset, float(CameraBlockPos.y), lit.z, seen, close, glass)) {
+        gl_Position = ProjMat * ModelViewMat * vec4(close, 1.0);
+        eye = seen;
+        // it isn't on fire in there
+        lit.z = 0.72;
+    }
     vec2 place = Position.xz - CameraOffset.xz;
     area = area_at(CameraBlockPos.xz + ivec2(floor(place)), fract(place));
 

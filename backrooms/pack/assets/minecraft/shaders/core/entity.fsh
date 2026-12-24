@@ -4,6 +4,7 @@
 #include <minecraft:dynamictransforms.glsl>
 #include <minecraft:oit.glsl>
 #include <backrooms:alive.glsl>
+#include <backrooms:glass.glsl>
 
 uniform sampler2D Sampler0;
 #ifdef DISSOLVE
@@ -22,12 +23,19 @@ layout(location = 5) in vec3 normal;
 layout(location = 6) in vec2 area;
 layout(location = 7) flat in vec4 lit;
 layout(location = 8) in vec2 plain;
+layout(location = 9) flat in vec4 glass;
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
 #endif
 
 void main() {
+    if (glass.x > 0.5) {
+        // only what the mirror shows, and none of the flames, which are out of a picture that's a lot bigger than a skin
+        if (textureSize(Sampler0, 0).x > 512 || !in_mirror(eye, glass, float(CameraBlockPos.y - 64) - CameraOffset.y, GameTime * 1200.0)) {
+            discard;
+        }
+    }
     vec4 c = texture(Sampler0, uv);
 #ifdef OIT_ADDITIVE
     c.a = min(c.a, 0.99);
@@ -74,6 +82,7 @@ void main() {
     } else {
         vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);
         c.rgb = in_the_level(c.rgb, eye, n, lit.z, now_at(area, lit.xy, ahead, GameTime * 1200.0));
+        c.rgb *= glass.x > 0.5 ? GLASS_TINT : vec3(1.0);
     }
 #ifdef GLINT
     vec3 glint = GlintAlpha * texture(GlintSampler, glint_uv).rgb;
