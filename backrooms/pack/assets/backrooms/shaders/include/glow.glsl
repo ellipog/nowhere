@@ -61,14 +61,40 @@ Shine shine_of(int bits, int set, ivec2 there, vec3 p, vec3 n) {
     float reach = GLOW_REACH[kind];
     vec3 way = g / sqrt(max(far, 1e-4));
     // what has a shade or stands free throws it all around, and a chandelier most of it down
-    float leaves = kind == CHANDELIER ? 0.55 + 0.45 * way.y : kind >= SCONCE && kind != OVEN ? 1.0 : max(-dot(way.xz, ahead), 0.0);
+    float leaves = kind == CHANDELIER ? 0.55 + 0.45 * way.y : kind >= SCONCE && kind < OVEN ? 1.0 : max(-dot(way.xz, ahead), 0.0);
     float much = leaves * (0.12 + 0.88 * max(dot(n, way), 0.0)) * smoothstep(-0.12, 0.0, dot(n, way)) / (far + 0.20) * smoothstep(reach * reach, reach * reach * 0.3, far);
     return Shine(kind == 0 ? 0.0 : much * GLOW_POWER[kind], g, kind, bits, cell);
 }
 
+// What falls in through a window straight from the sun outside, or from the lamp in the street. The window's middle is `g` from
+// the surface that faces `n`.
+vec3 falls_in(ivec2 cell, vec2 ahead, vec3 g, vec3 n, float dist, Now now) {
+    float view = view_of(cell, ahead);
+    int scene = scene_of(view);
+    if (scene != HILLS && scene != STREET) {
+        return vec3(0.0);
+    }
+    // the way to it: along the wall, up, and out
+    vec3 to = scene == HILLS ? vec3(0.42 * (view > 0.31 ? 1.0 : -1.0), 0.78, 1.0) : vec3(0.10, 0.31, 1.0);
+    vec2 side = vec2(ahead.y, -ahead.x);
+    float far = -dot(g.xz, ahead);
+    vec2 at = to.xy * far - vec2(dot(g.xz, side), g.y);
+    float soft = 0.008 + 0.012 * max(far, 0.0);
+    vec2 past = smoothstep(vec2(-soft), vec2(soft), vec2(0.35, 0.62) - abs(at));
+    // the rail in the middle, and the blind
+    float gets = past.x * past.y * (1.0 - 0.8 * smoothstep(0.030 + soft, 0.030 - soft, abs(at.y)) * min(0.03 / soft, 1.0));
+    float one = hash(vec2(lamp_of(cell)) + 57.0);
+    float low = WINDOW_HALF.y - blind_of(one);
+    float open = 0.5 + 0.5 * cos(at.y / BLIND_EVERY * 6.2832) * smoothstep(0.075, 0.015, soft) * smoothstep(11.0, 4.0, dist);
+    gets *= mix(1.0, (scene == HILLS ? 0.7 : 1.0) * open, smoothstep(-soft, soft, at.y - low));
+    vec3 way = normalize(vec3(side * to.x - ahead * to.z, to.y).xzy);
+    vec3 c = scene == HILLS ? vec3(8.0, 7.0, 5.2) : vec3(1.10, 0.60, 0.18);
+    return c * gets * max(dot(n, way), 0.0) * step(0.0, far) * day_of(cell, scene, now);
+}
+
 // All that shines on a place by itself: the light of what gives the most, and that of the next. `p` is from `base` and in the
-// block `cell`, and `lit` is how bright it already is.
-Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell, int sets, float lit, out vec3 next, Now now) {
+// block `cell`, `lit` is how bright it already is and `dist` how far off.
+Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell, int sets, float lit, float dist, out vec3 next, Now now) {
     Beam most = Beam(vec3(0.0), vec3(0.0), vec2(0.0), ivec2(0), 0.0);
     next = vec3(0.0);
     if (sets == 0) {
@@ -117,13 +143,17 @@ Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell,
             break;
         }
         int kind = s.kind;
-        vec3 light = kind >= SCONCE ? lamp_light(kind, s.cell, now) : kind == MONITOR ? screen_light(s.cell, now) : kind == SIGN ? vec3(1.0, 0.33, 0.25) : vec3(0.95, 1.0, 1.05) * still_on(lamp_of(s.cell), now.dark, now.time);
+        vec3 light = kind == DAYLIGHT ? daylight(s.cell, AHEAD[s.bits >> 8 & 3], now) : kind >= SCONCE ? lamp_light(kind, s.cell, now) : kind == MONITOR ? screen_light(s.cell, now) : kind == SIGN ? vec3(1.0, 0.33, 0.25) : vec3(0.95, 1.0, 1.05) * still_on(lamp_of(s.cell), now.dark, now.time);
         vec4 shape = GLOW_SHAPE[kind];
         vec2 wide = vec2(shape.z * (kind == CHANDELIER || kind == TABLE_LAMP ? 1.0 : max(abs(dot(normalize(s.g.xz + 1e-4), AHEAD[s.bits >> 8 & 3])), 0.15)), shape.w);
         // it comes in gradually from where it's too little to see
         // what hangs right by a wall also shines along it
         float off = kind == SCONCE || kind == CAGE_LAMP ? 0.14 : 0.0;
-        light *= (s.much - 0.004 - 0.012 * lit) * gets_there(atlas, corner, p + n * off, s.g - n * off, off > 0.0 ? min(wide, 0.10) : wide, base, s.cell);
+        light *= s.much - 0.004 - 0.012 * lit;
+        if (kind == DAYLIGHT) {
+            light += falls_in(s.cell, AHEAD[s.bits >> 8 & 3], s.g, n, dist, now) * smoothstep(0.004 + 0.012 * lit, 0.03 + 0.012 * lit, s.much);
+        }
+        light *= gets_there(atlas, corner, p + n * off, s.g - n * off, off > 0.0 ? min(wide, 0.10) : wide, base, s.cell);
         if (k == 0) {
             most = Beam(light, s.g, wide, s.cell, kind == MONITOR ? 0.95 : 0.0);
         } else {

@@ -4,7 +4,7 @@ module models
 import std.fs.{make_dir_all, write_text}
 import std.math.{PI, cos, sin}
 import dice.{dice}
-import furniture.{furniture_blocks, furniture_models, parted, rows_of, when_of, whole_of, wires}
+import furniture.{furniture_blocks, furniture_models, parted, rows_of, stem_rows, when_of, whole_of, wires}
 import level.{chance}
 import patches.{patches}
 import shapes.{box, cube, face, model, part, skirting, turned}
@@ -313,7 +313,16 @@ pub fn models() ! Error {
     try write_text("{states}/tripwire.json", parted(strings))
     try write_text("{states}/iron_trapdoor.json", "\{\"variants\": \{\n{doors.join(",\n")}\n\}\}\n")
     var rows: List<String> = []
-    var others: List<String> = ["\{\"up\": \"false\"\}", "\{\"down\": \"true\"\}"]
+    var others: List<String> = ["\{\"up\": \"false\"\}"]
+    for i in 0..16 {
+        let s = sides(i)
+        let when = "\{\"up\": \"true\", \"down\": \"true\", \"north\": \"{s.0}\", \"east\": \"{s.1}\", \"south\": \"{s.2}\", \"west\": \"{s.3}\"\}"
+        if let ours_too = stem_rows(usize.wrap(i), when.copy()) {
+            rows.extend(ours_too)
+        } else {
+            others.push(when)
+        }
+    }
     for i in 0..15 {
         let s = sides(i)
         let when = "\"up\": \"true\", \"down\": \"false\", \"north\": \"{s.0}\", \"east\": \"{s.1}\", \"south\": \"{s.2}\", \"west\": \"{s.3}\""

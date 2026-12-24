@@ -16,12 +16,12 @@
 #include <backrooms:terminal.glsl>
 #include <backrooms:glow.glsl>
 #include <backrooms:drawn.glsl>
+#include <backrooms:outside.glsl>
 
 // Where the furniture's pictures are, the same as in tools/patches.calx: all below the last, what's below the third in the
 // left two thirds, and to the right first what's glossy and then what gives light. Some more that's glossy is at the bottom.
 const vec2 SHINY = vec2(2464.0, 2000.0);
 const float LIT = 2264.0;
-const float THINGS = 2432.0;
 const float MORE_THINGS = 2688.0;
 const vec2 SHINY_TOO = vec2(1648.0, 3584.0);
 
@@ -55,11 +55,16 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
 
     // ---- light
 
-    bool furniture = texel.y > MORE_THINGS || texel.x < 2048.0 && texel.y > THINGS || all(greaterThan(texel, SHINY));
+#ifdef ALPHA_CUTOUT
+    // its pictures are see-through, so the game draws it by itself, with a program that's this one without the rest
+    const bool furniture = true;
+#else
+    const bool furniture = false;
+#endif
     // what's a thing itself has some shade of its own already
     bool own = furniture || part == ivec2(0, 1);
     vec3 shone;
-    Beam beam = glow(atlas, corner, own ? p + facing * 0.03 : out_, own ? facing : n, base, cell, dist < 40.0 ? sets : 0, now.on.x, shone, now);
+    Beam beam = glow(atlas, corner, own ? p + facing * 0.03 : out_, own ? facing : n, base, cell, dist < 40.0 ? sets : 0, now.on.x, dist, shone, now);
     vec3 light;
     bool under = n.y < -0.5;
     bool over = n.y > 0.5;
@@ -255,12 +260,17 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         }
         if (texel.x > SHINY.x && texel.y > LIT && texel.y < MORE_THINGS) {
             // a window or a sign with a lamp in it, or a screen that's on
+            vec3 around = light;
             light = vec3(1.25, 1.2, 1.08);
             if (within(texel, SCREEN_ON)) {
                 look.color = vec3(0.0);
                 Glass glass = Glass((texel - SCREEN_ON.xy) / SCREEN_ON.zw, wide / SCREEN_ON.z, p, base, p - eye, facing, one);
                 gleam = screen(atlas, corner, glass, now);
                 gleam += mirrored(atlas, corner, p, base, reflect(way, facing), now) * (0.030 + 0.6 * edge) * min(lit * 1.6 + 0.1, 1.0);
+            } else if (within(texel, PANE)) {
+                look.color = vec3(0.0);
+                vec3 room = mirrored(atlas, corner, p, base, reflect(way, facing), now) * (0.030 + 0.6 * edge);
+                gleam = through_window(atlas, corner, p, way, floor(facing.xz + 0.5), dist, max(length(px), length(py)), around + camera_lamp(eye, facing, now), room, now);
             } else if (within(texel, FIRE)) {
                 look.color = burning(atlas, corner, (texel - FIRE.xy) / FIRE.zw, one, now.time);
             } else if (within(texel, SHADE) || within(texel, BULB)) {

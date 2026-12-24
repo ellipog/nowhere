@@ -15,7 +15,7 @@ import figure.{figure}
 import furnish.{Furniture, furnish}
 import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
-import patches.{TALL, WIDE, patches}
+import patches.{TALL, WIDE, is_thing, patches}
 import pieces.{ACROSS, DOWN, SIDE}
 import programs.{AMBER, CAMERA, COLOR, DEFRAG, LAND, GREEN, HALL, HEART, LOGO, MAP, PAPER, PONG, Program, STARS, WHITE, programs}
 import sheet.{LAYERS, LEVELS, WITH_CHAIR, WITH_HOLE, lay}
@@ -31,7 +31,7 @@ const SEED: u64 = 1
 fn places() ! Error {
     var out = String("// Where some of the furniture's pictures are in the texture: left, top, width and height. Made by tools/build.calx.\n\n")
     for p in patches() {
-        if ["clock", "screen_on", "exit", "window", "brand", "xray", "mirror", "tube", "shade", "bulb", "fire", "chrome", "brass", "number", "painting", "pendulum"].contains(p.name) {
+        if ["clock", "screen_on", "exit", "window", "brand", "xray", "mirror", "tube", "shade", "bulb", "fire", "chrome", "brass", "number", "painting", "pendulum", "pane"].contains(p.name) {
             out.push_str("const vec4 {p.name.to_upper_root()} = vec4({p.x}.0, {p.y}.0, {p.w}.0, {p.h}.0);\n")
         }
     }
@@ -256,8 +256,16 @@ fn main() ! Error {
         try atlas(l, sets, baked, try Image.open("{SCAN}_Color.png"), try Image.open("{SCAN}_Displacement.png"))
     }
     try plugin(l, sets)
-    let im = Image.from_pixels(WIDE, TALL, Kind.Rgba, a.pixels.copy())
+    var pixels = a.pixels.copy()
+    for y in 0..TALL {
+        for x in 0..WIDE {
+            pixels[(y * WIDE + x) * 4 + 3] = if is_thing(x, y) { 0 } else { 255 }
+        }
+    }
+    let im = Image.from_pixels(WIDE, TALL, Kind.Rgba, pixels)
     try im.save("{dir}/level.png")
+    // or the game takes what's see-through for holes, and fills them in
+    try write_text("{dir}/level.png.mcmeta", "\{\"texture\": \{\"mipmap_strategy\": \"mean\"\}\}\n")
     // what flies off when someone runs, which the game cuts from the picture a model names for it: nothing
     try Image.from_pixels(16, 16, Kind.Rgba, filled(1024, 0u8)).save("{dir}/dust.png")
     // nor is there anything of the bar that tells a client the lamps are out

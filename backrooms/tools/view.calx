@@ -28,10 +28,10 @@ import std.image.{Image, Kind}
 import std.math.{PI, atan2, cos, sin, tan}
 import std.process.{Command, Stdio}
 import std.zip.{Zip}
-import patches.{TALL, WIDE}
+import patches.{TALL, WIDE, is_thing}
 import camcorder.{Camcorder}
 import gl.{Gl}
-import faces.{V, applied, shown, sides_of, split}
+import faces.{Side, V, applied, shown, sides_of, split}
 import furnish.{furnish}
 import level.{FLOOR_Y, filled, make}
 import picks.{pick, seed_at}
@@ -57,16 +57,39 @@ const FACE: i32 = 2
 const SHAPE: i32 = 8
 const POINT: i32 = 2
 
-/// A model that's ready to draw: where its sides begin among all of them, and what hides each.
+/// A model that's ready to draw: where its sides begin among all of them, what hides each, and which are drawn after the walls.
 struct Model {
     first: i32
     hidden: List<V?>
+    after: List<bool>
+}
+
+/// Whether the game draws a side after the walls, as it does those with something see-through in their part of the texture.
+fn is_after(side: Side) -> bool ! Error {
+    let us = side.uv.map(|c| c.0 * f64.nearest(WIDE))
+    let vs = side.uv.map(|c| c.1 * f64.nearest(TALL))
+    let left = us[0].min(us[1]).min(us[2]).min(us[3])
+    let right = us[0].max(us[1]).max(us[2]).max(us[3])
+    let bottom = vs[0].max(vs[1]).max(vs[2]).max(vs[3])
+    // the most and the least of it that rounding could leave
+    var found: [bool; 2] = [false; 2]
+    for (i, off) in [(0usize, 0.002), (1, -0.002)] {
+        let x0 = usize.wrap(i32.saturate((left - off).floor()))
+        let y1 = usize.wrap(i32.saturate((bottom + off).ceil()) - 1)
+        let x1 = usize.wrap(i32.saturate((right + off).ceil()) - 1)
+        found[i] = is_thing(x0, y1) or is_thing(x1, y1)
+    }
+    if found[0] != found[1] {
+        fail "a side that goes from {left} to {right} and down to {bottom} is too close to the pictures on the furniture"
+    }
+    return found[0]
 }
 
 // ---- the shaders
 
-fn terrain(end: str, jar: Zip) -> String ! Error {
-    return try shader("minecraft:core/terrain", end, "#define PER_FACE_INCREMENT {FACE}\n#define PER_BAKED_FACE_INCREMENT {SHAPE}\n#define PER_BAKED_FACE_VERTEX_INCREMENT {POINT}", jar)
+fn terrain(end: str, after: bool, jar: Zip) -> String ! Error {
+    let cut = if after { "#define ALPHA_CUTOUT 0.5\n" } else { "" }
+    return try shader("minecraft:core/terrain", end, "{cut}#define PER_FACE_INCREMENT {FACE}\n#define PER_BAKED_FACE_INCREMENT {SHAPE}\n#define PER_BAKED_FACE_VERTEX_INCREMENT {POINT}", jar)
 }
 
 // ---- the picture
@@ -192,13 +215,22 @@ fn halved(px: List<u8>) -> List<u8> {
     return out
 }
 
-/// Draws the sections, each by the buffer that says where it is, and how many faces it has.
-fn draw(g: Gl, sections: List<(u32, i32)>) {
+/// What's drawn with one program: sections, each by the buffer that says where it is, and how many faces it has.
+struct Pass {
+    program: u32
+    sections: List<(u32, i32)>
+}
+
+fn draw(g: Gl, passes: List<Pass>) {
     g.clear()
-    for (section, count) in sections {
-        g.bind(4, section)
-        g.draw(count * 6)
+    for p in passes {
+        g.use_again(p.program)
+        for (section, count) in p.sections {
+            g.bind(4, section)
+            g.draw(count * 6)
+        }
     }
+    g.use_again(passes[0].program)
 }
 
 /// The light map as lightmap.fsh makes it, with the lamps this far out, and with dead ones all around or not.
@@ -337,7 +369,11 @@ fn main() ! Error {
                             }
                         }
                     }
-                    made.push(Model { first: shapes, hidden: sides.map(|side| side.hidden) })
+                    var after: List<bool> = []
+                    for side in sides {
+                        after.push(try is_after(side))
+                    }
+                    made.push(Model { first: shapes, hidden: sides.map(|side| side.hidden), after: after })
                     shapes += i32.wrap(u32.wrap(sides.len()))
                 }
                 those.push(known.get(key) ?? 0)
@@ -351,16 +387,21 @@ fn main() ! Error {
 
     let jar = try game()
     let g = try Gl.open(ACROSS, DOWN)
-    var places = try terrain("vsh", jar)
-    if area.len() > 0 {
-        places = places.replace("AREAS[int(pick(nearest, 79u) % 16u)]", area)
+    var both: List<u32> = []
+    for after in [false, true] {
+        var places = try terrain("vsh", after, jar)
+        if area.len() > 0 {
+            places = places.replace("AREAS[int(pick(nearest, 79u) % 16u)]", area)
+        }
+        var surface = try terrain("fsh", after, jar)
+        if runs.len() > 0 {
+            let which = if runs == "all" { String("int(now.time / 1000.0)") } else { runs.copy() }
+            surface = surface.replace("int which = ward ?", "int which = {which}; int unused_ = ward ?")
+        }
+        both.push(try g.program(places, surface))
     }
-    var surface = try terrain("fsh", jar)
-    if runs.len() > 0 {
-        let which = if runs == "all" { String("int(now.time / 1000.0)") } else { runs.copy() }
-        surface = surface.replace("int which = ward ?", "int which = {which}; int unused_ = ward ?")
-    }
-    let program = try g.program(places, surface)
+    let program = both[0]
+    g.share(both[1], [("Globals", 0), ("Projection", 1), ("TerrainUniform", 2), ("Fog", 3), ("ChunkSection", 4)], [("Sampler0", 0), ("Sampler2", 1), ("TerrainVertexBuffer", 2)])
     let camera = if cam { some(try Camcorder.open(g, jar)) } else { none }
     g.use_again(program)
     let level = (try Image.open("pack/assets/backrooms/textures/block/level.png")).to(Kind.Rgba)
@@ -401,16 +442,15 @@ fn main() ! Error {
         let eye = v.y + 1.62
         let (bx, by, bz) = (i32.saturate(v.x.floor()), i32.saturate(eye.floor()), i32.saturate(v.z.floor()))
         numbers.truncate(atlas_start)
-        // each section, and its first face and how many it has
-        var sections: List<(i32, i32, i32, i32, i32)> = []
+        // each section, and its first face and how many it has, for each of the two programs
+        var sections: [List<(i32, i32, i32, i32, i32)>; 2] = [[], []]
         var most = 0
         // how many of a block's faces are drawn, by the side they're on
         var kinds: LinkedMap<String, (i32, i32, i32, i32)> = LinkedMap()
         for sy in (FLOOR_Y - 1).floor_div(16)..(FLOOR_Y + LAYERS - 2).floor_div(16) + 1 {
             for sz in bz.floor_div(16) - REACH..bz.floor_div(16) + REACH + 1 {
                 for sx in bx.floor_div(16) - REACH..bx.floor_div(16) + REACH + 1 {
-                    let start = i32.wrap(u32.wrap(numbers.len() / 16))
-                    var count = 0
+                    var words: [List<u8>; 2] = [[], []]
                     for i in 0..4096 {
                         let (ox, oy, oz) = (i % 16, i / 256, i / 16 % 16)
                         let (x, y, z) = (sx * 16 + ox, sy * 16 + oy, sz * 16 + oz)
@@ -443,20 +483,23 @@ fn main() ! Error {
                                 }
                                 let at = u32.wrap(ox * 15 + 7) | u32.wrap(oy * 15 + 7) << 8 | u32.wrap(oz * 15 + 7) << 16
                                 for n in [at, 0xFFFFFFFFu32, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, u32.wrap(made[which].first) + u32.wrap(k), 0, 0] {
-                                    word(mut numbers, n)
+                                    word(mut words[if made[which].after[k] { 1 } else { 0 }], n)
                                 }
-                                count += 1
                             }
                         }
                     }
-                    if count > 0 {
-                        sections.push((sx * 16, sy * 16, sz * 16, start, count))
-                        most = most.max(count)
+                    for i in 0usize..2 {
+                        let count = i32.wrap(u32.wrap(words[i].len() / 32))
+                        if count > 0 {
+                            sections[i].push((sx * 16, sy * 16, sz * 16, i32.wrap(u32.wrap(numbers.len() / 16)), count))
+                            numbers.extend(words[i])
+                            most = most.max(count)
+                        }
                     }
                 }
             }
         }
-        println("{v.name}: {sections.map(|s| s.4).sum()} faces")
+        println("{v.name}: {sections[0].map(|s| s.4).sum()} faces and {sections[1].map(|s| s.4).sum()} of what stands there")
         if count_them {
             for (name, (up, down, across, inner)) in kinds {
                 println("  {up + down + across + inner} {name}: {up} up, {down} down, {across} across, {inner} within")
@@ -474,31 +517,35 @@ fn main() ! Error {
         let aimed = aim(g, program, v, seconds, zoom, (bx, by, bz))
         let globals = aimed.globals.copy()
         // the nearest first, as the game does, so what's behind them costs nothing
-        sections.sort_by(|a, b| ((a.0 - bx).abs() + (a.2 - bz).abs()).cmp((b.0 - bx).abs() + (b.2 - bz).abs()))
-
-        var ready: List<(u32, i32)> = []
-        for (x, y, z, start, count) in sections {
-            var section: List<u8> = []
-            for n in [x, y, z] {
-                int(mut section, n)
+        var ready: List<Pass> = []
+        for i in 0usize..2 {
+            sections[i].sort_by(|a, b| ((a.0 - bx).abs() + (a.2 - bz).abs()).cmp((b.0 - bx).abs() + (b.2 - bz).abs()))
+            var pass = Pass { program: both[i], sections: [] }
+            for (x, y, z, start, count) in sections[i] {
+                var section: List<u8> = []
+                for n in [x, y, z] {
+                    int(mut section, n)
+                }
+                float(mut section, 1.0)
+                for n in [start, 0, 0, 0] {
+                    int(mut section, n)
+                }
+                pass.sections.push((g.uniforms(program, "ChunkSection", 4, section), count))
             }
-            float(mut section, 1.0)
-            for n in [start, 0, 0, 0] {
-                int(mut section, n)
-            }
-            ready.push((g.uniforms(program, "ChunkSection", 4, section), count))
+            ready.push(pass)
         }
         if timing {
             // it takes the card a while to wake up
-            var (least, more) = (1.0e9, 1.0e9)
+            var (least, walls, more) = (1.0e9, 1.0e9, 1.0e9)
             for _ in 0..60 {
+                walls = walls.min(g.timed(|| draw(g, ready[..1].copy())))
                 least = least.min(g.timed(|| draw(g, ready)))
                 if let c = camera {
                     more = more.min(g.timed(|| c.film(g, globals)))
                     g.use_again(program)
                 }
             }
-            println("{v.name}: {least} ms{if cam { ", and {more} ms for the camcorder" } else { "" }}")
+            println("{v.name}: {least} ms, {walls} of them for the walls{if cam { ", and {more} ms for the camcorder" } else { "" }}")
         }
         if film > 0.0 {
             let c = camera else panic("there's no camcorder")

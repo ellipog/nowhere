@@ -195,6 +195,22 @@ impl Gl {
         }
     }
 
+    /// Has another program use what's in these slots, too.
+    pub fn share(self, program: u32, blocks: List<(str, u32)>, pictures: List<(str, u32)>) {
+        self.use_again(program)
+        unsafe {
+            for (name, slot) in blocks {
+                let block = self.at("glGetUniformBlockIndex").to_fn<Name>()(program, text(name).as_ptr())
+                if block != 0xFFFFFFFF {
+                    self.at("glUniformBlockBinding").to_fn<Three>()(program, block, slot)
+                }
+            }
+            for (name, slot) in pictures {
+                self.at("glUniform1i").to_fn<Two>()(self.at("glGetUniformLocation").to_fn<Name>()(program, text(name).as_ptr()), slot)
+            }
+        }
+    }
+
     /// Puts a buffer that `uniforms` made in a slot.
     pub fn bind(self, slot: u32, buffer: u32) {
         unsafe { (self.bind_block)(UNIFORMS, slot, buffer) }

@@ -11,6 +11,12 @@ import noise.{clamp, clouds, mix, smooth}
 pub const WIDE: usize = 3072
 pub const TALL: usize = 3840
 
+/// Whether a pixel is in the pictures on the furniture. They're see-through, which nothing shows, but it has the game draw what
+/// they're on by itself, after the walls, with a shader that's built for just that. level.glsl says what's where.
+pub fn is_thing(x: usize, y: usize) -> bool {
+    return y >= 2688 or (x < 2048 and y >= 2432) or (x >= 2464 and y >= 2000)
+}
+
 type Rect = (f64, f64, f64, f64)
 
 /// A photograph's file, and a part of it: left, top, right and bottom in its own pixels. All of it if that's empty.
@@ -46,7 +52,7 @@ pub const PLAIN: [(i32, i32, i32, i32); 4] = [(0, 2432, 2048, 256), (0, 2688, 25
 /// Name, width, height, file and crop.
 type Row = (str, i32, i32, str, Rect)
 
-const GLOWING: [Row; 7] = [
+const GLOWING: [Row; 8] = [
     ("window", 232, 364, "vending", (133.0, 319.0, 522.0, 929.0)),
     ("brand", 270, 64, "vending", (106.0, 128.0, 651.0, 257.0)),
     ("exit", 270, 122, "exit", (205.0, 169.0, 1139.0, 589.0)),
@@ -54,6 +60,7 @@ const GLOWING: [Row; 7] = [
     ("shade", 96, 72, "fabric", (0.0, 0.0, 512.0, 512.0)),
     ("bulb", 32, 32, "", EVERY),
     ("fire", 80, 60, "", EVERY),
+    ("pane", 40, 64, "", EVERY),
 ]
 
 const GLOSSY: [Row; 13] = [

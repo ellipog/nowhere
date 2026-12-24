@@ -1,6 +1,7 @@
 // Says where the nearest of some thing are.
 //
-//   calx run --release tools/find.calx -- phone 0 0      the five nearest to x 0, z 0
+//   calx run --release tools/find.calx -- phone 0 0         the five nearest to x 0, z 0
+//   calx run --release tools/find.calx -- phone 0 0 40      and more of them
 
 import std.env.{args}
 import furnish.{furnish}
@@ -29,7 +30,8 @@ fn main() ! Error {
         }
     }
     found.sort_by(|a, b| a.0.cmp(b.0))
-    for (_, line) in found[..found.len().min(5)] {
+    let most = if given.len() > 3 { usize.parse(given[3]) ?? 5 } else { 5usize }
+    for (_, line) in found[..found.len().min(most)] {
         println(line)
     }
 }

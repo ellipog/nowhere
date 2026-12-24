@@ -34,8 +34,10 @@ const BIG: [str; 24] = ["cabinet", "cupboard", "cupboard_top", "shelf", "shelf_t
 const LEAVES: [str; 8] = ["cherry", "pale_oak", "mangrove", "flowering_azalea", "azalea", "dark_oak", "oak", "spruce"]
 /// On walls: caps of mushrooms. The brown ones with pores on top first, then the red, and then those with skin there.
 const HUNG: [str; 32] = ["door", "door_top", "clock", "exit", "board", "white_left", "white_right", "extinguisher", "fuse_box", "switch", "sink", "mirror", "films", "eye_chart", "skeleton", "wash", "bedhead", "tv", "shower", "no_diving", "depth", "life_ring", "hooks", "sconce", "painting", "key_rack", "room_door", "cage_lamp", "valve", "rungs", "hose_reel", "danger"]
+/// And what there was no cap left for: stems with skin above and below.
+pub const HUNG_TOO: [str; 2] = ["window", "radiator"]
 /// Those of them that are down where the skirting is.
-const LOW: [str; 5] = ["door", "room_door", "extinguisher", "sink", "depth"]
+const LOW: [str; 6] = ["door", "room_door", "extinguisher", "sink", "depth", "radiator"]
 /// Half as high as a block: the lower slabs of all sorts of things. A bench has the two after these.
 const SLABBED: [str; 7] = ["bed", "bed_foot", "wheelchair", "lounger", "lounger_foot", "big_bed", "big_bed_foot"]
 const SLABS: [str; 30] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak", "bamboo", "crimson", "warped", "andesite", "diorite", "granite", "tuff", "polished_andesite", "polished_diorite", "polished_granite", "dark_prismarine", "sandstone", "red_sandstone", "cut_sandstone", "cut_red_sandstone", "smooth_sandstone", "smooth_red_sandstone", "stone", "blackstone", "cobblestone", "mossy_cobblestone"]
@@ -59,6 +61,18 @@ fn cap_of(kind: usize, facing: usize) -> String {
     let n = kind * 4 + facing
     let color = if n / 32 % 2 == 0 { "brown" } else { "red" }
     return "minecraft:{color}_mushroom_block[up={n >= 64},{combo(n % 32)}]"
+}
+
+fn stem_of(kind: usize, facing: usize) -> String {
+    return "minecraft:mushroom_stem[up=true,{combo(16 + kind * 4 + facing)}]"
+}
+
+/// What a stem that has skin above and below looks like, if it's one of those: `n` says which of its sides have some too.
+pub fn stem_rows(n: usize, when: String) -> List<String>? {
+    if n / 4 >= HUNG_TOO.len() {
+        return none
+    }
+    return some(rows_of(String(HUNG_TOO[n / 4]), when, FACINGS[n % 4].1))
 }
 
 fn slab_of(n: usize) -> String {
@@ -143,6 +157,9 @@ pub fn furniture_blocks() -> List<(String, String)> {
     }
     for (kind, name) in HUNG.enumerate() {
         out.push((String(name), "\{template:\"minecraft:mushroom_stem\",{facing},{by_facing(caps(kind))}\}"))
+    }
+    for (kind, name) in HUNG_TOO.enumerate() {
+        out.push((String(name), "\{template:\"minecraft:mushroom_stem\",{facing},{by_facing([0usize, 1, 2, 3].map(|i| stem_of(kind, i)))}\}"))
     }
     let either = "[\"true\",\"false\"]"
     // the frame of a portal nobody can finish in there. With its eye it has a bump, where the computer goes
@@ -252,7 +269,7 @@ pub fn furniture_models(models: str, states: str) ! Error {
             parts.push(carpet.copy())
         } else if LOW.contains(name) {
             parts.extend(foot(name != "door" and name != "room_door"))
-        } else if HUNG.contains(name) {
+        } else if HUNG.contains(name) or HUNG_TOO.contains(name) {
             parts.push(cube(0.0, 0.0))
         }
         var over = 0.0

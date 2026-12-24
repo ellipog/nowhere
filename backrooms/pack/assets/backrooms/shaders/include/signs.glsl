@@ -18,15 +18,17 @@ const int CHANDELIER = 6;
 const int TABLE_LAMP = 7;
 const int CAGE_LAMP = 8;
 const int OVEN = 9;
+const int DAYLIGHT = 10;
 // How far each kind goes, how far its front is from the middle of its block, how high up, half its width and its height, and how strong it is.
-const float GLOW_REACH[10] = float[10](0.0, 6.5, 5.5, 3.6, 5.5, 4.5, 6.0, 4.5, 5.0, 5.0);
-const vec4 GLOW_SHAPE[10] = vec4[10](vec4(0.0), vec4(0.56, 1.05, 0.33, 0.50), vec4(0.66, 2.35, 0.37, 0.17), vec4(0.15, 1.27, 0.17, 0.12), vec4(0.60, 1.50, 0.40, 0.22),
-                                     vec4(0.69, 1.69, 0.28, 0.09), vec4(0.0, 2.69, 0.42, 0.06), vec4(0.0, 1.24, 0.20, 0.15), vec4(0.66, 2.37, 0.12, 0.12), vec4(0.47, 0.50, 0.17, 0.12));
-const float GLOW_POWER[10] = float[10](0.0, 1.62, 0.80, 1.0, 1.15, 0.52, 0.85, 0.65, 0.60, 1.10);
+const float GLOW_REACH[11] = float[11](0.0, 6.5, 5.5, 3.6, 5.5, 4.5, 6.0, 4.5, 5.0, 5.0, 7.0);
+const vec4 GLOW_SHAPE[11] = vec4[11](vec4(0.0), vec4(0.56, 1.05, 0.33, 0.50), vec4(0.66, 2.35, 0.37, 0.17), vec4(0.15, 1.27, 0.17, 0.12), vec4(0.60, 1.50, 0.40, 0.22),
+                                     vec4(0.69, 1.69, 0.28, 0.09), vec4(0.0, 2.69, 0.42, 0.06), vec4(0.0, 1.24, 0.20, 0.15), vec4(0.66, 2.37, 0.12, 0.12), vec4(0.47, 0.50, 0.17, 0.12),
+                                     vec4(0.52, 1.55, 0.40, 0.68));
+const float GLOW_POWER[11] = float[11](0.0, 1.62, 0.80, 1.0, 1.15, 0.52, 0.85, 0.65, 0.60, 1.10, 1.30);
 const vec2 AHEAD[4] = vec2[4](vec2(0.0, -1.0), vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(-1.0, 0.0));
 
 // Which kind twelve bits stand for. The last has the number that's left, which can't be nothing at all, as nothing is that far off.
-// A hotel and a cellar have kinds of their own.
+// A hotel and a cellar have kinds of their own, and only the wards have films.
 int glow_kind(int bits, int set) {
     if (bits == 0) {
         return 0;
@@ -35,7 +37,44 @@ int glow_kind(int bits, int set) {
     if (set >= 7 && kind != SIGN) {
         return set == 7 ? (kind == 0 ? SCONCE : kind == 1 ? CHANDELIER : TABLE_LAMP) : kind == 0 ? CAGE_LAMP : OVEN;
     }
-    return kind == 0 ? FILMS : kind;
+    return kind > 0 ? kind : set == 4 || set == 5 ? FILMS : DAYLIGHT;
+}
+
+// What there is to see through the windows. outside.glsl draws it.
+const int SUBURB = 0;
+const int HILLS = 1;
+const int BRICKS = 2;
+const int HALL = 3;
+const int STREET = 4;
+const int WHITE = 5;
+
+// Half the size of one, how much of it the blind covers, which goes by a number of its own, and how far apart the slats are.
+const vec2 WINDOW_HALF = vec2(0.40, 0.68);
+const float BLIND_EVERY = 0.052;
+
+float blind_of(float one) {
+    return one < 0.34 ? 0.0 : one < 0.72 ? 0.25 + 0.9 * fract(one * 13.0) : 1.36;
+}
+
+// All the windows on the same side of a piece look out on the same. `cell` is the block of wall one is in, and `ahead` the way it faces.
+float view_of(ivec2 cell, vec2 ahead) {
+    return hash(vec2(lamp_of(cell) / SIDE) + ahead * 0.37 + 31.0);
+}
+
+int scene_of(float view) {
+    return view < 0.22 ? SUBURB : view < 0.40 ? HILLS : view < 0.55 ? BRICKS : view < 0.72 ? HALL : view < 0.86 ? STREET : WHITE;
+}
+
+// How much of its day there is: it goes out with the lamps, but for where it's night.
+float day_of(ivec2 cell, int scene, Now now) {
+    return scene == STREET ? 1.0 : mix(0.03, 1.0, still_on(lamp_of(cell) / SIDE, now.dark, now.time));
+}
+
+// The light that comes in through one.
+vec3 daylight(ivec2 cell, vec2 ahead, Now now) {
+    int scene = scene_of(view_of(cell, ahead));
+    vec3 c = scene == SUBURB ? vec3(0.80, 0.88, 0.98) : scene == HILLS ? vec3(0.92, 1.05, 1.15) : scene == BRICKS ? vec3(0.10, 0.10, 0.09) : scene == HALL ? vec3(0.62, 0.52, 0.27) : scene == STREET ? vec3(0.16, 0.10, 0.04) : vec3(1.15, 1.18, 1.22);
+    return c * day_of(cell, scene, now);
 }
 
 // The light of those, in the block `cell`. They're on the wires of the ceiling's lamps, but for the fire.
@@ -90,7 +129,7 @@ vec3 shines_at(sampler2D atlas, ivec2 corner, ivec3 texel, ivec2 near, ivec2 the
     vec2 on = vec2(dot(at.xz - vec2(there) - 0.5, around ? vec2(n.z, -n.x) : vec2(ahead.y, -ahead.x)), at.y);
     if (kind >= SCONCE) {
         vec2 off = abs(on - vec2(0.0, GLOW_SHAPE[kind].y)) - GLOW_SHAPE[kind].zw;
-        return max(off.x, off.y) < 0.0 ? 1.4 * lamp_light(kind, there, now) : vec3(0.0);
+        return max(off.x, off.y) >= 0.0 ? vec3(0.0) : kind == DAYLIGHT ? 0.8 * daylight(there, ahead, now) : 1.4 * lamp_light(kind, there, now);
     }
     if (kind == SIGN) {
         return picture_at(atlas, corner, EXIT, SIGN_FRONT, on);

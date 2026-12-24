@@ -588,6 +588,33 @@ impl Room {
         }
     }
 
+    /// A row of windows with nothing in front of them, and maybe a heater below.
+    fn windows(mut self, r: mut Random, most: i32) {
+        let long = between(mut r, 1, most)
+        let heated = r.chance(0.7)
+        for s in self.places(mut r, long, 1, true) {
+            var good = true
+            for i in 0..long {
+                good = good and self.bare(s, i, 0) and self.bare(s, i, 2)
+            }
+            if not good {
+                continue
+            }
+            for i in 0..long {
+                self.hang(s, i, 1, "window")
+                let (x, z) = s.at(i, -1)
+                self.hung.push((x, z, 2))
+                self.hung.push((x, z, 0))
+            }
+            if heated {
+                self.hang(s, long / 2, 0, "radiator")
+                let (x, z) = s.at(long / 2, 0)
+                self.used[cell_of(x, z)] = true
+            }
+            return
+        }
+    }
+
     fn whiteboard(mut self, r: mut Random) {
         if let s = self.place(mut r, 2, 1, false) {
             self.hang(s, 0, 1, "white_left")
@@ -981,6 +1008,8 @@ impl Room {
                 self.on_wall(mut r, "board", 1, false)
                 self.on_wall(mut r, "clock", 2, false)
                 self.on_wall(mut r, "extinguisher", 0, true)
+                self.windows(mut r, 3)
+                self.windows(mut r, 2)
             },
             Use.Storage => {
                 self.door(mut r, 0.0)
@@ -1011,6 +1040,8 @@ impl Room {
                 self.small(mut r, "plant", true)
                 self.on_wall(mut r, "clock", 2, false)
                 self.sign(mut r)
+                self.windows(mut r, 3)
+                self.windows(mut r, 3)
             },
             Use.Booths => {
                 self.door(mut r, 1.0)
@@ -1027,6 +1058,7 @@ impl Room {
                 self.small(mut r, "more_litter", false)
                 self.on_wall(mut r, "clock", 2, false)
                 self.on_wall(mut r, "board", 1, false)
+                self.windows(mut r, 2)
             },
             Use.Waiting => {
                 self.door(mut r, 0.6)
@@ -1044,6 +1076,8 @@ impl Room {
                 self.on_wall(mut r, "clock", 2, false)
                 self.on_wall(mut r, "board", 1, false)
                 self.sign(mut r)
+                self.windows(mut r, 3)
+                self.windows(mut r, 3)
             },
             Use.Utility => {
                 self.door(mut r, 0.0)
@@ -1077,6 +1111,7 @@ impl Room {
                 }
                 self.small(mut r, "litter", false)
                 self.on_wall(mut r, "clock", 2, false)
+                self.windows(mut r, 1)
             },
             Use.Beds => {
                 self.door(mut r, 0.7)
@@ -1153,6 +1188,7 @@ impl Room {
                 self.small(mut r, "slippers", false)
                 self.small(mut r, "duck", true)
                 self.on_wall(mut r, "clock", 2, false)
+                self.windows(mut r, 2)
             },
             Use.Pool => {
                 self.door(mut r, 1.0)
@@ -1174,6 +1210,8 @@ impl Room {
                 self.small(mut r, "wet_floor", false)
                 self.on_wall(mut r, "clock", 2, false)
                 self.sign(mut r)
+                self.windows(mut r, 3)
+                self.windows(mut r, 3)
             },
             Use.Suite => {
                 for _ in 0..between(mut r, 2, 4) {
