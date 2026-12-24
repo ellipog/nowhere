@@ -1,0 +1,17 @@
+{"multipart": [
+{"when": {"persistent": "true"}, "apply": {"model": "minecraft:block/azalea_leaves"}},
+{"when": {"persistent": "false", "distance": "1"}, "apply": {"model": "backrooms:block/cooler", "y": 180}},
+{"when": {"persistent": "false", "distance": "1"}, "apply": [{"model": "backrooms:block/cooler_1_0", "y": 180}, {"model": "backrooms:block/cooler_1_1", "y": 180}, {"model": "backrooms:block/cooler_1_2", "y": 180}]},
+{"when": {"persistent": "false", "distance": "2"}, "apply": {"model": "backrooms:block/cooler", "y": 270}},
+{"when": {"persistent": "false", "distance": "2"}, "apply": [{"model": "backrooms:block/cooler_1_0", "y": 270}, {"model": "backrooms:block/cooler_1_1", "y": 270}, {"model": "backrooms:block/cooler_1_2", "y": 270}]},
+{"when": {"persistent": "false", "distance": "3"}, "apply": {"model": "backrooms:block/cooler"}},
+{"when": {"persistent": "false", "distance": "3"}, "apply": [{"model": "backrooms:block/cooler_1_0"}, {"model": "backrooms:block/cooler_1_1"}, {"model": "backrooms:block/cooler_1_2"}]},
+{"when": {"persistent": "false", "distance": "4"}, "apply": {"model": "backrooms:block/cooler", "y": 90}},
+{"when": {"persistent": "false", "distance": "4"}, "apply": [{"model": "backrooms:block/cooler_1_0", "y": 90}, {"model": "backrooms:block/cooler_1_1", "y": 90}, {"model": "backrooms:block/cooler_1_2", "y": 90}]},
+{"when": {"persistent": "false", "distance": "5"}, "apply": {"model": "backrooms:block/vending", "y": 180}},
+{"when": {"persistent": "false", "distance": "5"}, "apply": [{"model": "backrooms:block/vending_1_0", "y": 180}, {"model": "backrooms:block/vending_1_1", "y": 180}, {"model": "backrooms:block/vending_1_2", "y": 180}]},
+{"when": {"persistent": "false", "distance": "6"}, "apply": {"model": "backrooms:block/vending", "y": 270}},
+{"when": {"persistent": "false", "distance": "6"}, "apply": [{"model": "backrooms:block/vending_1_0", "y": 270}, {"model": "backrooms:block/vending_1_1", "y": 270}, {"model": "backrooms:block/vending_1_2", "y": 270}]},
+{"when": {"persistent": "false", "distance": "7"}, "apply": {"model": "backrooms:block/vending"}},
+{"when": {"persistent": "false", "distance": "7"}, "apply": [{"model": "backrooms:block/vending_1_0"}, {"model": "backrooms:block/vending_1_1"}, {"model": "backrooms:block/vending_1_2"}]}
+]}

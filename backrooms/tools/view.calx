@@ -4,20 +4,25 @@
 //   calx run --release view.calx                     the places in tools/views.txt, into shots/view-NAME.png
 //   calx run --release view.calx -- hall pillars     just those
 //   calx run --release view.calx -- at 5.5 64 9.5 90 0
+//   calx run --release view.calx -- near desk shelf:2   the first desk and the second shelf, all in shots/near.png
+//
+// With `count` after that, it says how many faces each kind of block has around there.
 
 import std.env.{args, variable}
 import std.fs.{is_file, read, read_text}
 import std.image.{Image, Kind}
 import std.json
 import std.json.{Json}
-import std.math.{PI, cos, sin, tan}
+import std.math.{PI, atan2, cos, sin, tan}
 import std.nbt.{Tag, parse_snbt}
 import std.zip.{Zip}
 import art.{TALL, WIDE}
 import gl.{Gl}
+import furnish.{furnish}
 import level.{D, FLOOR_Y, W, filled, make}
 import models.{blocks}
-import pieces.{SIDE, chair_at, hole_at, piece_at}
+import picks.{pick, seed_at}
+import pieces.{SIDE, chair_at, hole_at, piece_at, set_at}
 import place.{enter}
 import sheet.{LAYERS, Sheet, WITH_CHAIR, WITH_HOLE, lay}
 
@@ -40,6 +45,12 @@ struct Side {
     at: [V; 4]
     uv: [(f64, f64); 4]
     hidden: V?
+}
+
+/// A model that's ready to draw: where its sides begin among all of them, and what hides each.
+struct Model {
+    first: i32
+    hidden: List<V?>
 }
 
 // ---- from a block's name to its model, as the plugin and then the game would find it
@@ -124,13 +135,22 @@ fn fits(when: Json, props: LinkedMap<String, String>) -> bool {
     return true
 }
 
-/// The models a block state has in the pack, each as the file says it.
-fn applied(state: String) -> List<Json> ! Error {
+/// The models a block state has in the pack, each as the file says it: those to choose from, for each of its parts. And
+/// whether the file is one with parts.
+fn applied(state: String) -> (List<List<Json>>, bool) ! Error {
     let (name, props) = split(state)
     let (_, short) = name.split_once(":") else fail "{name} has no namespace"
     let file = "pack/assets/minecraft/blockstates/{short}.json"
     let states = try json.parse((try read_text(file.copy())) ?? "")
-    var out: List<Json> = []
+    var out: List<List<Json>> = []
+    var parted = false
+    let choices = |j: Json| {
+        var all: List<Json> = []
+        for i in 0usize..j.len() {
+            all.push(j.at(i) ?? Json.Null)
+        }
+        if j.keys().contains("model") { [j.copy()].to_list() } else { all }
+    }
     if let variants = states.get("variants") {
         for k in variants.keys() {
             let (_, want) = split("x[{k}]")
@@ -139,22 +159,23 @@ fn applied(state: String) -> List<Json> ! Error {
                 good = good and has(props, p) == v
             }
             if good {
-                out.push(variants.get(k) ?? Json.Null)
+                out.push(choices(variants.get(k) ?? Json.Null))
             }
         }
     }
     if let parts = states.get("multipart") {
+        parted = true
         for i in 0usize..parts.len() {
             let part = parts.at(i) ?? Json.Null
             if fits(part.get("when") ?? Json.Null, props) {
-                out.push(part.get("apply") ?? Json.Null)
+                out.push(choices(part.get("apply") ?? Json.Null))
             }
         }
     }
     if out.len() == 0 {
         fail "{file} has nothing for {state}"
     }
-    return out
+    return (out, parted)
 }
 
 fn number(j: Json, path: String) -> f64 {
@@ -197,44 +218,49 @@ fn settle(p: V, tx: f64, ty: f64) -> V {
     return (q.0 + 0.5, q.1 + 0.5, q.2 + 0.5)
 }
 
-/// Every side of what a block state looks like.
-fn sides_of(state: String) -> List<Side> ! Error {
+/// Every side of a model, turned as a blockstates file says.
+fn sides_of(part: Json) -> List<Side> ! Error {
     var out: List<Side> = []
-    for part in try applied(state) {
-        let name = (part.get("model") ?? Json.Null).as_str() ?? ""
-        let (space, path) = name.split_once(":") else fail "{state} has the model {name}"
-        if space != "backrooms" {
-            fail "{state} looks like the game's own {name}"
-        }
-        let model = try json.parse((try read_text("pack/assets/backrooms/models/{path}.json")) ?? "")
-        let (tx, ty) = (number(part, "/x"), number(part, "/y"))
-        let elements = model.get("elements") ?? Json.Null
-        for i in 0usize..elements.len() {
-            let e = elements.at(i) ?? Json.Null
-            let ends = [[number(e, "/from/0"), number(e, "/from/1"), number(e, "/from/2")], [number(e, "/to/0"), number(e, "/to/1"), number(e, "/to/2")]]
-            let faces = e.get("faces") ?? Json.Null
-            for side in faces.keys() {
-                let f = faces.get(side) ?? Json.Null
-                let (u0, v0, u1, v1) = (number(f, "/uv/0"), number(f, "/uv/1"), number(f, "/uv/2"), number(f, "/uv/3"))
-                let uvs = [(u0, v0), (u0, v1), (u1, v1), (u1, v0)]
-                let quarter = usize.wrap(i32.saturate(number(f, "/rotation") / 90.0))
-                var made = Side { at: [(0.0, 0.0, 0.0); 4], uv: [(0.0, 0.0); 4], hidden: none }
-                for (k, c) in corners(side).enumerate() {
-                    var p = (ends[c[0]][0], ends[c[1]][1], ends[c[2]][2])
-                    if let r = e.get("rotation") {
-                        let (ox, oy, oz) = (number(r, "/origin/0"), number(r, "/origin/1"), number(r, "/origin/2"))
-                        let q = turn((p.0 - ox, p.1 - oy, p.2 - oz), (r.get("axis") ?? Json.Null).as_str() ?? "", number(r, "/angle"))
-                        p = (q.0 + ox, q.1 + oy, q.2 + oz)
+    let name = (part.get("model") ?? Json.Null).as_str() ?? ""
+    let (space, path) = name.split_once(":") else fail "there's no model {name}"
+    if space != "backrooms" {
+        fail "{name} is the game's own"
+    }
+    let model = try json.parse((try read_text("pack/assets/backrooms/models/{path}.json")) ?? "")
+    let (tx, ty) = (number(part, "/x"), number(part, "/y"))
+    let elements = model.get("elements") ?? Json.Null
+    for i in 0usize..elements.len() {
+        let e = elements.at(i) ?? Json.Null
+        let ends = [[number(e, "/from/0"), number(e, "/from/1"), number(e, "/from/2")], [number(e, "/to/0"), number(e, "/to/1"), number(e, "/to/2")]]
+        let faces = e.get("faces") ?? Json.Null
+        for side in faces.keys() {
+            let f = faces.get(side) ?? Json.Null
+            let (u0, v0, u1, v1) = (number(f, "/uv/0"), number(f, "/uv/1"), number(f, "/uv/2"), number(f, "/uv/3"))
+            let uvs = [(u0, v0), (u0, v1), (u1, v1), (u1, v0)]
+            let quarter = usize.wrap(i32.saturate(number(f, "/rotation") / 90.0))
+            var made = Side { at: [(0.0, 0.0, 0.0); 4], uv: [(0.0, 0.0); 4], hidden: none }
+            for (k, c) in corners(side).enumerate() {
+                var p = (ends[c[0]][0], ends[c[1]][1], ends[c[2]][2])
+                if let r = e.get("rotation") {
+                    let (ox, oy, oz) = (number(r, "/origin/0"), number(r, "/origin/1"), number(r, "/origin/2"))
+                    var q = (p.0 - ox, p.1 - oy, p.2 - oz)
+                    if let axis = (r.get("axis") ?? Json.Null).as_str() {
+                        q = turn(q, axis, number(r, "/angle"))
+                    } else {
+                        for axis in ["x", "y", "z"] {
+                            q = turn(q, axis, number(r, "/{axis}"))
+                        }
                     }
-                    made.at[k] = settle(p, tx, ty)
-                    let (u, v) = uvs[(k + quarter) % 4]
-                    made.uv[k] = ((u / 16.0 * f64.nearest(WIDE) + f64(CORNER)) / f64(ATLAS), (v / 16.0 * f64.nearest(TALL) + f64(CORNER)) / f64(ATLAS))
+                    p = (q.0 + ox, q.1 + oy, q.2 + oz)
                 }
-                if let hides = (f.get("cullface") ?? Json.Null).as_str() {
-                    made.hidden = some(turn(turn(away(hides), "x", -tx), "y", -ty))
-                }
-                out.push(made)
+                made.at[k] = settle(p, tx, ty)
+                let (u, v) = uvs[(k + quarter) % 4]
+                made.uv[k] = ((u / 16.0 * f64.nearest(WIDE) + f64(CORNER)) / f64(ATLAS), (v / 16.0 * f64.nearest(TALL) + f64(CORNER)) / f64(ATLAS))
             }
+            if let hides = (f.get("cullface") ?? Json.Null).as_str() {
+                made.hidden = some(turn(turn(away(hides), "x", -tx), "y", -ty))
+            }
+            out.push(made)
         }
     }
     return out
@@ -310,10 +336,18 @@ impl World {
         let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
         let (column, row) = piece_at(px, pz)
         let (sx, sz) = (column * SIDE + x - px * SIDE, row * SIDE + z - pz * SIDE)
-        let cell = self.laid.cells[usize.wrap((layer * D + sz) * W + sx)]
+        let cell = self.laid.cells[set_at(px, pz) * usize.wrap(LAYERS * D * W) + usize.wrap((layer * D + sz) * W + sx)]
         let (when, otherwise) = self.laid.palette.when[usize(cell)]
         let there = (when != WITH_CHAIR or chair_at(x, z)) and (when != WITH_HOLE or hole_at(x, z))
         return usize(if there { cell } else { otherwise })
+    }
+}
+
+impl World {
+    /// Whether one can see through a place at eye height.
+    fn free(self, x: f64, z: f64) -> bool {
+        let state = self.laid.palette.states[self.at(i32.saturate(x.floor()), FLOOR_Y + 1, i32.saturate(z.floor()))].copy()
+        return state == "minecraft:air" or state.starts_with("minecraft:light")
     }
 }
 
@@ -324,6 +358,47 @@ struct View {
     z: f64
     yaw: f64
     pitch: f64
+}
+
+/// From in front of the first of each of these that one can see from a few steps away, as `name` or `name:2` for the next one.
+fn close_to(world: World, names: List<String>) -> List<View> {
+    var out: List<View> = []
+
+    for given in names {
+        let (name, skip) = if let (a, b) = given.split_once(":") { (a.copy(), i32.parse(b) ?? 1) } else { (given.copy(), 1) }
+        var left = skip
+        for i in 0..240 * 240 * 3 {
+            let (x, y, z) = (i / 3 % 240, FLOOR_Y + i % 3, i / 720)
+            let state = world.laid.palette.states[world.at(x, y, z)].copy()
+            if left == 0 or not (state == "nowhere:{name}" or state.starts_with("nowhere:{name}[")) {
+                continue
+            }
+            let faces = if state.contains("facing=north") { 180.0 } else if state.contains("facing=east") { 90.0 } else if state.contains("facing=west") { -90.0 } else { 0.0 }
+            // what hangs is seen from the block in front of it
+            for (off, far) in [(28.0, 2.6), (-28.0, 2.6), (35.0, 2.0), (-35.0, 2.0), (10.0, 1.7), (150.0, 2.4), (-150.0, 2.4)] {
+                let a = (faces + off) * PI / 180.0
+                let (mx, mz) = (f64(x) + 0.5 + 0.6 * sin(faces * PI / 180.0), f64(z) + 0.5 + 0.6 * cos(faces * PI / 180.0))
+                let (ex, ez) = (mx + far * sin(a), mz + far * cos(a))
+                var clear = true
+                for k in 3..11 {
+                    let u = f64(k) / 10.0
+                    clear = clear and world.free(mx + (ex - mx) * u, mz + (ez - mz) * u)
+                }
+                if clear and left > 0 {
+                    left -= 1
+                    if left == 0 {
+                        let down = 1.62 - (f64(y - FLOOR_Y) + 0.55)
+                        out.push(View { name: "near-{name}-{skip}", x: ex, y: f64(FLOOR_Y), z: ez, yaw: atan2(ex - f64(x) - 0.5, f64(z) + 0.5 - ez) * 180.0 / PI, pitch: atan2(down, far + 0.6) * 180.0 / PI })
+                    }
+                    break
+                }
+            }
+        }
+        if left > 0 {
+            println("there's no {given} with room in front of it")
+        }
+    }
+    return out
 }
 
 fn views(given: List<String>) -> List<View> ! Error {
@@ -347,32 +422,68 @@ fn views(given: List<String>) -> List<View> ! Error {
     return out
 }
 
+/// Half as wide and half as high.
+fn halved(px: List<u8>) -> List<u8> {
+    let (w, h) = (usize.wrap(ACROSS), usize.wrap(DOWN))
+    var out: List<u8> = []
+    for y in 0usize..h / 2 {
+        for x in 0usize..w / 2 {
+            for k in 0usize..3 {
+                let at = (y * 2 * w + x * 2) * 3 + k
+                out.push(u8.wrap((i32(px[at]) + i32(px[at + 3]) + i32(px[at + w * 3]) + i32(px[at + w * 3 + 3]) + 2) / 4))
+            }
+        }
+    }
+    return out
+}
+
 fn main() ! Error {
     _ = try enter()
-    let world = World { laid: lay(make(1)) }
+    let l = make(1)
+    let world = World { laid: lay(l, furnish(l, 1)) }
     let states = world.laid.palette.states.copy()
     // every shape once, whichever faces have it
     var numbers: List<u8> = []
-    var looks: List<List<Side>> = []
-    var first: List<i32> = []
+    var made: List<Model> = []
+    var known: Map<String, usize> = Map()
+    // for each state, which models each of its parts has to choose from
+    var looks: List<List<List<usize>>> = []
+    var parted: List<bool> = []
     var full: List<bool> = []
+    var lids: List<bool> = []
     var shapes = 0
     for s in states {
         let there = s != "minecraft:air" and not s.starts_with("minecraft:light")
         let real = if there { try shown(s) } else { String() }
-        let sides = if there { try sides_of(real) } else { [] }
-        first.push(shapes)
-        full.push(real.starts_with("minecraft:mushroom_stem"))
-        for side in sides {
-            for k in 0usize..4 {
-                let (x, y, z) = side.at[k]
-                for v in [x, y, z, side.uv[k].0, side.uv[k].1, 0.0, 0.0, 0.0] {
-                    float(mut numbers, v)
+        full.push(real.contains("mushroom"))
+        // the game leaves out the top of what's under a block whose underside is as big as it is
+        lids.push(real.contains("mushroom") or real.contains("portal_frame") or real.contains("piston"))
+        var layers: List<List<usize>> = []
+        let (all, has_parts) = if there { try applied(real) } else { ([], false) }
+        for choices in all {
+            var those: List<usize> = []
+            for part in choices {
+                let key = "{part}"
+                if not known.contains(key) {
+                    known.insert(key.copy(), made.len())
+                    let sides = try sides_of(part)
+                    for side in sides {
+                        for k in 0usize..4 {
+                            let (x, y, z) = side.at[k]
+                            for v in [x, y, z, side.uv[k].0, side.uv[k].1, 0.0, 0.0, 0.0] {
+                                float(mut numbers, v)
+                            }
+                        }
+                    }
+                    made.push(Model { first: shapes, hidden: sides.map(|side| side.hidden) })
+                    shapes += i32.wrap(u32.wrap(sides.len()))
                 }
+                those.push(known.get(key) ?? 0)
             }
-            shapes += 1
+            layers.push(those)
         }
-        looks.push(sides)
+        looks.push(layers)
+        parted.push(has_parts)
     }
     let atlas_start = numbers.len()
 
@@ -393,7 +504,9 @@ fn main() ! Error {
     g.picture(program, "Sampler0", 0, ATLAS, ATLAS, atlas)
     g.picture(program, "Sampler2", 1, 1, 1, [255, 255, 255, 255])
 
-    for v in try views(args()) {
+    let by_name = args().len() > 0 and args()[0] == "near"
+    var sheet_: List<List<u8>> = []
+    for v in if by_name { close_to(world, args()[1..].copy()) } else { try views(args()) } {
         let eye = v.y + 1.62
         let (bx, by, bz) = (i32.saturate(v.x.floor()), i32.saturate(eye.floor()), i32.saturate(v.z.floor()))
         numbers.truncate(atlas_start)
@@ -409,17 +522,22 @@ fn main() ! Error {
                         let (ox, oy, oz) = (i % 16, i / 256, i / 16 % 16)
                         let (x, y, z) = (sx * 16 + ox, sy * 16 + oy, sz * 16 + oz)
                         let what = world.at(x, y, z)
-                        for (k, side) in looks[what].enumerate() {
-                            if let (dx, dy, dz) = side.hidden {
-                                if full[world.at(x + whole(dx), y + whole(dy), z + whole(dz))] {
-                                    continue
+                        let seed = seed_at(x, y, z)
+                        for choices in looks[what] {
+                            let which = choices[pick(seed, parted[what], choices.len())]
+                            for (k, hidden) in made[which].hidden.enumerate() {
+                                if let (dx, dy, dz) = hidden {
+                                    let there = world.at(x + whole(dx), y + whole(dy), z + whole(dz))
+                                    if full[there] or (dy > 0.5 and lids[there]) {
+                                        continue
+                                    }
                                 }
+                                let at = u32.wrap(ox * 15 + 7) | u32.wrap(oy * 15 + 7) << 8 | u32.wrap(oz * 15 + 7) << 16
+                                for n in [at, 0xFFFFFFFFu32, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, u32.wrap(made[which].first) + u32.wrap(k), 0, 0] {
+                                    word(mut numbers, n)
+                                }
+                                count += 1
                             }
-                            let at = u32.wrap(ox * 15 + 7) | u32.wrap(oy * 15 + 7) << 8 | u32.wrap(oz * 15 + 7) << 16
-                            for n in [at, 0xFFFFFFFFu32, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, u32.wrap(first[what]) + u32.wrap(k), 0, 0] {
-                                word(mut numbers, n)
-                            }
-                            count += 1
                         }
                     }
                     if count > 0 {
@@ -427,6 +545,27 @@ fn main() ! Error {
                         most = most.max(count)
                     }
                 }
+            }
+        }
+        println("{v.name}: {sections.map(|s| s.4).sum()} faces")
+        if args().contains("count") {
+            var kinds: LinkedMap<String, (i32, i32)> = LinkedMap()
+            for z in bz - 112..bz + 112 {
+                for x in bx - 112..bx + 112 {
+                    for y in FLOOR_Y..FLOOR_Y + LAYERS - 1 {
+                        let what = world.at(x, y, z)
+                        let (name, _) = split(states[what].copy())
+                        let had = kinds.get(name) ?? (0, 0)
+                        var faces = 0usize
+                        for choices in looks[what] {
+                            faces += made[choices[pick(seed_at(x, y, z), parted[what], choices.len())]].hidden.len()
+                        }
+                        kinds.insert(name, (had.0 + 1, had.1 + i32.wrap(u32.wrap(faces))))
+                    }
+                }
+            }
+            for (name, (n, f)) in kinds {
+                println("  {f} {name} x{n}")
             }
         }
         g.numbers(program, "TerrainVertexBuffer", 2, numbers)
@@ -485,8 +624,29 @@ fn main() ! Error {
             g.draw(count * 6)
         }
         try g.check()
+        if by_name {
+            sheet_.push(halved(g.pixels()))
+            println("{v.name}: {(v.x * 10.0).floor() / 10.0} 64 {(v.z * 10.0).floor() / 10.0} {v.yaw.floor()} {v.pitch.floor()}")
+            continue
+        }
         let picture = Image.from_pixels(usize.wrap(ACROSS), usize.wrap(DOWN), Kind.Rgb, g.pixels())
         try picture.save("shots/view-{v.name}.png")
         println("shots/view-{v.name}.png")
+    }
+    if by_name {
+        // all of them on one, two to a row
+        let (w, h) = (usize.wrap(ACROSS / 2), usize.wrap(DOWN / 2))
+        let rows = (sheet_.len() + 1) / 2
+        var all = filled(w * 2 * h * rows * 3, 0u8)
+        for (i, px) in sheet_.enumerate() {
+            for y in 0usize..h {
+                let to = ((i / 2 * h + y) * w * 2 + i % 2 * w) * 3
+                for k in 0usize..w * 3 {
+                    all[to + k] = px[y * w * 3 + k]
+                }
+            }
+        }
+        try Image.from_pixels(w * 2, h * rows, Kind.Rgb, all).save("shots/near.png")
+        println("shots/near.png")
     }
 }

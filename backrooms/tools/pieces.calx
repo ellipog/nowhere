@@ -53,3 +53,13 @@ pub fn chair_at(x: i32, z: i32) -> bool {
 pub fn hole_at(x: i32, z: i32) -> bool {
     return pick(x, z, 59) % 2 == 0
 }
+
+/// Sets of furniture a piece comes in, besides none.
+pub const SETS: usize = 3
+/// Which of them a piece has, out of eight. 0 is none.
+const FURNISHED: [usize; 8] = [0, 0, 0, 1, 1, 2, 2, 3]
+
+/// The furniture of the piece at a place in the level: 0 for none, or its set from 1 on.
+pub fn set_at(x: i32, z: i32) -> usize {
+    return FURNISHED[usize(pick(x, z, 61) % 8)]
+}

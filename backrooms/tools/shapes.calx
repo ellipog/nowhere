@@ -1,0 +1,66 @@
+/// The parts block models are made of. A block is 16 along each side.
+module shapes
+
+import art.{TALL, WIDE}
+
+/// A model counts a texture as 16 wide and 16 tall.
+pub const ACROSS_UV: f64 = f64.nearest(WIDE) / 16.0
+pub const DOWN_UV: f64 = f64.nearest(TALL) / 16.0
+
+/// A face of a model: which side, its place in the texture in pixels, and which neighbour hides it.
+pub fn face(side: str, x0: f64, y0: f64, x1: f64, y1: f64, cull: str) -> String {
+    let hidden = if cull == "" { String() } else { ", \"cullface\": \"{cull}\"" }
+    return "\"{side}\": \{\"uv\": [{x0 / ACROSS_UV}, {y0 / DOWN_UV}, {x1 / ACROSS_UV}, {y1 / DOWN_UV}], \"texture\": \"#all\"{hidden}\}"
+}
+
+pub fn part(from: (f64, f64, f64), to: (f64, f64, f64), faces: List<String>) -> String {
+    return "\{\"from\": [{from.0}, {from.1}, {from.2}], \"to\": [{to.0}, {to.1}, {to.2}], \"faces\": \{{faces.join(", ")}\}\}"
+}
+
+pub fn model(parts: List<String>) -> String {
+    return "\{\"parent\": \"minecraft:block/block\", \"textures\": \{\"all\": \"backrooms:block/level\", \"particle\": \"backrooms:block/level\"\}, \"elements\": [\n{parts.join(",\n")}\n]\}\n"
+}
+
+pub const SIDES: [str; 6] = ["north", "south", "west", "east", "up", "down"]
+
+/// A whole block of one surface, by its square of the texture.
+pub fn cube(column: f64, row: f64) -> String {
+    let x = column * 512.0 + 16.0
+    let y = row * 512.0 + 16.0
+    var faces: List<String> = []
+    for s in SIDES {
+        faces.push(face(s, x, y, x + 480.0, y + 480.0, s))
+    }
+    return part((0.0, 0.0, 0.0), (16.0, 16.0, 16.0), faces)
+}
+
+pub const OUT: f64 = 0.36
+pub const SKIRT: f64 = 1.45
+
+/// Skirting along each side of a block of wall.
+pub fn skirting() -> List<String> {
+    let long = |s: str, cull: str| face(s, 1280.0, 512.0, 1536.0, 552.0, cull)
+    let top = |cull: str| face("up", 1280.0, 513.0, 1536.0, 518.0, cull)
+    let end = |s: str| face(s, 1280.0, 512.0, 1288.0, 552.0, "")
+    let far = 16.0 + OUT
+    return [
+        part((-OUT, 0.0, -OUT), (far, SKIRT, 0.0), [long("north", "north"), top("north"), end("west"), end("east")]),
+        part((-OUT, 0.0, 16.0), (far, SKIRT, far), [long("south", "south"), top("south"), end("west"), end("east")]),
+        part((-OUT, 0.0, -OUT), (0.0, SKIRT, far), [long("west", "west"), top("west"), end("north"), end("south")]),
+        part((16.0, 0.0, -OUT), (far, SKIRT, far), [long("east", "east"), top("east"), end("north"), end("south")]),
+    ]
+}
+
+/// A box with every side out of one place in the texture, turned about an axis if `turn` isn't empty.
+pub fn box(from: (f64, f64, f64), to: (f64, f64, f64), at: (f64, f64, f64, f64), turn: String) -> String {
+    var faces: List<String> = []
+    for s in SIDES {
+        faces.push(face(s, at.0, at.1, at.2, at.3, ""))
+    }
+    let more = if turn == "" { String() } else { ", \"rotation\": {turn}" }
+    return "\{\"from\": [{from.0}, {from.1}, {from.2}], \"to\": [{to.0}, {to.1}, {to.2}]{more}, \"faces\": \{{faces.join(", ")}\}\}"
+}
+
+pub fn turned(axis: str, angle: f64, x: f64, y: f64, z: f64) -> String {
+    return "\{\"origin\": [{x}, {y}, {z}], \"axis\": \"{axis}\", \"angle\": {angle}\}"
+}

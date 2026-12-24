@@ -29,6 +29,7 @@ layout(location = 3) in float shown;
 layout(location = 4) in vec3 level_place;
 layout(location = 5) in vec3 camera_place;
 layout(location = 6) flat in ivec2 level_base;
+layout(location = 7) in float level_lit;
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
@@ -69,7 +70,7 @@ void main() {
     vec2 ty = dFdy(uv);
     ivec2 corner;
     if (find_level(Sampler0, uv, corner)) {
-        fragColor = vec4(draw_level(Sampler0, corner, uv, level_place, level_base, camera_place, px, py, tx, ty, GameTime * 1200.0), 1.0);
+        fragColor = vec4(draw_level(Sampler0, corner, uv, level_place, level_base, camera_place, level_lit, px, py, tx, ty, GameTime * 1200.0), 1.0);
         return;
     }
 #endif

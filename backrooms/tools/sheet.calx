@@ -1,6 +1,7 @@
 /// Which block is where on the sheet.
 module sheet
 
+import furnish.{Furniture}
 import level.{D, FLICKER, FLOOR_Y, HEAD, HIGH, LIT, Level, NO_LAMP, OFF, W, WALL, filled}
 import models.{WAYS}
 
@@ -40,13 +41,14 @@ fn lies(x: i32, z: i32) -> str {
     return WAYS[usize.wrap((x * 7 + z * 3) % 4)]
 }
 
-/// The sheet's blocks, a layer at a time from the carpet up, north to south and west to east, and what each number stands for.
+/// The sheet's blocks, first without furniture and then with each set of it: a layer at a time from the carpet up, north to south
+/// and west to east. And what each number stands for.
 pub struct Sheet {
     pub palette: Palette
     pub cells: List<u8>
 }
 
-pub fn lay(l: Level) -> Sheet {
+pub fn lay(l: Level, sets: List<Furniture>) -> Sheet {
     var palette = Palette { states: [], when: [] }
     let air = palette.of(String("minecraft:air"))
     let tiles = palette.of(String("nowhere:ceiling"))
@@ -86,6 +88,14 @@ pub fn lay(l: Level) -> Sheet {
     }
     for c in l.chairs {
         cells[place(c.x, FLOOR_Y, c.z)] = palette.sometimes("nowhere:{if c.tipped { "tipped_chair" } else { "chair" }}[facing={c.facing}]", WITH_CHAIR, air)
+    }
+    let bare = cells.copy()
+    for set in sets {
+        var with = bare.copy()
+        for t in set.things {
+            with[place(t.x, FLOOR_Y + t.y, t.z)] = palette.of(t.state.copy())
+        }
+        cells.extend(with)
     }
     return Sheet { palette: palette, cells: cells }
 }

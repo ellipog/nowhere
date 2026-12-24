@@ -195,6 +195,14 @@ impl Gl {
         }
     }
 
+    /// The same with numbers that aren't whole.
+    pub fn floats(self, program: u32, name: String, slot: u32, bytes: List<u8>) {
+        unsafe {
+            self.texture(program, name, slot, TEXTURE_BUFFER)
+            self.at("glTexBuffer").to_fn<Three>()(TEXTURE_BUFFER, 0x8814, self.buffer(ARRAY, bytes))
+        }
+    }
+
     /// The order to draw corners in, in whole numbers of four bytes.
     pub fn order(self, bytes: List<u8>) {
         unsafe { _ = self.buffer(INDICES, bytes) }

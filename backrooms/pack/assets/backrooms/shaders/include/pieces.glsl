@@ -39,3 +39,11 @@ bool chair_at(ivec2 cell) {
 bool hole_at(ivec2 cell) {
     return pick(cell, 59u) % 2u == 0u;
 }
+
+const int FURNISHED[8] = int[8](0, 0, 0, 1, 1, 2, 2, 3);
+
+// Which set of furniture is in the piece a block is in, or 0 for none.
+int set_at(ivec2 cell) {
+    ivec2 piece = (cell + SIDE * 2000000) / SIDE - 2000000;
+    return FURNISHED[int(pick(piece, 61u) % 8u)];
+}

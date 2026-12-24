@@ -14,6 +14,12 @@ const STEPS: [u32; 8] = [6, 12, 6, 12, 6, 12, 4, 3]
 /// The wallpaper's bumps, of which only the green is read.
 const GREEN_ONLY: usize = 1
 
+/// The furniture's photographs are the rows from here on, and what's from that column on a little further up.
+const PHOTOS: usize = 2432
+const PHOTOS_TOO: (usize, usize) = (2464, 2000)
+/// How far apart theirs are.
+const PHOTO_STEP: u32 = 4
+
 /// The level's texture as a smaller PNG.
 pub fn squeeze(im: Image) -> List<u8> {
     let whole = im.to(Kind.Rgb)
@@ -34,6 +40,14 @@ pub fn squeeze(im: Image) -> List<u8> {
                 } else {
                     px[i] = u8.wrap(((u32(px[i]) + step / 2) / step * step).min(255))
                 }
+            }
+        }
+    }
+    for y in PHOTOS_TOO.1..whole.height() {
+        for x in if y < PHOTOS { PHOTOS_TOO.0 } else { 0 }..wide {
+            for c in 0..3usize {
+                let i = (y * wide + x) * 3 + c
+                px[i] = u8.wrap(((u32(px[i]) + PHOTO_STEP / 2) / PHOTO_STEP * PHOTO_STEP).min(255))
             }
         }
     }

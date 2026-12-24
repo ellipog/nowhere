@@ -164,7 +164,7 @@ pub fn age(x: i32, z: i32) -> f64 {
 
 // ---- what's inside them
 
-enum Kind {
+pub enum Kind {
     Rooms
     /// Few walls.
     Hall
@@ -178,13 +178,13 @@ enum Kind {
     First
 }
 
-struct Style {
-    kind: Kind
+pub struct Style {
+    pub kind: Kind
     /// How many of its lamps are out.
-    out: f64
+    pub out: f64
 }
 
-fn style(column: i32, row: i32) -> Style {
+pub fn style(column: i32, row: i32) -> Style {
     // R rooms, H a hall, D dense, P and Q pillars, E a corridor to the east, S one to the south, X both, F the first room.
     // A small letter is one where hardly a lamp works.
     let map: [str; 9] = [
@@ -259,7 +259,7 @@ fn inside(x: i32, z: i32) -> bool {
 }
 
 /// From one number to another, both included.
-fn between(r: mut Random, a: i32, b: i32) -> i32 {
+pub fn between(r: mut Random, a: i32, b: i32) -> i32 {
     return a + i32.wrap(r.below(u64.wrap(i64(b - a + 1))))
 }
 
@@ -566,6 +566,9 @@ pub fn make(seed: u64) -> Level {
     return level
 }
 
+/// Ways in and out in one piece, at most.
+const LANDINGS: usize = 6
+
 /// A wall one can come in through, and which way it faces.
 pub struct Landing {
     pub x: i32
@@ -643,6 +646,14 @@ impl Level {
             }
         }
         return out
+    }
+
+    /// The ones the plugin uses, a few of them.
+    pub fn ways_in(self, column: i32, row: i32) -> List<Landing> {
+        var all = self.landings(column, row)
+        all.sort_by_key(|w| i32.saturate(chance(w.x, w.z, 9) * 1.0e9))
+        all.truncate(LANDINGS)
+        return all
     }
 
     /// The level with one of its pieces drawn, if that came out well.

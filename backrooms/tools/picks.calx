@@ -1,0 +1,35 @@
+/// Which of a block's models the game draws at a place, where its blockstates file gives a few to choose from.
+module picks
+
+const MASK: i64 = 0xFFFFFFFFFFFF
+
+/// The seed the game has for a place.
+pub fn seed_at(x: i32, y: i32, z: i32) -> i64 {
+    let l = i64(i32.wrap(i64(x) * 3129871)) ^ i64(z) * 116129781 ^ i64(y)
+    return (l * l * 42317861 + l * 11) >> 16
+}
+
+/// The next of the game's random numbers, `bits` of it.
+fn next(s: mut i64, bits: u32) -> i32 {
+    s = (s * 0x5DEECE66D + 11) & MASK
+    return i32.wrap(s >> (48 - bits))
+}
+
+fn seeded(seed: i64) -> i64 {
+    return (seed ^ 0x5DEECE66D) & MASK
+}
+
+/// Which of `n` it takes. In a file with parts, `parts`, every part's choice begins from the same number.
+pub fn pick(seed: i64, parts: bool, n: usize) -> usize {
+    if n < 2 {
+        return 0
+    }
+    var s = seeded(seed)
+    if parts {
+        let high = i64(next(mut s, 32)) << 32
+        s = seeded(high + i64(next(mut s, 32)))
+    }
+    let many = i64.wrap(u64(n))
+    let r = i64(next(mut s, 31))
+    return usize.wrap(if many & (many - 1) == 0 { many * r >> 31 } else { r % many })
+}

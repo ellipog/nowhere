@@ -1,14 +1,14 @@
 {"variants": {
 "facing=south,lit=true": {"model": "minecraft:block/soul_campfire", "y": 0},
 "facing=south,lit=false,signal_fire=false": {"model": "minecraft:block/campfire_off", "y": 0},
-"facing=south,lit=false,signal_fire=true": {"model": "backrooms:block/chair_tipped", "y": 0, "x": 90},
+"facing=south,lit=false,signal_fire=true": [{"model": "backrooms:block/chair_tipped_0_0"}, {"model": "backrooms:block/chair_tipped_0_1"}, {"model": "backrooms:block/chair_tipped_0_2"}, {"model": "backrooms:block/chair_tipped_0_3"}, {"model": "backrooms:block/chair_tipped_0_4"}],
 "facing=west,lit=true": {"model": "minecraft:block/soul_campfire", "y": 90},
 "facing=west,lit=false,signal_fire=false": {"model": "minecraft:block/campfire_off", "y": 90},
-"facing=west,lit=false,signal_fire=true": {"model": "backrooms:block/chair_tipped", "y": 90, "x": 90},
+"facing=west,lit=false,signal_fire=true": [{"model": "backrooms:block/chair_tipped_0_0", "y": 90}, {"model": "backrooms:block/chair_tipped_0_1", "y": 90}, {"model": "backrooms:block/chair_tipped_0_2", "y": 90}, {"model": "backrooms:block/chair_tipped_0_3", "y": 90}, {"model": "backrooms:block/chair_tipped_0_4", "y": 90}],
 "facing=north,lit=true": {"model": "minecraft:block/soul_campfire", "y": 180},
 "facing=north,lit=false,signal_fire=false": {"model": "minecraft:block/campfire_off", "y": 180},
-"facing=north,lit=false,signal_fire=true": {"model": "backrooms:block/chair_tipped", "y": 180, "x": 90},
+"facing=north,lit=false,signal_fire=true": [{"model": "backrooms:block/chair_tipped_0_0", "y": 180}, {"model": "backrooms:block/chair_tipped_0_1", "y": 180}, {"model": "backrooms:block/chair_tipped_0_2", "y": 180}, {"model": "backrooms:block/chair_tipped_0_3", "y": 180}, {"model": "backrooms:block/chair_tipped_0_4", "y": 180}],
 "facing=east,lit=true": {"model": "minecraft:block/soul_campfire", "y": 270},
 "facing=east,lit=false,signal_fire=false": {"model": "minecraft:block/campfire_off", "y": 270},
-"facing=east,lit=false,signal_fire=true": {"model": "backrooms:block/chair_tipped", "y": 270, "x": 90}
+"facing=east,lit=false,signal_fire=true": [{"model": "backrooms:block/chair_tipped_0_0", "y": 270}, {"model": "backrooms:block/chair_tipped_0_1", "y": 270}, {"model": "backrooms:block/chair_tipped_0_2", "y": 270}, {"model": "backrooms:block/chair_tipped_0_3", "y": 270}, {"model": "backrooms:block/chair_tipped_0_4", "y": 270}]
 }}

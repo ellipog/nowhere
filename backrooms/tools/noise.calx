@@ -1,0 +1,56 @@
+/// Noise and curves to paint with.
+module noise
+
+pub fn clamp(x: f64) -> f64 {
+    return x.max(0.0).min(1.0)
+}
+
+pub fn smooth(a: f64, b: f64, x: f64) -> f64 {
+    let u = clamp((x - a) / (b - a))
+    return u * u * (3.0 - 2.0 * u)
+}
+
+pub fn mix(a: f64, b: f64, u: f64) -> f64 {
+    return a + (b - a) * u
+}
+
+pub fn int(x: f64) -> i32 {
+    return i32.saturate(x.floor())
+}
+
+pub fn hash(x: i32, y: i32, seed: i32) -> f64 {
+    var h = (u32.wrap(x) * 374761393) ^ (u32.wrap(y) * 668265263) ^ (u32.wrap(seed) * 2246822519)
+    h = (h ^ (h >> 13)) * 1274126177
+    h = (h ^ (h >> 15)) * 2654435761
+    return f64(h ^ (h >> 16)) / 4294967296.0
+}
+
+/// Smooth noise that repeats after `cells` in each direction.
+pub fn noise(x: f64, y: f64, cells_x: i32, cells_y: i32, seed: i32) -> f64 {
+    let ix = int(x)
+    let iy = int(y)
+    let u = smooth(0.0, 1.0, x - x.floor())
+    let v = smooth(0.0, 1.0, y - y.floor())
+    let x0 = ix.floor_mod(cells_x)
+    let x1 = (ix + 1).floor_mod(cells_x)
+    let y0 = iy.floor_mod(cells_y)
+    let y1 = (iy + 1).floor_mod(cells_y)
+    return mix(mix(hash(x0, y0, seed), hash(x1, y0, seed), u), mix(hash(x0, y1, seed), hash(x1, y1, seed), u), v)
+}
+
+/// `u` and `v` go from 0 to 1 over the picture.
+pub fn clouds(u: f64, v: f64, cells_x: i32, cells_y: i32, octaves: i32, seed: i32) -> f64 {
+    var sum = 0.0
+    var amp = 1.0
+    var all = 0.0
+    var cx = cells_x
+    var cy = cells_y
+    for o in 0..octaves {
+        sum += amp * noise(u * f64(cx), v * f64(cy), cx, cy, seed + o * 17)
+        all += amp
+        amp *= 0.55
+        cx *= 2
+        cy *= 2
+    }
+    return sum / all
+}

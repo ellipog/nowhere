@@ -32,6 +32,7 @@ layout(location = 3) out float shown;
 layout(location = 4) out vec3 level_place;
 layout(location = 5) out vec3 camera_place;
 layout(location = 6) flat out ivec2 level_base;
+layout(location = 7) out float level_lit;
 
 // Stains and such repeat after this many blocks, a whole number of pieces and of sections. The carpet is at GROUND.
 const int REPEAT = 240;
@@ -39,6 +40,16 @@ const int GROUND = 64;
 
 int byte_of(uint word, int n) {
     return int((word >> uint(8 * n)) & 255u);
+}
+
+// How much light a corner of the furniture gets, which is hidden in its place in the texture. Between a quarter and three of
+// a pixel there's one bit for which end of the picture it is, and six for the two corners at that end: those across have the
+// first three bits of each one's light, and those down the last three. See backrooms/tools/parts.calx.
+float hidden_light(vec2 pixel) {
+    ivec2 bits = ivec2((fract(pixel) - 0.25) * 256.0 + 0.5);
+    ivec2 end = bits >> 6;
+    float much = float(((bits.x >> (3 * end.y)) & 7) * 8 + ((bits.y >> (3 * end.x)) & 7)) / 63.0;
+    return much * much;
 }
 
 void main() {
@@ -71,4 +82,5 @@ void main() {
     level_base = ((ChunkPosition.xz + REPEAT * 200000) / REPEAT - 200000) * REPEAT;
     level_place = place + vec3(ChunkPosition - ivec3(level_base.x, GROUND, level_base.y));
     camera_place = eye;
+    level_lit = hidden_light(uv * vec2(TextureSize));
 }

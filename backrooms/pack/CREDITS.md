@@ -13,4 +13,4 @@ The sounds are cut from recordings on Freesound that are in the public domain (C
 | thuds | [Low Pitch Knocking 1](https://freesound.org/s/457742/) by Osiruswaltz |
 | camcorder | [Sony CCD-TR55E Video8 Camcorder](https://freesound.org/s/447887/) by StefanoPTesta |
 
-The carpet is made from [Carpet011](https://ambientcg.com/view?id=Carpet011) by ambientCG, also CC0. Everything else is drawn by the tools in this project.
+The carpet is made from [Carpet011](https://ambientcg.com/view?id=Carpet011) by ambientCG, also CC0. The furniture is made from the pictures in `backrooms/source/furniture`, which were made for this project. Everything else is drawn by its tools.

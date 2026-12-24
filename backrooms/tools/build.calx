@@ -1,16 +1,18 @@
 // Makes the resource pack's texture, models and block states, and the blocks and level the plugin builds in.
 //
 //   calx run --release build.calx             everything
-//   calx run --release build.calx -- models   all but the texture, which takes longest
+//   calx run --release build.calx -- models      all but the texture
+//   calx run --release build.calx -- furniture   all but the level's light, which takes longest and only changes with its walls
 
 import std.env.{args}
 import std.fs.{make_dir_all, read_text, write, write_text}
 import std.image.{Image, Kind}
 
-import art.{TALL, WIDE, atlas}
+import art.{Atlas, TALL, WIDE, atlas}
 import bake.{bake}
 import place.{enter}
-import level.{D, FLICKER, FLOOR_Y, Level, W, chance, draw, make}
+import furnish.{Furniture, furnish}
+import level.{D, FLICKER, FLOOR_Y, Level, W, draw, make}
 import models.{blocks, models}
 import pieces.{ACROSS, DOWN, SIDE}
 import sheet.{LAYERS, WITH_CHAIR, WITH_HOLE, lay}
@@ -21,12 +23,9 @@ const SEED: u64 = 1
 
 // ---- the level, for the plugin
 
-/// Ways in and out in one piece, at most.
-const LANDINGS: usize = 6
-
 /// Writes the blocks and the level where the plugin builds them in.
-fn plugin(l: Level) ! Error {
-    let laid = lay(l)
+fn plugin(l: Level, sets: List<Furniture>) ! Error {
+    let laid = lay(l, sets)
     var out = String()
     out.push_str("// Made by backrooms/tools/build.calx.\n\n/// Blocks across the sheet all the pieces are on, and down it.\npub const W: i32 = {W}\npub const D: i32 = {D}\n/// The carpet's own height.\npub const BOTTOM: i32 = {FLOOR_Y - 1}\npub const LAYERS: i32 = {LAYERS}\n\n")
     let all = blocks()
@@ -40,16 +39,14 @@ fn plugin(l: Level) ! Error {
     }
     let when = laid.palette.when.map(|w| "({w.0}, {w.1})")
     out.push_str("]\n\npub const WITH_CHAIR: u8 = {WITH_CHAIR}\npub const WITH_HOLE: u8 = {WITH_HOLE}\n\n/// When each of them is there, if that isn't always, and which is there otherwise.\npub const WHEN: [(u8, u8); {when.len()}] = [{when.join(", ")}]\n")
-    out.push_str("\n/// The sheet's blocks, a layer at a time from the carpet up, north to south and west to east.\npub const LEVEL: [u8; {laid.cells.len()}] = embed(\"level.bin\")\n")
+    out.push_str("\n/// The sheet's blocks, first without furniture and then with each set of it: a layer at a time from the carpet up, north to south and west to east.\npub const LEVEL: [u8; {laid.cells.len()}] = embed(\"level.bin\")\n")
     var ways: List<String> = []
     var first: List<String> = []
     var buzzing: List<String> = []
     for row in 0..DOWN {
         for column in 0..ACROSS {
             first.push("{ways.len()}")
-            var some_of = l.landings(column, row)
-            some_of.sort_by_key(|w| i32.saturate(chance(w.x, w.z, 9) * 1.0e9))
-            for w in some_of[..some_of.len().min(LANDINGS)] {
+            for w in l.ways_in(column, row) {
                 ways.push("({w.x - column * SIDE}, {w.z - row * SIDE}, {w.dx}, {w.dz})")
             }
             for z in 0..SIDE {
@@ -75,14 +72,24 @@ fn main() ! Error {
     _ = try enter()
     let l = make(SEED)
     try models()
-    try plugin(l)
+    let sets = furnish(l, SEED)
+    try plugin(l, sets)
     try write_text("{ROOT}/plan.txt", draw(l))
     if args().contains("models") {
         return
     }
-    let a = atlas(l, bake(l, 5), try Image.open("{SCAN}_Color.png"), try Image.open("{SCAN}_Displacement.png"))
     let dir = "{ROOT}/pack/assets/backrooms/textures/block"
     try make_dir_all(dir)
+    let a = if args().contains("furniture") {
+        var old = Atlas { pixels: (try Image.open("{dir}/level.png")).to(Kind.Rgba).pixels.copy() }
+        for _ in old.pixels.len()..WIDE * TALL * 4 {
+            old.pixels.push(255)
+        }
+        try old.furnish(sets)
+        old
+    } else {
+        try atlas(l, sets, bake(l, 5), try Image.open("{SCAN}_Color.png"), try Image.open("{SCAN}_Displacement.png"))
+    }
     let im = Image.from_pixels(WIDE, TALL, Kind.Rgba, a.pixels.copy())
     try im.save("{dir}/level.png")
 }

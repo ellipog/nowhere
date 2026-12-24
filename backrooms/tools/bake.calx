@@ -130,7 +130,6 @@ const REACH: i32 = 13
 const GRID_X: i32 = 3
 const GRID_Z: i32 = 5
 
-
 /// What comes straight from the lamps.
 fn direct(l: Level, s: Spot, r: mut Random) -> Light {
     var out = DARK

@@ -1,0 +1,772 @@
+/// Which furniture is where. Every piece of the level comes bare and in a few furnished sets, and pieces.calx says which of
+/// them a place in the level has.
+module furnish
+
+import std.random.{Random}
+import level.{D, HEAD, Kind, Level, OPEN, W, WALL, between, filled, style}
+import pieces.{ACROSS, DOWN, SETS, SIDE}
+
+/// A block in a set: where on the sheet, how far over the carpet, and what.
+pub struct Thing {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    pub state: String
+}
+
+/// All the pieces with one set of furniture.
+pub struct Furniture {
+    pub things: List<Thing>
+    /// What shade is under and around what stands in each block of the sheet, as the shader has it.
+    pub shades: List<u8>
+}
+
+// What casts the shade, in the lowest three bits. For what has its back to a wall, its facing is in the two over them.
+const NOTHING: u8 = 0
+/// Against a wall: filing cabinets, what's nearly as deep as its block, and what's half as deep.
+const SHALLOW: u8 = 1
+const WHOLE: u8 = 2
+const THIN: u8 = 6
+/// Round.
+const SMALL: u8 = 3
+const COOLER: u8 = 64
+const CARTON: u8 = 5
+const CARTONS: u8 = 13
+const CHAIR: u8 = 7
+/// Has legs.
+const DESK: u8 = 4
+/// A partition, with the sides it goes on to in the bits below.
+const PARTITION: u8 = 32
+
+const FACES: [str; 4] = ["north", "east", "south", "west"]
+const AHEAD: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+
+/// What a piece was used as.
+enum Use {
+    Office
+    Storage
+    Meeting
+    Booths
+    Waiting
+    Utility
+    /// Next to nothing.
+    Sparse
+}
+
+fn use_of(column: i32, row: i32, set: usize) -> Use {
+    let how = style(column, row)
+    if how.out > 0.9 {
+        return [Use.Utility, Use.Storage, Use.Sparse][set]
+    }
+    return match how.kind {
+        Kind.Rooms => [Use.Office, Use.Storage, Use.Meeting][set],
+        Kind.Hall => [Use.Booths, Use.Waiting, Use.Sparse][set],
+        Kind.Dense => [Use.Office, Use.Storage, Use.Utility][set],
+        Kind.Pillars(_) => [Use.Booths, Use.Waiting, Use.Storage][set],
+        Kind.Corridor(_, _) => [Use.Waiting, Use.Office, Use.Utility][set],
+        Kind.First => Use.Sparse,
+    }
+}
+
+/// One piece as it's furnished, by its own coordinates.
+struct Room {
+    cells: List<u8>
+    x: i32
+    z: i32
+    /// Places where nothing may stand: in front of doors and of ways in, and under holes.
+    keep: List<bool>
+    /// Places where something is, and those nobody can walk through.
+    used: List<bool>
+    solid: List<bool>
+    /// Blocks of wall that are taken.
+    hung: List<(i32, i32, i32)>
+    bars: List<(i32, i32)>
+    things: List<Thing>
+    shades: List<u8>
+}
+
+/// Where in a row along a wall something goes: the first place from the left, as one looks at the wall, and which way it faces.
+struct Spot {
+    x: i32
+    z: i32
+    face: usize
+}
+
+impl Spot {
+    /// The place this far to the right along the wall, and this far away from it.
+    fn at(self, right: i32, out: i32) -> (i32, i32) {
+        let (dx, dz) = AHEAD[self.face]
+        return (self.x + dz * right + dx * out, self.z - dx * right + dz * out)
+    }
+
+    fn facing(self) -> String {
+        return "[facing={FACES[self.face]}]"
+    }
+
+    /// The other way around.
+    fn back(self) -> String {
+        return "[facing={FACES[(self.face + 2) % 4]}]"
+    }
+}
+
+fn cell_of(x: i32, z: i32) -> usize {
+    return usize.wrap(z * SIDE + x)
+}
+
+fn any_facing(r: mut Random) -> String {
+    return "[facing={FACES[usize.wrap(between(mut r, 0, 3))]}]"
+}
+
+impl Room {
+    fn new(l: Level, column: i32, row: i32) -> Room {
+        let n = usize.wrap(SIDE * SIDE)
+        var room = Room { cells: l.cells.copy(), x: column * SIDE, z: row * SIDE, keep: filled(n, false), used: filled(n, false), solid: filled(n, false), hung: [], bars: [], things: [], shades: filled(n, NOTHING) }
+        for z in 0..SIDE {
+            for x in 0..SIDE {
+                if l.missing(room.x + x, room.z + z) {
+                    room.leave(x, z)
+                }
+                if room.get(x, z) == HEAD {
+                    for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        room.leave(x + dx, z + dz)
+                    }
+                }
+            }
+        }
+        for w in l.ways_in(column, row) {
+            let (x, z) = (w.x - room.x, w.z - room.z)
+            for y in 0..3 {
+                room.hung.push((x, z, y))
+            }
+            for i in 1..5 {
+                room.leave(x + w.dx * i, z + w.dz * i)
+                if i < 3 {
+                    room.leave(x + w.dx * i + w.dz, z + w.dz * i + w.dx)
+                    room.leave(x + w.dx * i - w.dz, z + w.dz * i - w.dx)
+                }
+            }
+        }
+        return room
+    }
+
+    fn get(self, x: i32, z: i32) -> u8 {
+        return self.cells[usize.wrap((self.z + z).floor_mod(D) * W + (self.x + x).floor_mod(W))]
+    }
+
+    fn leave(mut self, x: i32, z: i32) {
+        if x >= 0 and z >= 0 and x < SIDE and z < SIDE {
+            self.keep[cell_of(x, z)] = true
+        }
+    }
+
+    /// Whether something can stand here.
+    fn free(self, x: i32, z: i32) -> bool {
+        return x >= 1 and z >= 1 and x < SIDE - 1 and z < SIDE - 1 and self.get(x, z) == OPEN and not self.keep[cell_of(x, z)] and not self.used[cell_of(x, z)]
+    }
+
+    /// Whether one can still walk to everywhere if these are taken too.
+    fn passes(self, more: List<(i32, i32)>) -> bool {
+        var shut = self.solid.copy()
+        for (x, z) in more {
+            shut[cell_of(x, z)] = true
+        }
+        var open = 0
+        for z in 0..SIDE {
+            for x in 0..SIDE {
+                let wall = self.get(x, z) == WALL
+                open += if wall or shut[cell_of(x, z)] { 0 } else { 1 }
+                shut[cell_of(x, z)] = shut[cell_of(x, z)] or wall
+            }
+        }
+        var todo: List<(i32, i32)> = [(0, 0)]
+        shut[0] = true
+        while let (x, z) = todo.pop() {
+            open -= 1
+            for (dx, dz) in AHEAD {
+                let (nx, nz) = (x + dx, z + dz)
+                if nx >= 0 and nz >= 0 and nx < SIDE and nz < SIDE and not shut[cell_of(nx, nz)] {
+                    shut[cell_of(nx, nz)] = true
+                    todo.push((nx, nz))
+                }
+            }
+        }
+        return open == 0
+    }
+
+    fn put(mut self, at: (i32, i32), y: i32, state: String) {
+        self.things.push(Thing { x: self.x + at.0, y: y, z: self.z + at.1, state: "nowhere:{state}" })
+    }
+
+    /// Something on the floor.
+    fn stand(mut self, at: (i32, i32), state: String, solid: bool, shade: u8) {
+        self.put(at, 0, state)
+        self.used[cell_of(at.0, at.1)] = true
+        self.solid[cell_of(at.0, at.1)] = self.solid[cell_of(at.0, at.1)] or solid
+        self.shades[cell_of(at.0, at.1)] = shade
+    }
+
+    /// Everywhere a row this long can stand with its back to a wall, with nothing up to `clear` blocks in front of it.
+    fn walls(self, r: mut Random, long: i32, clear: i32) -> List<Spot> {
+        var out: List<Spot> = []
+        for face in 0usize..4 {
+            for z in 1..SIDE - 1 {
+                for x in 1..SIDE - 1 {
+                    let s = Spot { x: x, z: z, face: face }
+                    var good = true
+                    for i in 0..long {
+                        let (bx, bz) = s.at(i, -1)
+                        good = good and self.get(bx, bz) == WALL
+                        for k in 0..clear + 1 {
+                            let (cx, cz) = s.at(i, k)
+                            good = good and self.free(cx, cz)
+                        }
+                    }
+                    if good {
+                        out.push(s)
+                    }
+                }
+            }
+        }
+        r.shuffle(mut out)
+        return out
+    }
+
+    /// The first of them that leaves room to walk around it.
+    fn row(self, r: mut Random, long: i32, clear: i32) -> Spot? {
+        for s in self.walls(mut r, long, clear) {
+            var cells: List<(i32, i32)> = []
+            for i in 0..long {
+                cells.push(s.at(i, 0))
+            }
+            if self.passes(cells) {
+                return some(s)
+            }
+        }
+        return none
+    }
+
+    /// Somewhere with nothing in a rectangle this wide and deep, that can still be walked around.
+    fn space(self, r: mut Random, wide: i32, deep: i32) -> Spot? {
+        var all: List<Spot> = []
+        for face in 0usize..4 {
+            for z in 1..SIDE - 1 {
+                for x in 1..SIDE - 1 {
+                    let s = Spot { x: x, z: z, face: face }
+                    var good = true
+                    for k in 0..deep {
+                        for i in 0..wide {
+                            let (cx, cz) = s.at(i, k)
+                            good = good and self.free(cx, cz)
+                        }
+                    }
+                    if good {
+                        all.push(s)
+                    }
+                }
+            }
+        }
+        r.shuffle(mut all)
+        for s in all {
+            var cells: List<(i32, i32)> = []
+            for k in 0..deep {
+                for i in 0..wide {
+                    cells.push(s.at(i, k))
+                }
+            }
+            if self.passes(cells) {
+                return some(s)
+            }
+        }
+        return none
+    }
+
+    // ---- what goes together
+
+    /// Filing cabinets and cupboards in a row.
+    fn cabinets(mut self, r: mut Random) {
+        let long = between(mut r, 1, 4)
+        let s = self.row(mut r, long, 1) else return
+        for i in 0..long {
+            let face = u8.wrap(s.face) * 8
+            if r.chance(0.35) {
+                self.stand(s.at(i, 0), "cupboard{s.facing()}", true, THIN + face)
+                self.put(s.at(i, 0), 1, "cupboard_top{s.facing()}")
+            } else {
+                self.stand(s.at(i, 0), "cabinet{s.facing()}", true, SHALLOW + face)
+            }
+        }
+    }
+
+    fn shelves(mut self, r: mut Random) {
+        let long = between(mut r, 2, 5)
+        let s = self.row(mut r, long, 1) else return
+        for i in 0..long {
+            self.shelf(s.at(i, 0), s.face, r.chance(0.12))
+        }
+    }
+
+    fn shelf(mut self, at: (i32, i32), face: usize, gone: bool) {
+        if not gone {
+            self.stand(at, "shelf[facing={FACES[face]}]", true, THIN + u8.wrap(face) * 8)
+            self.put(at, 1, "shelf_top[facing={FACES[face]}]")
+        }
+    }
+
+    /// Two rows of shelves back to back, with room to walk on both sides.
+    fn aisle(mut self, r: mut Random) {
+        let long = between(mut r, 3, 5)
+        let s = self.space(mut r, long, 4) else return
+        for i in 0..long {
+            self.shelf(s.at(i, 1), (s.face + 2) % 4, r.chance(0.08))
+            self.shelf(s.at(i, 2), s.face, r.chance(0.08))
+        }
+    }
+
+    /// Cartons where two walls meet, and on the floor beside them.
+    fn corner(mut self, r: mut Random) {
+        for s in self.walls(mut r, 1, 0) {
+            let (lx, lz) = s.at(-1, 0)
+            if self.get(lx, lz) != WALL or not self.passes([s.at(0, 0)]) {
+                continue
+            }
+            self.stand(s.at(0, 0), "boxes{any_facing(mut r)}", true, CARTONS)
+            for (right, out) in [(1, 0), (0, 1), (1, 1)] {
+                let (x, z) = s.at(right, out)
+                if self.free(x, z) and r.chance(0.55) and self.passes([(x, z)]) {
+                    self.stand((x, z), String(if r.chance(0.35) { "open_carton" } else { "carton" }), true, CARTON)
+                }
+            }
+            return
+        }
+    }
+
+    /// What's on a desk.
+    fn top(mut self, r: mut Random, at: (i32, i32), facing: String) {
+        if r.chance(0.55) {
+            self.put(at, 1, "computer{if r.chance(0.12) { "_on" } else { "" }}{facing}")
+        } else if r.chance(0.6) {
+            self.put(at, 1, String(if r.chance(0.6) { "papers" } else { "phone" }))
+        }
+    }
+
+    fn chair(mut self, r: mut Random, at: (i32, i32), facing: String) {
+        if r.chance(0.85) {
+            self.stand(at, "office_chair{if r.chance(0.75) { facing.copy() } else { any_facing(mut r) }}", false, CHAIR)
+        }
+    }
+
+    /// A desk or two at a wall, whoever sits there with their back to the room.
+    fn desk(mut self, r: mut Random) {
+        let long = between(mut r, 1, 2)
+        let s = self.row(mut r, long, 1) else return
+        for i in 0..long {
+            self.stand(s.at(i, 0), "desk{s.facing()}", true, DESK)
+            self.top(mut r, s.at(i, 0), s.facing())
+            self.chair(mut r, s.at(i, 1), s.back())
+        }
+        let (x, z) = s.at(long, 0)
+        if self.free(x, z) and r.chance(0.5) {
+            self.stand((x, z), String("bin"), false, SMALL)
+        }
+    }
+
+    /// Desks back to back in the middle of a room, with a screen of cloth between them.
+    fn booths(mut self, r: mut Random) {
+        for long in [between(mut r, 3, 4), 2] {
+            if let s = self.space(mut r, long, 4) {
+                for i in 0..long {
+                    self.stand(s.at(i, 1), "booth{s.back()}", true, DESK)
+                    self.top(mut r, s.at(i, 1), s.back())
+                    self.chair(mut r, s.at(i, 0), s.facing())
+                    self.stand(s.at(i, 2), "booth{s.facing()}", true, DESK)
+                    self.top(mut r, s.at(i, 2), s.facing())
+                    self.chair(mut r, s.at(i, 3), s.back())
+                }
+                return
+            }
+        }
+    }
+
+    /// A big table and the chairs around it.
+    fn meeting(mut self, r: mut Random) {
+        for (wide, deep) in [(2, 4), (2, 3), (2, 2)] {
+            if let s = self.space(mut r, wide + 2, deep) {
+                for k in 0..deep {
+                    for i in 1..wide + 1 {
+                        self.stand(s.at(i, k), String("table"), true, DESK)
+                        if r.chance(0.3) {
+                            self.put(s.at(i, k), 1, String("papers"))
+                        }
+                    }
+                    self.chair(mut r, s.at(0, k), "[facing={FACES[(s.face + 1) % 4]}]")
+                    self.chair(mut r, s.at(wide + 1, k), "[facing={FACES[(s.face + 3) % 4]}]")
+                }
+                return
+            }
+        }
+    }
+
+    fn plain_chair(mut self, r: mut Random, at: (i32, i32), facing: String) {
+        if r.chance(0.88) {
+            let tipped = r.chance(0.06)
+            self.stand(at, if tipped { "tipped_chair{any_facing(mut r)}" } else { "chair{facing}" }, false, CHAIR)
+        }
+    }
+
+    /// Chairs along a wall.
+    fn waiting(mut self, r: mut Random) {
+        let long = between(mut r, 3, 6)
+        let s = self.row(mut r, long, 1) else return
+        for i in 0..long {
+            self.plain_chair(mut r, s.at(i, 0), s.facing())
+        }
+        let (x, z) = s.at(long, 0)
+        if self.free(x, z) {
+            self.stand((x, z), String("plant"), false, SMALL)
+        }
+    }
+
+    /// Rows of chairs that all look the same way.
+    fn chairs(mut self, r: mut Random) {
+        for (wide, rows) in [(5, 3), (4, 3), (4, 2), (3, 2)] {
+            if let s = self.space(mut r, wide, rows * 2) {
+                for k in 0..rows {
+                    for i in 0..wide {
+                        self.plain_chair(mut r, s.at(i, k * 2), s.facing())
+                    }
+                }
+                return
+            }
+        }
+    }
+
+    /// One thing at a wall, with its upper half if it has one.
+    fn alone(mut self, r: mut Random, name: str, top: str, shade: u8) {
+        if let s = self.row(mut r, 1, 1) {
+            self.stand(s.at(0, 0), "{name}{s.facing()}", true, shade + (if shade == WHOLE or shade == COOLER { u8.wrap(s.face) * 8 } else { 0 }))
+            if top != "" {
+                self.put(s.at(0, 0), 1, "{top}{s.facing()}")
+            }
+        }
+    }
+
+    /// Something small, in a corner if it's `aside` and there's one.
+    fn small(mut self, r: mut Random, name: str, aside: bool, shade: u8) {
+        if aside {
+            for s in self.walls(mut r, 1, 0) {
+                let (x, z) = s.at(-1, 0)
+                if self.get(x, z) == WALL {
+                    self.stand(s.at(0, 0), String(name), false, shade)
+                    return
+                }
+            }
+        }
+        if let s = self.space(mut r, 1, 1) {
+            self.stand(s.at(0, 0), String(name), false, shade)
+        }
+    }
+
+    /// A partition out into the room, that may turn at its end.
+    fn partition(mut self, r: mut Random) {
+        let long = between(mut r, 3, 5)
+        for face in [usize.wrap(between(mut r, 0, 3)), usize.wrap(between(mut r, 0, 3))] {
+            for _ in 0..60 {
+                let s = Spot { x: between(mut r, 2, SIDE - 3), z: between(mut r, 2, SIDE - 3), face: face }
+                var cells: List<(i32, i32)> = []
+                for i in 0..long {
+                    cells.push(s.at(0, i))
+                }
+                let turn = between(mut r, -1, 1)
+                for i in 1..3 {
+                    if turn != 0 {
+                        cells.push(s.at(turn * i, long - 1))
+                    }
+                }
+                var good = true
+                for (x, z) in cells {
+                    good = good and self.free(x, z)
+                    // not right beside something, or a corridor for nobody would be left
+                    for (dx, dz) in AHEAD {
+                        let (nx, nz) = (x + dx, z + dz)
+                        good = good and (self.get(nx, nz) != WALL or (nx, nz) == s.at(0, -1)) and (nx < 0 or nz < 0 or nx >= SIDE or nz >= SIDE or not self.used[cell_of(nx, nz)])
+                    }
+                }
+                if good and self.passes(cells) {
+                    for (x, z) in cells {
+                        self.used[cell_of(x, z)] = true
+                        self.solid[cell_of(x, z)] = true
+                        self.bars.push((x, z))
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    /// Puts the partitions there, each joined to the ones and to the walls beside it.
+    fn join(mut self) {
+        for (x, z) in self.bars.copy() {
+            var sides: List<String> = []
+            var bits = PARTITION
+            for (i, (dx, dz)) in AHEAD.enumerate() {
+                let on = self.bars.contains((x + dx, z + dz)) or self.get(x + dx, z + dz) == WALL
+                sides.push("{FACES[i]}={on}")
+                bits += if on { [1u8, 2, 4, 8][i] } else { 0 }
+            }
+            self.stand((x, z), "partition[{sides.join(",")}]", true, bits)
+            self.put((x, z), 1, "partition_top[{sides.join(",")}]")
+        }
+    }
+
+    // ---- what's on the walls
+
+    /// Whether a block of wall and what's in front of it are plain enough for something to hang there.
+    fn bare(self, s: Spot, right: i32, y: i32) -> bool {
+        let (x, z) = s.at(right, -1)
+        let (fx, fz) = s.at(right, 0)
+        let within = x >= 1 and z >= 1 and x < SIDE - 1 and z < SIDE - 1 and fx >= 1 and fz >= 1 and fx < SIDE - 1 and fz < SIDE - 1
+        return within and self.get(x, z) == WALL and self.get(fx, fz) == OPEN and not self.hung.contains((x, z, y))
+    }
+
+    fn hang(mut self, s: Spot, right: i32, y: i32, name: str) {
+        let (x, z) = s.at(right, -1)
+        self.hung.push((x, z, y))
+        self.put((x, z), y, "{name}{s.facing()}")
+    }
+
+    /// Everywhere something this wide can hang, at a height, with walls going on to both sides.
+    fn places(self, r: mut Random, long: i32, y: i32, reach: bool) -> List<Spot> {
+        var out: List<Spot> = []
+        for face in 0usize..4 {
+            for z in 1..SIDE - 1 {
+                for x in 1..SIDE - 1 {
+                    let s = Spot { x: x, z: z, face: face }
+                    var good = true
+                    for i in 0..long {
+                        good = good and self.bare(s, i, y) and not (reach and self.used[cell_of(s.at(i, 0).0, s.at(i, 0).1)])
+                    }
+                    for i in [-1, long] {
+                        let (wx, wz) = s.at(i, -1)
+                        good = good and self.get(wx, wz) == WALL
+                    }
+                    if good {
+                        out.push(s)
+                    }
+                }
+            }
+        }
+        r.shuffle(mut out)
+        return out
+    }
+
+    fn place(self, r: mut Random, long: i32, y: i32, reach: bool) -> Spot? {
+        var all = self.places(mut r, long, y, reach)
+        return all.pop()
+    }
+
+    fn on_wall(mut self, r: mut Random, name: str, y: i32, reach: bool) {
+        if let s = self.place(mut r, 1, y, reach) {
+            self.hang(s, 0, y, name)
+        }
+    }
+
+    fn whiteboard(mut self, r: mut Random) {
+        if let s = self.place(mut r, 2, 1, false) {
+            self.hang(s, 0, 1, "white_left")
+            self.hang(s, 1, 1, "white_right")
+        }
+    }
+
+    /// A door that doesn't open, at times with a sign over it. Nothing may stand in front of it.
+    fn door(mut self, r: mut Random, exit: f64) {
+        for s in self.places(mut r, 1, 0, true) {
+            if self.bare(s, 0, 1) and self.bare(s, 0, 2) {
+                self.hang(s, 0, 0, "door")
+                self.hang(s, 0, 1, "door_top")
+                if r.chance(exit) {
+                    self.hang(s, 0, 2, "exit")
+                }
+                for (right, out) in [(0, 0), (0, 1)] {
+                    let (x, z) = s.at(right, out)
+                    self.leave(x, z)
+                }
+                for right in [1, -1] {
+                    if self.bare(s, right, 1) and r.chance(0.5) {
+                        self.hang(s, right, 1, "switch")
+                        break
+                    }
+                }
+                return
+            }
+        }
+    }
+
+    /// A sign over one of the ways out of a room, which leads to the next.
+    fn sign(mut self, r: mut Random) {
+        var out: List<Spot> = []
+        for face in 0usize..4 {
+            for z in 2..SIDE - 2 {
+                for x in 2..SIDE - 2 {
+                    let s = Spot { x: x, z: z, face: face }
+                    let (hx, hz) = s.at(0, -1)
+                    if self.get(x, z) == OPEN and hx >= 1 and hz >= 1 and hx < SIDE - 1 and hz < SIDE - 1 and self.get(hx, hz) == HEAD and not self.hung.contains((hx, hz, 2)) {
+                        out.push(s)
+                    }
+                }
+            }
+        }
+        if let s = r.pick(out) {
+            self.hang(s, 0, 2, "exit")
+        }
+    }
+
+    // ---- rooms
+
+    fn furnish(mut self, use: Use, r: mut Random) {
+        match use {
+            Use.Office => {
+                self.door(mut r, 0.3)
+                self.door(mut r, 0.0)
+                for _ in 0..between(mut r, 4, 6) {
+                    self.desk(mut r)
+                }
+                for _ in 0..between(mut r, 1, 3) {
+                    self.cabinets(mut r)
+                }
+                self.alone(mut r, "copier", "", WHOLE)
+                if r.chance(0.5) {
+                    self.alone(mut r, "cooler", "", COOLER)
+                }
+                if r.chance(0.5) {
+                    self.partition(mut r)
+                }
+                self.small(mut r, "plant", true, SMALL)
+                self.small(mut r, "bin", true, SMALL)
+                self.small(mut r, "litter", false, NOTHING)
+                self.on_wall(mut r, "board", 1, false)
+                self.on_wall(mut r, "clock", 2, false)
+                self.on_wall(mut r, "extinguisher", 0, true)
+            },
+            Use.Storage => {
+                self.door(mut r, 0.0)
+                self.aisle(mut r)
+                for _ in 0..between(mut r, 3, 5) {
+                    self.shelves(mut r)
+                }
+                for _ in 0..between(mut r, 2, 4) {
+                    self.corner(mut r)
+                }
+                self.cabinets(mut r)
+                self.small(mut r, "carton", false, CARTON)
+                self.small(mut r, "open_carton", false, CARTON)
+                self.small(mut r, "more_litter", false, NOTHING)
+                self.on_wall(mut r, "fuse_box", 1, true)
+                self.on_wall(mut r, "extinguisher", 0, true)
+            },
+            Use.Meeting => {
+                self.door(mut r, 0.5)
+                self.meeting(mut r)
+                self.meeting(mut r)
+                self.whiteboard(mut r)
+                self.whiteboard(mut r)
+                self.alone(mut r, "cooler", "", COOLER)
+                self.cabinets(mut r)
+                self.waiting(mut r)
+                self.small(mut r, "plant", true, SMALL)
+                self.small(mut r, "plant", true, SMALL)
+                self.on_wall(mut r, "clock", 2, false)
+                self.sign(mut r)
+            },
+            Use.Booths => {
+                self.door(mut r, 1.0)
+                for _ in 0..between(mut r, 2, 4) {
+                    self.booths(mut r)
+                }
+                for _ in 0..between(mut r, 1, 3) {
+                    self.partition(mut r)
+                }
+                self.alone(mut r, "copier", "", WHOLE)
+                self.cabinets(mut r)
+                self.small(mut r, "bin", true, SMALL)
+                self.small(mut r, "litter", false, NOTHING)
+                self.small(mut r, "more_litter", false, NOTHING)
+                self.on_wall(mut r, "clock", 2, false)
+                self.on_wall(mut r, "board", 1, false)
+            },
+            Use.Waiting => {
+                self.door(mut r, 0.6)
+                self.alone(mut r, "vending", "vending_top", WHOLE)
+                self.waiting(mut r)
+                self.waiting(mut r)
+                self.chairs(mut r)
+                if r.chance(0.6) {
+                    self.waiting(mut r)
+                }
+                self.alone(mut r, "cooler", "", COOLER)
+                self.small(mut r, "plant", true, SMALL)
+                self.small(mut r, "bin", true, SMALL)
+                self.small(mut r, "litter", false, NOTHING)
+                self.on_wall(mut r, "clock", 2, false)
+                self.on_wall(mut r, "board", 1, false)
+                self.sign(mut r)
+            },
+            Use.Utility => {
+                self.door(mut r, 0.0)
+                self.shelves(mut r)
+                self.shelves(mut r)
+                for _ in 0..between(mut r, 2, 3) {
+                    self.corner(mut r)
+                }
+                self.on_wall(mut r, "fuse_box", 1, true)
+                self.on_wall(mut r, "fuse_box", 1, true)
+                self.small(mut r, "bucket", true, SMALL)
+                self.small(mut r, "wet_floor", false, SMALL)
+                self.small(mut r, "more_litter", false, NOTHING)
+                self.small(mut r, "carton", false, CARTON)
+                self.on_wall(mut r, "extinguisher", 0, true)
+            },
+            Use.Sparse => {
+                self.door(mut r, 0.5)
+                let one = between(mut r, 0, 3)
+                if one == 0 {
+                    self.desk(mut r)
+                } else if one == 1 {
+                    self.alone(mut r, "vending", "vending_top", WHOLE)
+                } else if one == 2 {
+                    self.corner(mut r)
+                } else {
+                    self.waiting(mut r)
+                }
+                if let s = self.space(mut r, 1, 1) {
+                    self.stand(s.at(0, 0), "office_chair{any_facing(mut r)}", false, CHAIR)
+                }
+                self.small(mut r, "litter", false, NOTHING)
+                self.on_wall(mut r, "clock", 2, false)
+            },
+        }
+        self.join()
+    }
+}
+
+/// Every set of furniture for the whole sheet.
+pub fn furnish(l: Level, seed: u64) -> List<Furniture> {
+    var out: List<Furniture> = []
+    for set in 0usize..SETS {
+        var all = Furniture { things: [], shades: filled(usize.wrap(W * D), NOTHING) }
+        for row in 0..DOWN {
+            for column in 0..ACROSS {
+                var r = Random.new(seed * 7919 + u64.wrap(i64(row * ACROSS + column)) * 10 + u64.wrap(i64.wrap(set)))
+                var room = Room.new(l, column, row)
+                room.furnish(use_of(column, row, set), mut r)
+                for z in 0..SIDE {
+                    for x in 0..SIDE {
+                        all.shades[usize.wrap((room.z + z) * W + room.x + x)] = room.shades[cell_of(x, z)]
+                    }
+                }
+                all.things.extend(room.things)
+            }
+        }
+        out.push(all)
+    }
+    return out
+}

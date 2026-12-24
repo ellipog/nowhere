@@ -1,0 +1,1391 @@
+/// The furniture itself, built after the photographs that are on it. Everything faces south with its back to the north. A
+/// block is 16 along each side, and what's taller than one is all in the lower one's model.
+///
+/// No two of a kind need look alike: most things are in layers, and each layer comes in a few variations that follow from a
+/// seed. The game picks one of each layer's by where the block is. Layers of the same thing have numbers of variations that
+/// don't divide by the same, or the game's picks would go together.
+module things
+
+import std.math.{PI, cos, sin}
+import dice.{Dice, dice}
+import noise.{hash, mix}
+import parts.{ALL, Look, Part, Thing, V, thing}
+
+/// The top of a desk, seen from the block over it.
+const DESK: f64 = -3.05
+
+/// Something that stands at a wall.
+fn standing() -> Thing {
+    return thing(some(0.0), 0.0)
+}
+
+/// Something in the open.
+fn loose() -> Thing {
+    return thing(none, 0.0)
+}
+
+fn on_desk() -> Thing {
+    return thing(none, DESK - 0.02)
+}
+
+/// Something on a wall whose face is at 16.
+fn hung() -> Thing {
+    return thing(some(16.0), 0.0)
+}
+
+fn cupboard() -> Thing {
+    var t = standing()
+    let f = t.facing("cupboard", 0.3, 0.0, 15.4)
+    let high = f.y_at(55.0)
+    t.soft((0.3, 0.0, 0.3), (15.7, high, 8.0), 0.1, "locker", [("south", "cupboard", ALL)])
+    t.raised(f, (81.0, 83.0, 376.0, 1229.0), 7.9, 8.28, 0.08, "locker")
+    t.raised(f, (380.0, 83.0, 675.0, 1229.0), 7.9, 8.28, 0.08, "locker")
+    // hinges, and the lips of the vents
+    for y in [180.0, 672.0, 1132.0] {
+        for x in [77.0, 677.0] {
+            t.round("y", (f.x_at(x), 0.0, 8.25), 0.13, f.y_at(y + 24.0), f.y_at(y - 24.0), 6, "locker")
+        }
+    }
+    for x in [189.0, 489.0] {
+        for y in [160.0, 177.0, 193.0, 210.0] {
+            t.turn("x", 28.0, (0.0, f.y_at(y), 8.28))
+            t.solid((f.x_at(x), f.y_at(y + 5.0), 8.2), (f.x_at(x + 78.0), f.y_at(y - 4.0), 8.42), "locker")
+            t.straight()
+        }
+    }
+    let c = [(397.0, 632.0, 446.0, 640.0), (397.0, 705.0, 446.0, 713.0), (397.0, 640.0, 421.0, 705.0), (440.0, 640.0, 446.0, 705.0)]
+    for px in c {
+        t.raised(f, px, 8.2, 8.42, 0.02, "chrome")
+    }
+    return t
+}
+
+fn copier() -> Thing {
+    var t = standing()
+    let f = t.facing("copier", 0.9, 0.0, 14.2)
+    // on wheels, behind the plinth
+    t.solid((f.x_at(80.0), 0.3, 2.2), (f.x_at(945.0), f.y_at(888.0), 12.4), "dark")
+    for x in [2.4, 13.6] {
+        for z in [3.4, 11.4] {
+            t.round("x", (x, 0.45, z), 0.45, x - 0.3, x + 0.3, 8, "dark")
+        }
+    }
+    t.solid((f.x_at(56.0), f.y_at(886.0), 1.0), (f.x_at(968.0), f.y_at(104.0), 12.6), "cream")
+    // the two drawers for paper, the door, and what's beside it
+    t.raised(f, (53.0, 704.0, 971.0, 888.0), 12.2, 13.0, 0.1, "cream")
+    t.raised(f, (53.0, 514.0, 971.0, 698.0), 12.2, 13.0, 0.1, "cream")
+    t.raised(f, (53.0, 107.0, 226.0, 508.0), 12.2, 12.9, 0.1, "cream")
+    t.raised(f, (799.0, 107.0, 971.0, 508.0), 12.2, 12.9, 0.1, "cream")
+    t.raised(f, (231.0, 107.0, 793.0, 508.0), 12.2, 13.1, 0.12, "cream")
+    for y in [571.0, 762.0] {
+        t.soft((f.x_at(236.0), f.y_at(y + 11.0), 12.9), (f.x_at(790.0), f.y_at(y - 11.0), 13.25), 0.08, "dark", [])
+    }
+    // the deck, with the glass under its lid and the keys in front
+    let top = f.y_at(54.0)
+    t.soft((0.7, f.y_at(103.0), 0.9), (15.3, top, 13.3), 0.16, "cream", [])
+    t.turn("x", 9.0, (0.0, top + 0.5, 10.0))
+    t.soft((0.9, top - 0.3, 9.7), (15.1, top + 0.45, 13.5), 0.12, "dark", [("up", "panel", ALL)])
+    t.straight()
+    t.solid((1.6, top, 1.6), (14.4, top + 0.12, 9.6), "dark")
+    t.soft((1.0, top + 0.14, 1.0), (15.0, top + 1.3, 9.5), 0.28, "cream", [])
+    t.soft((5.2, top + 0.35, 9.4), (10.8, top + 0.75, 9.75), 0.1, "dark", [])
+    for x in [2.4, 12.6] {
+        t.soft((x, top, 0.5), (x + 1.2, top + 1.0, 1.3), 0.1, "dark", [])
+    }
+    // where the copies come out, and one that nobody took
+    let y = f.y_at(330.0)
+    t.solid((14.9, y - 0.9, 3.2), (15.25, y + 1.8, 11.6), "dark")
+    t.turn("z", 17.0, (15.1, y - 0.6, 7.6))
+    t.soft((15.1, y - 0.7, 3.4), (19.4, y - 0.45, 11.4), 0.06, "cream", [])
+    t.soft((19.2, y - 0.6, 3.4), (19.5, y + 0.3, 11.4), 0.06, "cream", [])
+    t.made((15.5, y - 0.44, 4.9), (19.0, y - 0.32, 10.0), "crumpled", [("up", "paper", ALL)])
+    t.straight()
+    return t
+}
+
+fn cooler() -> Thing {
+    var t = standing()
+    let f = t.facing("cooler", 4.4, 0.35, 7.2)
+    for (x, z) in [(5.0, 1.4), (10.4, 1.4), (5.0, 7.0), (10.4, 7.0)] {
+        t.round("y", (x + 0.3, 0.0, z), 0.4, 0.0, 0.5, 8, "dark")
+    }
+    let top = f.y_at(146.0)
+    // the niche is a hole in its front, with the taps in it
+    t.solid((4.5, 0.35, 0.8), (11.5, top, 6.6), "white_plastic")
+    t.framed(f, (108.0, 148.0, 648.0, 1254.0), (236.0, 284.0, 519.0, 690.0), 6.5, 8.0, "white_plastic")
+    t.pane(f, (236.0, 284.0, 519.0, 640.0), 6.65)
+    for px in [(216.0, 263.0, 540.0, 284.0), (216.0, 690.0, 540.0, 714.0), (216.0, 284.0, 236.0, 690.0), (519.0, 284.0, 540.0, 690.0)] {
+        t.raised(f, px, 7.9, 8.18, 0.08, "white_plastic")
+    }
+    t.soft((f.x_at(238.0), f.y_at(690.0), 6.6), (f.x_at(518.0), f.y_at(642.0), 8.1), 0.08, "dark", [("south", "cooler", f.part((238.0, 642.0, 518.0, 690.0)))])
+    for (x, part) in [(316.0, (296.0, 360.0, 336.0, 402.0)), (440.0, (420.0, 360.0, 460.0, 402.0))] {
+        t.round("z", (f.x_at(x), f.y_at(410.0), 7.0), 0.24, 6.6, 7.3, 8, "white_plastic")
+        t.tapered("y", (f.x_at(x), 0.0, 7.3), 0.17, 0.24, f.y_at(445.0), f.y_at(400.0), 8, "white_plastic", "", ALL)
+        t.raised(f, part, 7.05, 7.6, 0.1, "white_plastic")
+    }
+    // its lid, and the bottle upside down in it
+    t.raised(f, (108.0, 102.0, 648.0, 146.0), 0.7, 8.1, 0.14, "white_plastic")
+    let (x, z, low) = (8.0, 4.4, f.y_at(102.0))
+    t.tapered("y", (x, 0.0, z), 2.0, 1.75, low, low + 0.4, 16, "white_plastic", "", ALL)
+    let b = t.facing("bottle", x - 3.3, low - 0.6, 6.6)
+    for (r, r2, bottom, end, left, right) in [
+        (0.58, 0.58, 1040.0, 890.0, 372.0, 494.0), (0.6, 3.05, 892.0, 812.0, 250.0, 610.0), (3.05, 3.3, 812.0, 780.0, 75.0, 790.0),
+        (3.3, 3.3, 780.0, 728.0, 58.0, 806.0), (3.12, 3.12, 728.0, 520.0, 76.0, 788.0), (3.3, 3.3, 520.0, 466.0, 58.0, 806.0),
+        (3.12, 3.12, 466.0, 232.0, 76.0, 788.0), (3.3, 3.3, 232.0, 168.0, 58.0, 806.0), (3.3, 2.9, 168.0, 122.0, 120.0, 744.0),
+        (2.9, 2.0, 122.0, 106.0, 260.0, 604.0),
+    ] {
+        t.tapered("y", (x, 0.0, z), r, r2, b.y_at(bottom), b.y_at(end), 16, "bottle", "bottle", b.part((left, end + 2.0, right, bottom - 2.0)))
+    }
+    // a tube of paper cups on its side
+    t.round("y", (12.05, 0.0, 4.4), 0.62, 7.6, 12.6, 10, "white_plastic")
+    for i in 0..3 {
+        t.tapered("y", (12.05, 0.0, 4.4), 0.38, 0.52, 6.3 + 0.3 * f64(i), 7.2 + 0.3 * f64(i), 10, "crumpled", "", ALL)
+    }
+    t.solid((11.4, 8.6, 4.1), (11.7, 9.2, 4.7), "white_plastic")
+    return t
+}
+
+fn vending() -> Thing {
+    var t = standing()
+    let f = t.facing("vending", 0.4, 0.6, 15.2)
+    for x in [1.6, 14.0] {
+        for z in [1.6, 11.4] {
+            t.round("y", (x + 0.2, 0.0, z), 0.3, 0.1, 0.8, 8, "chrome")
+            t.round("y", (x + 0.2, 0.0, z), 0.5, 0.0, 0.16, 8, "dark")
+        }
+    }
+    let top = f.y_at(101.0)
+    let (low, high) = (f.y_at(1241.0), f.y_at(283.0))
+    t.soft((0.4, low, 0.4), (15.6, top, 11.4), 0.12, "enamel", [])
+    // the door, with the window and the flap set back in it
+    t.framed(f, (80.0, 286.0, 556.0, 975.0), (133.0, 319.0, 522.0, 929.0), 11.3, 13.0, "enamel")
+    t.framed(f, (80.0, 975.0, 556.0, 1218.0), (147.0, 1006.0, 508.0, 1084.0), 11.3, 13.0, "enamel")
+    t.front(f.x_at(133.0), f.y_at(929.0), f.x_at(522.0), f.y_at(319.0), 12.4, "window", ALL)
+    t.turn("x", -14.0, (0.0, f.y_at(1006.0), 12.7))
+    t.pane(f, (147.0, 1006.0, 508.0, 1086.0), 12.7)
+    t.straight()
+    for px in [(128.0, 988.0, 527.0, 1006.0), (128.0, 1084.0, 527.0, 1106.0), (128.0, 1006.0, 147.0, 1084.0), (508.0, 1006.0, 527.0, 1084.0)] {
+        t.raised(f, px, 12.9, 13.22, 0.05, "chrome")
+    }
+    // the side with the coins
+    t.raised(f, (560.0, 286.0, 677.0, 1218.0), 11.3, 13.0, 0.08, "enamel")
+    t.raised(f, (571.0, 412.0, 656.0, 997.0), 12.9, 13.25, 0.08, "dark")
+    t.raised(f, (587.0, 587.0, 641.0, 651.0), 13.1, 13.6, 0.08, "dark")
+    t.raised(f, (621.0, 505.0, 641.0, 555.0), 13.1, 13.42, 0.05, "chrome")
+    t.raised(f, (80.0, 1220.0, 677.0, 1241.0), 11.3, 12.8, 0.05, "enamel")
+    // the sign over it
+    t.framed(f, (80.0, 101.0, 677.0, 281.0), (106.0, 128.0, 651.0, 257.0), 11.3, 13.3, "enamel")
+    t.front(f.x_at(106.0), f.y_at(257.0), f.x_at(651.0), f.y_at(128.0), 13.0, "brand", ALL)
+    t.shadow((0.4, high, 0.4), (15.6, top, 11.4))
+    return t
+}
+
+/// A desk with a screen of cloth along its back, to stand back to back with another.
+fn booth() -> Thing {
+    var t = loose()
+    t.soft((0.0, 12.0, 0.6), (16.0, 12.95, 14.6), 0.14, "beige", [])
+    t.solid((0.4, 11.4, 1.0), (15.6, 12.0, 1.8), "alu")
+    t.solid((0.4, 11.4, 13.2), (15.6, 12.0, 14.0), "alu")
+    t.soft((0.3, 4.2, 0.55), (15.7, 11.2, 0.85), 0.06, "alu", [])
+    // the screen, in two lengths of cloth with a bar between them
+    for (a, b) in [(11.0, 17.0), (17.4, 23.3)] {
+        t.soft((0.12, a, -0.1), (15.88, b, 0.5), 0.1, "fabric", [])
+    }
+    t.solid((0.0, 17.0, -0.1), (16.0, 17.4, 0.42), "alu")
+    t.soft((0.0, 23.3, -0.2), (16.0, 24.0, 0.66), 0.1, "alu", [])
+    for x in [0.0, 15.88] {
+        t.solid((x, 11.0, -0.1), (x + 0.12, 23.4, 0.56), "alu")
+    }
+    for x in [0.9, 15.1] {
+        t.soft((x - 0.35, 0.6, 5.9), (x + 0.35, 11.6, 8.1), 0.1, "alu", [])
+        t.soft((x - 0.4, 0.12, 0.8), (x + 0.4, 0.75, 13.8), 0.12, "alu", [])
+        for z in [1.5, 13.0] {
+            t.round("y", (x, 0.0, z), 0.36, 0.0, 0.2, 8, "dark")
+        }
+    }
+    return t
+}
+
+/// Tables that make a bigger one when they stand together.
+fn table() -> Thing {
+    var t = loose()
+    t.soft((0.03, 12.1, 0.03), (15.97, 12.95, 15.97), 0.13, "laminate", [])
+    // the ones next to it are in the way of the light too
+    for (x, z) in [(-16.0, 0.0), (16.0, 0.0), (0.0, -16.0), (0.0, 16.0)] {
+        t.shadow((x + 0.6, 12.2, z + 0.6), (x + 15.4, 12.9, z + 15.4))
+    }
+    t.solid((4.5, 11.7, 4.5), (11.5, 12.1, 11.5), "dark")
+    t.round("y", (8.0, 0.0, 8.0), 1.0, 1.0, 11.8, 12, "chrome")
+    t.tapered("y", (8.0, 0.0, 8.0), 1.7, 1.05, 0.75, 1.7, 12, "chrome", "", ALL)
+    for k in 0..4 {
+        t.turn("y", 45.0 + 90.0 * f64(k), (8.0, 0.0, 8.0))
+        t.turn("x", 5.0, (8.0, 1.2, 8.0))
+        t.soft((7.45, 0.55, 8.4), (8.55, 1.25, 14.2), 0.2, "chrome", [])
+        t.straight()
+        let a = (45.0 + 90.0 * f64(k)) * PI / 180.0
+        t.round("y", (8.0 + 5.7 * sin(a), 0.0, 8.0 + 5.7 * cos(a)), 0.42, 0.0, 0.4, 8, "dark")
+    }
+    return t
+}
+
+/// A chair to wait in: tube, with a cushion and a back. One that fell lies on its back.
+fn chair(tipped: bool) -> Thing {
+    var t = loose()
+    if tipped {
+        // over backwards, with its legs and its back both on the floor
+        t.lay("x", -86.0, (8.0, 0.0, 0.0), (0.0, -3.55, 15.4))
+    }
+    for x in [4.4, 11.6] {
+        // one tube, up the back leg and down the front one
+        t.rod((x, 0.2, 3.9), (x, 7.0, 4.7), 0.24, 8, "chrome")
+        t.rod((x, 6.9, 4.7), (x, 14.6, 3.3), 0.24, 8, "chrome")
+        t.rod((x, 6.9, 4.6), (x, 6.9, 11.2), 0.24, 8, "chrome")
+        t.rod((x, 7.0, 11.1), (x, 0.2, 12.0), 0.24, 8, "chrome")
+        t.rod((x, 2.6, 4.2), (x, 2.6, 11.7), 0.16, 6, "chrome")
+        for z in [3.9, 12.0] {
+            t.round("y", (x, 0.0, z), 0.32, 0.0, 0.5, 8, "dark")
+        }
+    }
+    t.rod((4.4, 6.75, 5.4), (11.6, 6.75, 5.4), 0.2, 6, "chrome")
+    t.rod((4.4, 6.75, 10.4), (11.6, 6.75, 10.4), 0.2, 6, "chrome")
+    t.solid((4.7, 6.95, 4.9), (11.3, 7.2, 11.6), "dark")
+    t.soft((4.2, 7.15, 4.8), (11.8, 8.3, 11.3), 0.45, "seat", [])
+    t.turn("x", 14.0, (8.0, 8.3, 11.0))
+    t.soft((4.2, 7.1, 10.4), (11.8, 8.3, 12.2), 0.45, "seat", [])
+    t.straight()
+    t.turn("x", -10.3, (8.0, 10.0, 4.1))
+    t.soft((4.0, 9.6, 4.2), (12.0, 14.9, 5.2), 0.4, "seat", [])
+    t.soft((4.3, 9.9, 3.85), (11.7, 14.6, 4.3), 0.1, "dark", [])
+    t.straight()
+    return t
+}
+
+fn wet_floor() -> Thing {
+    var t = loose()
+    let f = t.facing("sign", 4.0, 0.0, 8.0)
+    let high = f.y_at(53.0)
+    for turn in [0.0, 180.0] {
+        t.turn("y", turn, (8.0, 0.0, 8.0))
+        t.turn("x", -12.0, (8.0, 0.0, 11.4))
+        // it gets narrower towards the top, so it's in strips, and there's a hole in it for a hand
+        let half = |py: f64| 339.0 - (1196.0 - py) * 0.0846
+        let rows = [53.0, 100.0, 152.0, 230.0, 320.0, 430.0, 540.0, 650.0, 760.0, 870.0, 980.0, 1090.0, 1196.0]
+        for i in 0usize..rows.len() - 1 {
+            let (a, b) = (rows[i], rows[i + 1])
+            let wide = half(a) - 3.0
+            if i == 2 {
+                for (l, r) in [(416.0 - wide, 303.0), (529.0, 416.0 + wide)] {
+                    t.made((f.x_at(l), f.y_at(b), 11.0), (f.x_at(r), f.y_at(a), 11.3), "yellow", [("south", "sign", f.part((l, a, r, b)))])
+                }
+            } else {
+                t.made((f.x_at(416.0 - wide), f.y_at(b), 11.0), (f.x_at(416.0 + wide), f.y_at(a), 11.3), "yellow", [("south", "sign", f.part((416.0 - wide, a, 416.0 + wide, b)))])
+            }
+        }
+        // a rim all around
+        for way in [-1.0, 1.0] {
+            t.rod((f.x_at(416.0 + way * half(1190.0)), 0.12, 11.16), (f.x_at(416.0 + way * half(60.0)), high - 0.12, 11.16), 0.22, 8, "yellow")
+        }
+        t.rod((f.x_at(416.0 - half(60.0)), high - 0.12, 11.16), (f.x_at(416.0 + half(60.0)), high - 0.12, 11.16), 0.22, 8, "yellow")
+        t.straight()
+    }
+    // the hinge that holds the two together
+    t.round("x", (8.0, high - 0.35, 8.0), 0.3, 5.6, 10.4, 8, "yellow")
+    return t
+}
+
+fn bucket() -> Thing {
+    var t = loose()
+    // a tub with leaning sides
+    let (low, high) = (1.3, 8.0)
+    for (turn, wide, deep) in [(0.0, 3.6, 3.0), (180.0, 3.6, 3.0), (90.0, 3.0, 3.6), (270.0, 3.0, 3.6)] {
+        t.turn("y", turn, (8.0, 0.0, 8.0))
+        t.turn("x", 6.0, (8.0, low, 8.0 + deep))
+        t.solid((8.0 - wide - 0.62, low, 8.0 + deep - 0.2), (8.0 + wide + 0.62, high, 8.0 + deep), "yellow")
+        t.soft((8.0 - wide - 0.8, high - 0.3, 8.0 + deep - 0.3), (8.0 + wide + 0.8, high + 0.1, 8.0 + deep + 0.3), 0.12, "yellow", [])
+        t.straight()
+    }
+    t.solid((4.4, low, 5.0), (11.6, low + 0.3, 11.0), "yellow")
+    t.solid((4.2, 4.6, 4.8), (11.8, 4.7, 11.2), "dark")
+    for (x, z) in [(4.9, 5.4), (11.1, 5.4), (4.9, 10.6), (11.1, 10.6)] {
+        t.round("y", (x, 0.0, z), 0.18, 0.7, 1.4, 6, "chrome")
+        t.round("x", (x, 0.55, z), 0.55, x - 0.22, x + 0.22, 10, "dark")
+    }
+    // the wringer, with its lever
+    t.soft((3.9, 7.8, 4.7), (7.3, 11.4, 5.0), 0.08, "yellow", [])
+    t.soft((3.9, 7.8, 11.0), (7.3, 11.4, 11.3), 0.08, "yellow", [])
+    t.soft((3.9, 7.8, 4.7), (4.2, 11.4, 11.3), 0.08, "yellow", [])
+    t.turn("z", -12.0, (7.0, 7.8, 8.0))
+    t.soft((6.9, 7.2, 5.0), (7.2, 11.4, 11.0), 0.08, "yellow", [])
+    t.straight()
+    t.rod((5.6, 10.4, 11.4), (3.4, 16.2, 11.6), 0.24, 8, "chrome")
+    t.round("x", (3.4, 16.2, 11.6), 0.34, 2.4, 4.4, 8, "dark")
+    // the mop
+    t.rod((9.8, 5.6, 8.0), (13.0, 27.4, 6.4), 0.32, 8, "laminate")
+    t.rod((9.6, 4.4, 8.1), (9.9, 6.6, 7.95), 0.62, 8, "dark")
+    for k in 0..16 {
+        let a = 2.0 * PI * f64(k) / 16.0
+        let far = 0.9 + 0.7 * hash(k, 1, 21)
+        t.rod((9.6 + 0.45 * cos(a), 5.4, 8.1 + 0.45 * sin(a)), (9.4 + far * cos(a), 1.7 + 0.8 * hash(k, 2, 21), 8.1 + far * sin(a)), 0.22, 4, "crumpled")
+    }
+    return t
+}
+
+/// Half a panel of a partition, from the middle of its block to the north side.
+fn panel() -> Thing {
+    var t = loose()
+    let (a, b) = (7.3, 8.7)
+    // the other half, and the next one along
+    t.shadow((a, 1.6, 8.0), (b, 23.0, 16.0))
+    t.shadow((a, 1.6, -8.0), (b, 23.0, 0.0))
+    for (low, high) in [(1.7, 11.9), (12.3, 22.6)] {
+        t.solid((a, low, 0.0), (b, high, 8.0), "fabric")
+    }
+    t.solid((a, 11.9, 0.0), (b, 12.3, 8.0), "alu")
+    for (low, high) in [(0.5, 1.7), (22.6, 23.5)] {
+        t.solid((a - 0.12, low, 0.0), (b + 0.12, high, 8.0), "alu")
+    }
+    // where one panel ends and the next begins
+    t.band((a - 0.01, 1.7, 0.0), (b + 0.01, 22.6, 0.12), "alu")
+    return t
+}
+
+fn post() -> Thing {
+    var t = loose()
+    t.soft((7.0, 0.4, 7.0), (9.0, 23.7, 9.0), 0.2, "alu", [])
+    t.round("y", (8.0, 0.0, 8.0), 0.9, 0.0, 0.5, 10, "dark")
+    return t
+}
+
+fn door() -> Thing {
+    var t = hung()
+    let f = t.facing("door", 1.45, 0.25, 13.1)
+    let top = f.y_at(54.0)
+    t.solid((1.0, 0.1, 15.9), (15.0, top + 0.3, 16.04), "dark")
+    t.solid((1.45, 0.25, 15.9), (14.55, top, 16.1), "wood")
+    t.pane(f, (111.0, 54.0, 645.0, 1289.0), 16.12)
+    // the frame around it, and the strip under it
+    for x in [0.0, 14.7] {
+        t.soft((x, 0.0, 15.8), (x + 1.3, top + 0.25, 16.8), 0.14, "alu", [])
+    }
+    t.soft((0.0, top + 0.15, 15.8), (16.0, (top + 1.4).min(32.0), 16.8), 0.14, "alu", [])
+    t.soft((1.2, 0.0, 15.9), (14.8, 0.22, 17.0), 0.08, "alu", [])
+    // the plate it was kicked at, and the lock
+    t.raised(f, (121.0, 1164.0, 635.0, 1284.0), 16.0, 16.2, 0.03, "chrome")
+    t.raised(f, (583.0, 655.0, 620.0, 781.0), 16.0, 16.24, 0.04, "chrome")
+    let (x, y) = (f.x_at(601.0), f.y_at(690.0))
+    t.round("z", (x, y, 16.0), 0.36, 16.2, 16.45, 10, "chrome")
+    t.rod((x, y, 16.3), (x, y, 17.5), 0.2, 8, "chrome")
+    t.rod((x + 0.1, y, 17.4), (x - 2.6, y - 0.05, 17.4), 0.2, 8, "chrome")
+    t.rod((x - 2.55, y - 0.05, 17.45), (x - 2.75, y - 0.05, 16.9), 0.19, 8, "chrome")
+    for px in [170.0, 660.0, 1160.0] {
+        t.round("y", (1.38, 0.0, 16.4), 0.2, f.y_at(px + 40.0), f.y_at(px - 40.0), 8, "chrome")
+    }
+    return t
+}
+
+fn exit() -> Thing {
+    var t = hung()
+    let (x0, y0, x1, y1) = (1.7, 2.4, 14.3, 8.6)
+    t.soft((x0, y0, 15.9), (x1, y1, 17.4), 0.12, "alu", [])
+    for (a, b, c, d) in [(x0, y1 - 0.5, x1, y1), (x0, y0, x1, y0 + 0.5), (x0, y0, x0 + 0.5, y1), (x1 - 0.5, y0, x1, y1)] {
+        t.soft((a, b, 17.2), (c, d, 17.75), 0.07, "alu", [])
+    }
+    t.front(x0 + 0.45, y0 + 0.45, x1 - 0.45, y1 - 0.45, 17.45, "exit", ALL)
+    return t
+}
+
+/// A picture that has its frame in it, with the frame raised.
+fn board() -> Thing {
+    var t = hung()
+    let f = t.facing("board", 1.0, 3.0, 14.0)
+    t.solid((1.2, 3.2, 15.9), (14.8, f.y_at(43.0) - 0.2, 16.18), "wood")
+    t.pane(f, (105.0, 76.0, 1144.0, 757.0), 16.2)
+    for px in [(71.0, 43.0, 1177.0, 77.0), (71.0, 756.0, 1177.0, 790.0), (71.0, 43.0, 105.0, 790.0), (1143.0, 43.0, 1177.0, 790.0)] {
+        t.raised(f, px, 15.9, 16.55, 0.07, "wood")
+    }
+    // the corner of a note that came loose, and pins
+    for (px, py, stuff) in [(265.0, 165.0, "folder"), (496.0, 304.0, "leaf"), (701.0, 146.0, "enamel"), (985.0, 194.0, "yellow"), (841.0, 451.0, "leaf"), (281.0, 472.0, "folder"), (720.0, 418.0, "crumpled")] {
+        t.round("z", (f.x_at(px), f.y_at(py), 16.2), 0.09, 16.2, 16.45, 6, stuff)
+    }
+    return t
+}
+
+fn whiteboard(right: bool) -> Thing {
+    var t = hung()
+    let (x0, x1) = if right { (0.0, 13.8) } else { (2.2, 16.0) }
+    let part = if right { (0.5, 0.0, 1.0, 1.0) } else { (0.0, 0.0, 0.5, 1.0) }
+    t.shadow(if right { (-13.8, 1.6, 15.9) } else { (16.0, 1.6, 15.9) }, if right { (0.0, 15.4, 16.2) } else { (29.8, 15.4, 16.2) })
+    t.solid((x0, 1.7, 15.9), (x1, 15.3, 16.18), "alu")
+    t.front(x0, 1.6, x1, 15.4, 16.2, "white", part)
+    for y in [1.45, 15.0] {
+        t.soft((x0 - 0.05, y, 15.9), (x1 + 0.05, y + 0.5, 16.5), 0.06, "alu", [])
+    }
+    let end = if right { x1 - 0.4 } else { x0 - 0.1 }
+    t.soft((end, 1.45, 15.9), (end + 0.5, 15.5, 16.5), 0.06, "alu", [])
+    // the tray, with a pen or a sponge
+    t.soft((x0, 1.05, 15.9), (x1, 1.2, 17.4), 0.05, "alu", [])
+    t.soft((x0, 1.05, 17.25), (x1, 1.5, 17.45), 0.05, "alu", [])
+    if right {
+        t.rod((3.0, 1.38, 16.8), (5.6, 1.38, 16.9), 0.17, 8, "enamel")
+        t.rod((5.5, 1.38, 16.9), (6.1, 1.38, 16.93), 0.19, 8, "dark")
+        t.rod((7.4, 1.38, 17.0), (9.9, 1.38, 16.7), 0.17, 8, "folder")
+    } else {
+        t.soft((11.6, 1.2, 16.4), (14.2, 1.75, 17.2), 0.08, "dark", [])
+        t.soft((11.6, 1.7, 16.4), (14.2, 2.0, 17.2), 0.08, "seat", [])
+    }
+    return t
+}
+
+fn extinguisher() -> Thing {
+    var t = hung()
+    let c: V = (8.0, 0.0, 18.2)
+    let f = t.facing("extinguisher", 6.2, 6.2, 3.6)
+    for (r, r2, bottom, top, half) in [(1.8, 1.8, 1212.0, 1190.0, 262.0), (1.72, 1.72, 1190.0, 272.0, 254.0), (1.8, 1.8, 272.0, 240.0, 262.0), (1.76, 1.62, 240.0, 196.0, 240.0), (1.62, 1.2, 196.0, 158.0, 190.0), (1.2, 0.4, 158.0, 136.0, 90.0)] {
+        t.tapered("y", c, r, r2, f.y_at(bottom), f.y_at(top), 18, "red", "extinguisher", f.part((378.0 - half, top + 3.0, 378.0 + half, bottom - 3.0)))
+    }
+    // the valve, its two handles and the gauge
+    let top = f.y_at(136.0)
+    t.round("y", c, 0.45, top - 0.2, top + 0.9, 10, "chrome")
+    t.turn("z", 9.0, (7.4, top + 0.9, 18.2))
+    t.soft((7.2, top + 0.8, 17.95), (10.6, top + 1.02, 18.45), 0.06, "dark", [])
+    t.straight()
+    t.turn("z", -8.0, (7.4, top + 0.6, 18.2))
+    t.soft((7.2, top + 0.5, 17.95), (10.2, top + 0.7, 18.45), 0.06, "chrome", [])
+    t.straight()
+    t.round("z", (8.0, top + 0.45, 18.2), 0.34, 18.5, 18.85, 10, "chrome")
+    // the hose, down its side to the nozzle
+    for (p, q) in [((7.7, top + 0.5), (6.3, top + 0.4)), ((6.35, top + 0.45), (5.7, top - 0.6)), ((5.72, top - 0.5), (5.65, 9.2))] {
+        t.rod((p.0, p.1, 18.2), (q.0, q.1, 18.3), 0.2, 8, "dark")
+    }
+    t.tapered("y", (5.65, 0.0, 18.3), 0.42, 0.24, 7.4, 9.4, 10, "dark", "", ALL)
+    // what holds it on the wall
+    t.soft((7.2, 8.0, 15.9), (8.8, 12.6, 16.5), 0.08, "alu", [])
+    t.tub("y", c, 1.8, 1.8, 0.1, 11.4, 11.8, 18, "alu")
+    return t
+}
+
+fn fuse_box() -> Thing {
+    var t = hung()
+    let f = t.facing("fuse", 3.0, 0.8, 10.0)
+    t.soft((3.0, 0.8, 15.9), (13.0, f.y_at(42.0), 17.5), 0.08, "grey", [("south", "fuse", ALL)])
+    t.raised(f, (93.0, 95.0, 770.0, 1056.0), 17.3, 17.72, 0.07, "grey")
+    for py in [258.0, 893.0] {
+        t.round("y", (f.x_at(88.0), 0.0, 17.62), 0.14, f.y_at(py + 48.0), f.y_at(py - 48.0), 8, "grey")
+    }
+    t.round("z", (f.x_at(709.0), f.y_at(577.0), 17.6), 0.3, 17.7, 17.95, 12, "chrome")
+    // pipes up from it, held to the wall
+    let top = f.y_at(42.0)
+    for x in [4.9, 6.7, 10.6] {
+        t.round("y", (x, 0.0, 16.75), 0.58, top - 0.05, top + 0.7, 10, "alu")
+        t.round("y", (x, 0.0, 16.75), 0.4, top, 31.9, 10, "alu")
+        t.solid((x - 0.75, 23.0, 15.9), (x + 0.75, 23.5, 16.3), "alu")
+        t.round("y", (x, 0.0, 16.75), 0.47, 23.0, 23.5, 10, "alu")
+    }
+    return t
+}
+
+fn switch() -> Thing {
+    var t = hung()
+    let f = t.facing("switch", 7.05, 1.0, 1.9)
+    t.soft((7.05, 1.0, 15.9), (8.95, f.y_at(71.0), 16.22), 0.08, "beige", [("south", "switch", ALL)])
+    t.turn("x", 20.0, (8.0, f.y_at(620.0), 16.2))
+    t.raised(f, (381.0, 522.0, 450.0, 712.0), 15.9, 16.42, 0.05, "beige")
+    t.straight()
+    return t
+}
+
+/// A closed carton with tape over its flaps, brown or pale, with its labels wherever they ended up. `cut` is for those one
+/// can walk up to, whose edges are a little round.
+fn carton(t: mut Thing, luck: Dice, from: V, to: V, turn: f64, cut: bool) {
+    var d = luck
+    let at = ((from.0 + to.0) / 2.0, 0.0, (from.2 + to.2) / 2.0)
+    let pale = d.chance(0.24)
+    let (side, top, plain) = if pale { ("pale_card", "pale_top", "pale_kraft") } else { ("card", "card_top", "kraft") }
+    var looks: List<Look> = [("up", top, if d.chance(0.5) { ALL } else { (1.0, 0.0, 0.0, 1.0) })]
+    for s in ["south", "north", "west", "east"] {
+        if d.chance(if s == "south" { 0.7 } else { 0.45 }) {
+            looks.push((s, side, if d.chance(0.5) { ALL } else { (1.0, 0.0, 0.0, 1.0) }))
+        }
+    }
+    t.turn("y", turn, at)
+    if cut {
+        t.soft(from, to, 0.14, plain, looks)
+    } else {
+        t.made(from, to, plain, looks)
+    }
+    t.turn("y", -turn, at)
+}
+
+/// Where each binder's back is in their photograph, from one pixel to another.
+const SPINES: [(f64, f64); 10] = [(4.0, 138.0), (142.0, 281.0), (286.0, 396.0), (399.0, 511.0), (514.0, 626.0), (628.0, 741.0), (744.0, 854.0), (857.0, 967.0), (971.0, 1106.0), (1112.0, 1243.0)]
+/// How high a binder is.
+const BINDER: f64 = 5.04
+
+/// A binder with its back to the front. Gives how wide it is.
+fn binder(t: mut Thing, x: f64, y: f64, front: f64, which: i32) -> f64 {
+    let (a, b) = SPINES[usize.wrap(which)]
+    let wide = (b - a) * 0.0063
+    // its covers are the same as its back, where that's plain
+    let cover: Part = ((a + 16.0) / 1248.0, 0.83, (b - 16.0) / 1248.0, 0.985)
+    t.made((x, y, front - 4.7), (x + wide - 0.02, y + BINDER, front), "crumpled", [("south", "binders", (a / 1248.0, 0.0, b / 1248.0, 1.0)), ("west", "binders", cover), ("east", "binders", cover), ("north", "binders", cover)])
+    return wide
+}
+
+/// Binders next to each other from `x` on, the last of them maybe leaning on the rest. Gives where they end.
+fn binders(t: mut Thing, luck: Dice, x: f64, y: f64, front: f64, most: i32, end: f64) -> f64 {
+    var d = luck
+    var at = x
+    // a set of the same ones, or whatever there was
+    let set = if d.chance(0.45) { d.pick(10) } else { -1 }
+    for _ in 0..most {
+        if at > end - 0.9 {
+            break
+        }
+        at += if d.chance(0.07) { 0.8 } else { 0.0 }
+        at += binder(mut t, at, y, front - d.between(0.0, 0.3), if set >= 0 and d.chance(0.8) { set } else { d.pick(10) })
+    }
+    if end - at > 2.5 and d.chance(0.65) {
+        let lean = d.between(8.0, 20.0)
+        let foot = at + BINDER * sin(lean * PI / 180.0)
+        t.turn("z", lean, (foot, y, 0.0))
+        _ = binder(mut t, foot, y, front - 0.1, d.pick(10))
+        t.turn("z", -lean, (foot, y, 0.0))
+        at = foot + 1.0
+    }
+    return at
+}
+
+/// Folders and paper on top of each other, about this place. Gives how high they are.
+fn pile(t: mut Thing, luck: Dice, x: f64, y: f64, z: f64, most: i32) -> f64 {
+    var d = luck
+    var high = y
+    let whole = d.between(-9.0, 9.0)
+    for _ in 0..1 + d.pick(most) {
+        let turn = whole + d.between(-6.0, 6.0)
+        let thick = d.between(0.14, 0.6)
+        t.turn("y", turn, (x, 0.0, z))
+        let paper = d.chance(0.35)
+        t.made((x - 2.0, high, z - 2.8), (x + 2.0, high + thick, z + 2.8), if paper { "crumpled" } else { "folder" }, if paper { [("up", "paper", ALL)] } else { [] })
+        t.turn("y", -turn, (x, 0.0, z))
+        high += thick
+    }
+    if d.chance(0.35) {
+        t.sheet(x, high + 0.02, z, whole + d.between(-15.0, 15.0))
+    }
+    return high - y
+}
+
+/// The boards of a shelf, by how high what's on them stands.
+const BOARDS: [f64; 4] = [2.26, 10.06, 18.26, 26.06]
+
+fn shelf() -> Thing {
+    var t = standing()
+    // four posts of angled steel with holes in them, and a cross at the back
+    for (x, way) in [(0.1, 1.0), (15.9, -1.0)] {
+        for (z, to) in [(0.4, 1.0), (9.4, -1.0)] {
+            let (a, b) = (x.min(x + way * 0.75), x.max(x + way * 0.75))
+            let (c, e) = (z.min(z + to * 0.75), z.max(z + to * 0.75))
+            t.made((a, 0.0, z.min(z + to * 0.1)), (b, 30.0, z.max(z + to * 0.1)), "alu", [("south", "upright", ALL), ("north", "upright", ALL)])
+            t.made((x.min(x + way * 0.1), 0.0, c), (x.max(x + way * 0.1), 30.0, e), "alu", [("west", "upright", ALL), ("east", "upright", ALL)])
+            t.solid((a - 0.05, 0.0, c - 0.05), (b + 0.05, 0.12, e + 0.05), "dark")
+        }
+    }
+    t.rod((0.6, 2.0, 0.55), (15.4, 28.4, 0.55), 0.13, 4, "alu")
+    t.rod((15.4, 2.0, 0.55), (0.6, 28.4, 0.55), 0.13, 4, "alu")
+    for on in BOARDS {
+        // a sheet of steel folded down at its edges, with a bolt at each end
+        let y = on - 0.66
+        t.solid((0.2, y + 0.55, 0.5), (15.8, y + 0.65, 9.3), "alu")
+        t.solid((0.2, y - 0.35, 9.12), (15.8, y + 0.65, 9.32), "alu")
+        t.solid((0.2, y - 0.35, 0.5), (15.8, y + 0.55, 0.62), "alu")
+        for x in [0.55, 15.45] {
+            t.front(x - 0.16, y - 0.06, x + 0.16, y + 0.26, 9.45, "chrome", (0.2, 0.2, 0.4, 0.4))
+        }
+    }
+    return t
+}
+
+/// What's on one board of a shelf.
+fn stock(on_board: usize, seed: i32) -> Thing {
+    var t = standing()
+    let on = BOARDS[on_board]
+    let room = if on_board == 3 { 5.7 } else { 6.6 }
+    if seed == 0 {
+        // nothing
+        return t
+    }
+    t.shadow((0.2, on - 0.66, 0.5), (15.8, on - 0.01, 9.3))
+    if on_board < 3 {
+        t.shadow((0.2, on + room + 0.4, 0.5), (15.8, on + room + 1.3, 9.3))
+    }
+    var d = dice(40 + i32.wrap(u32.wrap(on_board)), seed)
+    // cartons are mostly at the bottom and the top
+    let (paper, box_) = [(0.12, 0.80), (0.56, 0.84), (0.46, 0.80), (0.16, 0.74)][on_board]
+    // some have next to nothing on them
+    let bare = if seed % 5 == 1 { 0.7 } else { 0.08 }
+    var x = 1.0 + d.between(0.0, 0.9)
+    while x < 13.4 {
+        let left = 15.0 - x
+        let what = d.roll()
+        if d.chance(bare) {
+            x += d.between(2.0, 5.0)
+        } else if what < paper and left > 3.0 {
+            x = binders(mut t, d.split(), x, on, d.between(7.6, 8.8), 3 + d.pick(9), 15.0)
+        } else if what < box_ and left > 3.4 {
+            let wide = d.between(3.4, 9.4).min(left)
+            let high = d.between(2.4, room - 0.3)
+            let deep = d.between(5.2, 7.6)
+            let z = d.between(1.0, 8.6 - deep)
+            carton(mut t, d.split(), (x, on, z), (x + wide, on + high, z + deep), d.between(-4.0, 4.0), false)
+            if room - high > 2.0 and d.chance(0.65) {
+                let (w, h) = (wide * d.between(0.5, 0.9), d.between(1.5, room - high - 0.2))
+                let from = x + d.between(0.0, wide - w)
+                carton(mut t, d.split(), (from, on + high, z + 0.5), (from + w, on + high + h, z + deep - 0.6), d.between(-12.0, 12.0), false)
+            }
+            x += wide
+        } else if what < 0.95 and left > 4.3 {
+            _ = pile(mut t, d.split(), x + 2.15, on, d.between(4.0, 5.4), 5)
+            x += 4.4
+        } else if left > 8.0 and on_board > 0 and on_board < 3 {
+            // a screen somebody kept
+            let f = t.facing("computer", x, on + 0.1, 7.6)
+            let top = f.y_at(23.0)
+            t.made((x, on + 0.1, 6.4), (x + 7.6, top, 8.2), "beige", [("south", "computer", ALL)])
+            t.made((x + 0.6, on + 0.3, 1.6), (x + 7.0, top - 0.5, 6.4), "beige", [])
+            x += 7.8
+        }
+        x += d.between(0.1, 1.4)
+    }
+    return t
+}
+
+/// One of the two filing cabinets in a block, with a drawer that isn't shut, or none.
+fn cabinet(right: bool, seed: i32) -> Thing {
+    var t = standing()
+    var d = dice(if right { 2 } else { 1 }, seed)
+    let (x, z) = if right { (8.2, 9.4) } else { (0.3, 9.6) }
+    // the other one
+    t.shadow(if right { (0.3, 0.0, 0.3) } else { (8.2, 0.0, 0.3) }, if right { (7.75, 15.1, 9.6) } else { (15.65, 15.1, 9.4) })
+    let f = t.facing("drawers", x, 0.0, 7.45)
+    t.soft((x, 0.0, 0.3), (x + 7.45, f.y_at(69.0), z), 0.1, "steel", [("south", "drawers", ALL)])
+    let open = if seed % 2 == 0 { -1 } else { d.pick(4) }
+    let far = d.between(0.8, 3.9)
+    for i in 0..4 {
+        let down = 280.6 * f64(i)
+        let out = if i == open { z + 0.3 + far } else { z + 0.3 }
+        let (top, bottom) = (108.0 + down, 372.0 + down)
+        t.raised(f, (100.0, top, 656.0, bottom), out - 0.3, out, 0.07, "steel")
+        // its handle
+        for px in [322.0, 429.0] {
+            t.solid((f.x_at(px), f.y_at(291.0 + down), out), (f.x_at(px + 7.0), f.y_at(278.0 + down), out + 0.42), "chrome")
+        }
+        t.solid((f.x_at(319.0), f.y_at(293.0 + down), out + 0.36), (f.x_at(438.0), f.y_at(276.0 + down), out + 0.56), "chrome")
+        if i == open {
+            // its sides and floor, and the folders in it
+            let (a, b, low, high) = (f.x_at(112.0), f.x_at(644.0), f.y_at(bottom - 14.0), f.y_at(top + 60.0))
+            t.solid((a, low, z), (a + 0.12, high, out - 0.3), "steel")
+            t.solid((b - 0.12, low, z), (b, high, out - 0.3), "steel")
+            t.solid((a, low, z), (b, low + 0.1, out - 0.3), "dark")
+            var at = z + 0.3
+            while at < out - 0.6 {
+                let lean = d.between(-2.0, 10.0)
+                t.turn("x", lean, (x, low, at))
+                t.solid((a + 0.3, low + 0.1, at), (b - d.between(0.25, 0.6), high + d.between(-0.4, 0.15), at + 0.16), if d.chance(0.3) { "crumpled" } else { "folder" })
+                t.straight()
+                at += d.between(0.32, 0.8)
+            }
+        }
+    }
+    return t
+}
+
+/// What somebody put down on something this high, between two places.
+fn left_there(what: i32, seed: i32, y: f64, x0: f64, x1: f64, z: f64) -> Thing {
+    var t = standing()
+    t.shadow((0.0, y - 1.0, 0.3), (16.0, y - 0.01, z + 4.0))
+    var d = dice(what, seed)
+    let (a, b) = (mix(x0, x1, 0.25), mix(x0, x1, 0.75))
+    match seed {
+        0 => {}
+        1 => {
+            _ = pile(mut t, d.split(), a, y, z, 4)
+        }
+        2 => {
+            carton(mut t, d.split(), (x0 + 1.0, y, z - 3.0), (x0 + 1.0 + d.between(5.0, 8.0), y + d.between(2.0, 4.0), z + 2.8), d.between(-9.0, 9.0), false)
+        }
+        3 => {
+            _ = binders(mut t, d.split(), x0 + 0.6, y, z + 2.4, 3 + d.pick(6), x1)
+        }
+        4 => {
+            _ = pile(mut t, d.split(), b, y, z, 3)
+            mug(mut t, a, z + 1.0, y, "beige", d.chance(0.4))
+        }
+        5 => {
+            carton(mut t, d.split(), (x1 - 7.2, y, z - 3.0), (x1 - 0.7, y + 3.0, z + 2.6), d.between(-6.0, 12.0), false)
+            _ = pile(mut t, d.split(), a - 0.4, y, z, 5)
+        }
+        _ => {
+            t.sheet(a, y + 0.02, z, d.between(-40.0, 40.0))
+            t.sheet(b, y + 0.03, z, d.between(-40.0, 40.0))
+        }
+    }
+    return t
+}
+
+fn boxes(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(4, seed)
+    let wide = d.between(10.0, 13.0)
+    let deep = d.between(9.0, 12.0)
+    let high = d.between(5.6, 9.0)
+    carton(mut t, d.split(), (8.0 - wide / 2.0, 0.0, 8.0 - deep / 2.0), (8.0 + wide / 2.0, high, 8.0 + deep / 2.0), d.between(-7.0, 7.0), true)
+    if seed % 3 == 2 {
+        // two next to each other
+        for x in [3.0, 8.4] {
+            let turn = d.between(-9.0, 9.0)
+            carton(mut t, d.split(), (x, high, 4.4), (x + d.between(4.0, 4.8), high + d.between(3.0, 6.0), 11.4), turn, true)
+        }
+        return t
+    }
+    var (w, p, y) = (wide, deep, high)
+    for _ in 0..1 + seed % 3 {
+        w *= d.between(0.66, 0.9)
+        p *= d.between(0.66, 0.9)
+        let h = d.between(3.2, 6.4)
+        let (x, z) = (8.0 + d.between(-1.0, 1.0), 8.0 + d.between(-1.0, 1.0))
+        carton(mut t, d.split(), (x - w / 2.0, y, z - p / 2.0), (x + w / 2.0, y + h, z + p / 2.0), d.between(-24.0, 24.0), true)
+        y += h
+    }
+    return t
+}
+
+fn one_carton(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(5, seed)
+    let (w, h, p) = (d.between(8.0, 12.4), d.between(4.4, 8.4), d.between(7.0, 9.8))
+    carton(mut t, d.split(), (8.0 - w / 2.0, 0.0, 8.0 - p / 2.0), (8.0 + w / 2.0, h, 8.0 + p / 2.0), d.between(-30.0, 30.0), true)
+    if seed % 3 == 1 {
+        _ = pile(mut t, d.split(), 8.0, h, 8.0, 3)
+    }
+    return t
+}
+
+fn open_carton(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(6, seed)
+    let high = d.between(5.4, 7.6)
+    let part: Part = if d.chance(0.5) { ALL } else { (1.0, 0.0, 0.0, 1.0) }
+    let sides: List<Look> = [("south", "card", part), ("east", "card", part), ("west", "kraft", ALL), ("north", "kraft", ALL)]
+    t.made((2.4, 0.0, 3.4), (13.6, high, 3.62), "kraft", sides)
+    t.made((2.4, 0.0, 12.48), (13.6, high, 12.7), "kraft", sides)
+    t.made((2.4, 0.0, 3.62), (2.62, high, 12.48), "kraft", sides)
+    t.made((13.38, 0.0, 3.62), (13.6, high, 12.48), "kraft", sides)
+    t.solid((2.6, 0.0, 3.6), (13.4, 0.3, 12.5), "kraft")
+    // what's in it: folders in a row, paper, binders, or things somebody threw in
+    let kind = seed % 4
+    if kind == 0 or kind == 3 {
+        var z = 4.1
+        let end = if kind == 0 { d.between(8.0, 12.0) } else { 5.8 }
+        while z < end {
+            let lean = d.between(-3.0, 9.0)
+            t.turn("x", lean, (0.0, 0.3, z))
+            t.solid((3.0, 0.3, z), (d.between(12.0, 13.0), high - d.between(0.3, 1.6), z + 0.3), if d.chance(0.3) { "crumpled" } else { "folder" })
+            t.straight()
+            z += d.between(0.45, 1.0)
+        }
+        if kind == 3 {
+            _ = pile(mut t, d.split(), 6.0, 0.3, 9.2, 5)
+        }
+    } else if kind == 1 {
+        for k in 0..6 {
+            t.crumpled(d.between(4.4, 11.6), 0.3 + 1.1 * f64(k / 3), d.between(5.2, 10.8), 1.4, seed * 10 + k)
+        }
+    } else {
+        _ = binders(mut t, d.split(), 3.0, 0.3, 11.9, 9, 13.2)
+    }
+    // its flaps, each as far down as it fell
+    for (axis, much, at, from, to) in [("x", 1.0, (8.0, high, 12.6), (2.4, high - 0.1, 12.6), (13.6, high + 0.1, 17.0)), ("x", -1.0, (8.0, high, 3.5), (2.4, high - 0.1, -0.9), (13.6, high + 0.1, 3.5)), ("z", -1.0, (13.5, high, 8.0), (13.5, high - 0.1, 3.6), (17.4, high + 0.1, 12.5)), ("z", 1.0, (2.5, high, 8.0), (-1.4, high - 0.1, 3.6), (2.5, high + 0.1, 12.5))] {
+        t.turn(axis, much * d.between(-20.0, 64.0), at)
+        t.solid(from, to, "kraft")
+        t.straight()
+    }
+    t.spin(d.between(-14.0, 14.0))
+    return t
+}
+
+/// The desk, with drawers somebody left open in some.
+fn desk(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(7, seed)
+    t.soft((0.0, 12.0, 0.8), (16.0, 12.95, 15.4), 0.16, "laminate", [])
+    t.solid((0.15, 11.6, 1.6), (15.85, 12.0, 15.0), "dark")
+    let f = t.facing("pedestal", 0.7, 0.45, 5.5)
+    t.soft((0.7, 0.45, 2.0), (6.2, f.y_at(90.0), 14.2), 0.07, "steel", [("south", "pedestal", ALL)])
+    for (i, (a, b)) in [(154.0, 406.0), (415.0, 667.0), (676.0, 1187.0)].enumerate() {
+        let open = seed > 0 and i == usize.wrap(seed - 1)
+        let out = if open { d.between(1.0, 2.6) } else { 0.0 }
+        t.raised(f, (109.0, a, 648.0, b), 14.0 + out, 14.45 + out, 0.07, "steel")
+        // the grip is a hole with a rim
+        for px in [(273.0, a + 56.0, 484.0, a + 68.0), (273.0, a + 113.0, 484.0, a + 123.0)] {
+            t.raised(f, px, 14.4 + out, 14.6 + out, 0.03, "dark")
+        }
+        if open {
+            let (l, r, low, high) = (f.x_at(125.0), f.x_at(632.0), f.y_at(b - 14.0), f.y_at(a + 40.0))
+            t.solid((l, low, 14.1), (l + 0.1, high, 14.0 + out), "steel")
+            t.solid((r - 0.1, low, 14.1), (r, high, 14.0 + out), "steel")
+            t.solid((l, low, 14.1), (r, low + 0.1, 14.0 + out), "dark")
+            t.solid((l + 0.4, low + 0.1, 14.3), (r - d.between(0.5, 2.0), mix(low, high, d.between(0.5, 0.9)), 14.0 + out * 0.8), if d.chance(0.5) { "folder" } else { "crumpled" })
+        }
+    }
+    for (x, z) in [(1.3, 2.8), (5.6, 2.8), (1.3, 13.4), (5.6, 13.4)] {
+        t.round("y", (x, 0.0, z), 0.32, 0.0, 0.5, 6, "dark")
+    }
+    // the other leg, a rail and the board along the back
+    t.soft((14.6, 0.35, 1.6), (15.5, 11.7, 14.6), 0.1, "laminate", [])
+    for z in [2.6, 13.6] {
+        t.round("y", (15.05, 0.0, z), 0.3, 0.0, 0.4, 6, "dark")
+    }
+    t.solid((6.2, 3.6, 1.8), (14.6, 11.7, 2.4), "laminate")
+    // where the cables go through
+    t.round("y", (13.2, 0.0, 3.0), 0.72, 12.5, 12.98, 10, "dark")
+    return t
+}
+
+/// The star of an office chair and its post, turned however it stopped.
+fn office_foot(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(8, seed)
+    let c: V = (8.0, 0.0, 8.0)
+    // the seat over it
+    t.shadow((3.8, 6.9, 4.2), (12.2, 8.6, 12.2))
+    let whole = d.between(0.0, 72.0)
+    for k in 0..5 {
+        let turn = 72.0 * f64(k) + whole
+        t.turn("y", turn, c)
+        t.turn("x", 9.0, (8.0, 2.0, 8.0))
+        t.soft((7.55, 1.35, 8.4), (8.45, 2.05, 14.0), 0.2, "dark", [])
+        t.straight()
+        // a wheel, that stands its own way
+        let a = turn * PI / 180.0
+        let (x, z) = (8.0 + 5.5 * sin(a), 8.0 + 5.5 * cos(a))
+        t.turn("y", d.between(0.0, 180.0), (x, 0.0, z))
+        t.round("x", (x, 0.5, z), 0.5, x - 0.5, x + 0.5, 8, "dark")
+        t.solid((x - 0.14, 0.45, z - 0.3), (x + 0.14, 1.4, z + 0.3), "dark")
+        t.straight()
+    }
+    t.tapered("y", c, 1.0, 0.8, 1.2, 2.5, 8, "dark", "", ALL)
+    t.round("y", c, 0.55, 2.5, 4.6, 8, "dark")
+    t.round("y", c, 0.34, 4.6, 6.6, 6, "chrome")
+    return t
+}
+
+/// The rest of it, turned some way of its own, and leaning back more or less.
+fn office_seat(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(9, seed)
+    // under the seat, with its lever
+    t.soft((6.4, 6.3, 5.6), (9.6, 7.0, 10.4), 0.2, "dark", [])
+    t.rod((9.4, 6.6, 9.2), (12.6, 6.3, 9.8), 0.16, 4, "dark")
+    // a shell with a cushion on it that rolls over at the front
+    t.soft((3.9, 6.9, 4.0), (12.1, 7.45, 12.3), 0.2, "dark", [])
+    t.soft((3.6, 7.35, 4.0), (12.4, 8.75, 11.4), 0.55, "seat", [])
+    t.turn("x", 20.0, (8.0, 8.75, 11.0))
+    t.soft((3.6, 7.4, 10.6), (12.4, 8.75, 12.7), 0.55, "seat", [])
+    t.straight()
+    // the bar up to the back, and the back in three parts that bend around who sat there
+    let back = d.between(-7.0, 2.0)
+    t.rod((8.0, 6.7, 5.8), (8.0, 7.0, 2.9), 0.36, 5, "dark")
+    t.turn("x", back - 8.0, (8.0, 7.0, 2.9))
+    t.soft((7.4, 6.8, 2.55), (8.6, 14.0, 3.05), 0.1, "dark", [])
+    t.straight()
+    t.turn("x", back, (8.0, 7.0, 2.9))
+    for (a, b, z, lean) in [(9.6, 12.6, 3.45, 4.0), (12.2, 15.6, 3.2, -8.0), (15.2, 18.4, 2.75, -17.0)] {
+        t.turn("x", lean, (8.0, a, z))
+        t.soft((4.0, a, z - 0.35), (12.0, b, z + 0.95), 0.42, "seat", [])
+        t.solid((4.4, a + 0.2, z - 0.55), (11.6, b - 0.2, z - 0.25), "dark")
+        t.turn("x", -lean, (8.0, a, z))
+    }
+    t.straight()
+    // its arms, if nobody took them off
+    if seed != 3 {
+        for (x, way) in [(3.0, 1.0), (13.0, -1.0)] {
+            t.rod((x + way * 1.6, 7.0, 7.6), (x, 7.3, 7.6), 0.3, 5, "dark")
+            t.rod((x, 7.1, 7.6), (x, 11.2, 7.2), 0.34, 5, "dark")
+            t.soft((x - 0.55, 11.1, 4.6), (x + 0.55, 11.8, 10.4), 0.24, "dark", [])
+        }
+    }
+    t.spin([0.0, 24.0, -31.0, 9.0, 58.0, -14.0, -70.0][usize.wrap(seed)])
+    return t
+}
+
+/// A chair, not quite where the last one was.
+fn chair_there(seed: i32) -> Thing {
+    var t = chair(false)
+    t.spin([0.0, 5.0, -7.0, 13.0, -16.0, 2.0, 24.0][usize.wrap(seed)])
+    return t
+}
+
+fn chair_over(seed: i32) -> Thing {
+    var t = chair(true)
+    t.spin([0.0, 17.0, -24.0, 38.0, -9.0][usize.wrap(seed)])
+    return t
+}
+
+/// The computer and its screen, which is turned a little its own way.
+fn computer(on: bool, seed: i32) -> Thing {
+    var t = on_desk()
+    let low = DESK
+    let (whole, swivel) = [(0.0, 0.0), (5.0, -16.0), (-4.0, 13.0)][usize.wrap(seed)]
+    t.lay("y", whole, (8.0, 0.0, 6.0), (0.0, 0.0, 0.0))
+    // the computer itself, flat under its screen
+    let f = t.facing("pc", 3.0, low + 0.15, 9.8)
+    let top = f.y_at(220.0)
+    t.soft((3.0, low + 0.15, 1.6), (12.8, top, 10.4), 0.1, "beige", [("south", "pc", ALL)])
+    for px in [(496.0, 257.0, 784.0, 329.0), (812.0, 257.0, 1219.0, 376.0)] {
+        t.raised(f, px, 10.3, 10.5, 0.05, "beige")
+    }
+    for px in [(839.0, 447.0, 885.0, 468.0), (944.0, 447.0, 971.0, 468.0), (703.0, 305.0, 742.0, 319.0)] {
+        t.raised(f, px, 10.3, 10.62, 0.05, "beige")
+    }
+    t.shadow((3.4, low, 2.0), (12.4, low + 0.15, 10.0))
+    // the foot the screen turns on
+    t.tapered("y", (7.9, 0.0, 6.4), 3.1, 2.8, top, top + 0.34, 14, "beige", "", ALL)
+    t.tapered("y", (7.9, 0.0, 6.4), 2.0, 2.6, top + 0.34, top + 0.8, 12, "beige", "", ALL)
+    let s = t.facing("computer", 3.8, top + 0.72, 8.2)
+    let (l, r, a, b) = (s.x_at(95.0), s.x_at(1152.0), s.y_at(808.0), s.y_at(23.0))
+    // its front with the glass set back in it, and the case that gets smaller towards the back
+    t.turn("y", swivel, (7.9, 0.0, 6.0))
+    t.turn("x", -3.0, (8.0, a, 7.0))
+    t.framed(s, (95.0, 23.0, 1152.0, 808.0), (205.0, 122.0, 1042.0, 686.0), 7.6, 9.3, "beige")
+    t.front(s.x_at(205.0), s.y_at(686.0), s.x_at(1042.0), s.y_at(122.0), 9.05, if on { "screen_on" } else { "screen" }, ALL)
+    t.raised(s, (976.0, 743.0, 1016.0, 777.0), 9.2, 9.45, 0.05, "beige")
+    t.soft((l + 0.1, a + 0.08, 5.6), (r - 0.1, b - 0.08, 7.9), 0.3, "beige", [])
+    t.soft((l + 0.5, a + 0.3, 4.2), (r - 0.5, b - 0.5, 6.0), 0.6, "beige", [])
+    t.soft((l + 1.2, a + 0.7, 1.9), (r - 1.2, b - 1.2, 4.6), 0.7, "beige", [])
+    for k in 0..9 {
+        // vents along its top
+        let x = l + 1.4 + 0.62 * f64(k)
+        t.flat(x, 6.0, x + 0.26, 7.4, b - 0.065, "dark")
+    }
+    t.straight()
+    return t
+}
+
+/// What's in front of the computer: the keyboard and the mouse where they were left, and some of what else people have there.
+fn keyboard(seed: i32) -> Thing {
+    var t = on_desk()
+    var d = dice(11, seed)
+    let low = DESK
+    t.shadow((3.0, low, 1.6), (12.8, low + 2.6, 10.4))
+    let (turn, aside) = ([3.0, -5.0, 9.0, 0.0, -2.0][usize.wrap(seed)], d.between(-0.6, 0.5))
+    t.turn("y", turn, (7.0, 0.0, 12.6))
+    t.turn("x", 5.0, (7.0, low, 14.3))
+    let k = t.laid("keys", 2.4 + aside, 11.1, 9.0)
+    t.soft((2.4 + aside, low + 0.02, 11.1), (11.4 + aside, low + 0.4, k.z_at(611.0)), 0.1, "beige", [("up", "keys", ALL)])
+    for px in [(99.0, 227.0, 152.0, 282.0), (199.0, 227.0, 403.0, 282.0), (423.0, 227.0, 626.0, 282.0), (647.0, 227.0, 850.0, 282.0), (869.0, 227.0, 1022.0, 282.0), (99.0, 329.0, 850.0, 582.0), (869.0, 329.0, 1022.0, 432.0), (869.0, 530.0, 1022.0, 582.0), (1042.0, 329.0, 1245.0, 582.0)] {
+        t.raised_up(k, px, low + 0.35, low + 0.56, 0.05, "beige")
+    }
+    t.straight()
+    let (x, z) = (13.3 + d.between(-0.3, 0.7), 12.8 + d.between(-1.2, 0.8))
+    t.turn("y", d.between(-28.0, 20.0), (x, 0.0, z))
+    t.soft((x - 0.5, low, z - 0.85), (x + 0.5, low + 0.5, z + 0.85), 0.2, "beige", [])
+    t.straight()
+    var was: V = (x, low + 0.08, z - 0.8)
+    for i in 1..5 {
+        let next: V = (13.4 + d.between(-0.4, 0.8), low + 0.08, mix(z - 0.8, 4.0, f64(i) / 4.0))
+        t.rod(was, next, 0.08, 4, "dark")
+        was = next
+    }
+    if seed == 1 or seed == 4 {
+        mug(mut t, 1.5, 10.8, low, "beige", seed == 1)
+    }
+    if seed >= 2 {
+        t.sheet(1.9, low + 0.02, 6.0, d.between(-20.0, 20.0))
+    }
+    if seed == 3 {
+        t.flat(13.4, 9.4, 14.8, 10.8, low + 0.03, "yellow")
+    }
+    return t
+}
+
+/// What was being worked on, in up to three places on a desk.
+fn papers(seed: i32) -> Thing {
+    var t = on_desk()
+    var d = dice(12, seed)
+    let low = DESK
+    let first = d.pick(3)
+    for i in 0..3 {
+        let x = [3.6, 8.2, 12.6][usize.wrap((first + i) % 3)]
+        let z = d.between(6.3, 8.4)
+        let what = d.roll()
+        if i == 0 and seed % 2 == 0 {
+            // a tray with a stack in it
+            t.turn("y", d.between(-8.0, 8.0), (x, 0.0, z))
+            t.solid((x - 2.15, low, z - 2.9), (x + 2.15, low + 0.12, z + 2.9), "dark")
+            for (from, to) in [((-2.15, -2.9), (-2.0, 2.9)), ((2.0, -2.9), (2.15, 2.9)), ((-2.0, -2.9), (2.0, -2.75))] {
+                t.solid((x + from.0, low, z + from.1), (x + to.0, low + 1.3, z + to.1), "dark")
+            }
+            t.made((x - 1.75, low + 0.12, z - 2.5), (x + 1.75, low + d.between(0.2, 1.1), z + 2.6), "crumpled", [("up", "paper", ALL)])
+            t.straight()
+        } else if what < 0.4 {
+            _ = pile(mut t, d.split(), x, low, z, 4)
+        } else {
+            for k in 0..1 + d.pick(3) {
+                t.sheet(x + d.between(-0.8, 0.8), low + 0.02 + 0.015 * f64(k + 3 * i), z + d.between(-1.0, 1.0), d.between(-40.0, 40.0))
+            }
+        }
+        // and something small behind it or in front of it
+        let small = d.roll()
+        if small < 0.24 {
+            pens(mut t, d.split(), x, 1.8)
+        } else if small < 0.42 {
+            mug(mut t, x + 0.6, 12.4, low, if d.chance(0.7) { "beige" } else { "enamel" }, d.chance(0.5))
+        } else if small < 0.58 {
+            // a stapler
+            t.turn("y", d.between(-60.0, 60.0), (x, 0.0, 12.4))
+            t.soft((x - 0.42, low, 11.2), (x + 0.42, low + 0.28, 13.6), 0.1, "dark", [])
+            t.turn("x", -5.0, (x, low + 0.4, 11.3))
+            t.solid((x - 0.3, low + 0.2, 11.3), (x + 0.3, low + 0.5, 12.3), "dark")
+            t.soft((x - 0.36, low + 0.34, 11.2), (x + 0.36, low + 0.78, 13.7), 0.14, "chrome", [])
+            t.straight()
+        } else if small < 0.70 {
+            t.turn("y", d.between(-20.0, 20.0), (x, 0.0, 12.6))
+            t.solid((x - 0.75, low, 11.8), (x + 0.75, low + 0.3, 13.3), "yellow")
+            t.straight()
+        }
+    }
+    return t
+}
+
+/// A cup with pens in it.
+fn pens(t: mut Thing, luck: Dice, x: f64, z: f64) {
+    var d = luck
+    let low = DESK
+    t.tub("y", (x, 0.0, z), 0.8, 0.85, 0.1, low, low + 2.0, 8, "dark")
+    for k in 0..3 + d.pick(3) {
+        let a = 1.3 * f64(k) + d.roll()
+        t.rod((x - 0.35 * cos(a), low + 0.2, z - 0.35 * sin(a)), (x + 0.72 * cos(a), low + d.between(2.5, 3.4), z + 0.72 * sin(a)), 0.1, 4, ["enamel", "yellow", "dark", "crumpled"][usize.wrap(d.pick(4))])
+    }
+}
+
+fn mug(t: mut Thing, x: f64, z: f64, y: f64, stuff: str, full: bool) {
+    t.tub("y", (x, 0.0, z), 0.82, 0.86, 0.12, y, y + 1.9, 10, stuff)
+    t.round("y", (x, 0.0, z), 0.8, y, if full { y + 1.45 } else { y + 0.2 }, 10, if full { "dark" } else { stuff })
+    for (a, b) in [((0.8, 1.55), (1.35, 1.4)), ((1.35, 1.42), (1.4, 0.7)), ((1.4, 0.72), (0.8, 0.45))] {
+        t.rod((x + a.0, y + a.1, z), (x + b.0, y + b.1, z), 0.13, 4, stuff)
+    }
+}
+
+fn phone(seed: i32) -> Thing {
+    var t = on_desk()
+    var d = dice(13, seed)
+    let low = DESK
+    t.lay("y", d.between(-12.0, 16.0), (6.0, 0.0, 7.0), (d.between(-0.8, 1.6), 0.0, d.between(-1.0, 1.4)))
+    let f = t.laid("phone", 3.4, 4.4, 5.0)
+    t.turn("x", 8.0, (6.0, low, 9.9))
+    let up = low + 0.75
+    t.soft((3.4, low - 0.1, 4.4), (8.4, up, f.z_at(900.0)), 0.14, "dark", [("up", "phone", ALL)])
+    // the receiver: two ends and the grip between them
+    for px in [(237.0, 137.0, 428.0, 345.0), (237.0, 660.0, 428.0, 864.0)] {
+        t.raised_up(f, px, up - 0.1, up + 0.62, 0.2, "dark")
+    }
+    t.raised_up(f, (254.0, 300.0, 407.0, 700.0), up + 0.2, up + 0.74, 0.18, "dark")
+    for row in 0..4 {
+        for column in 0..3 {
+            let (a, b) = (544.0 + 79.5 * f64(column), 458.0 + 71.6 * f64(row))
+            t.raised_up(f, (a, b, a + 59.0, b + 50.0), up - 0.05, up + 0.12, 0.04, "dark")
+        }
+    }
+    t.straight()
+    // its cord, in coils
+    var was: V = (3.9, low + 0.4, 5.6)
+    let far = d.between(1.0, 1.9)
+    for i in 1..17 {
+        let u = f64(i) / 16.0
+        let next: V = (3.8 - far * sin(u * PI) + if i % 2 == 0 { 0.13 } else { -0.13 }, low + 0.15 + 0.3 * (2.0 * u - 1.0) * (2.0 * u - 1.0) * (2.0 * u - 1.0) * (2.0 * u - 1.0), 5.6 + 3.9 * u)
+        t.rod(was, next, 0.13, 4, "dark")
+        was = next
+    }
+    // and what's next to it
+    t.lay("y", 0.0, (8.0, 0.0, 8.0), (0.0, 0.0, 0.0))
+    if seed != 2 {
+        t.sheet(12.4, low + 0.02, d.between(6.6, 9.0), d.between(-25.0, 25.0))
+    }
+    if seed % 2 == 0 {
+        mug(mut t, d.between(11.4, 13.2), 12.4, low, "beige", d.chance(0.6))
+    }
+    if seed == 1 {
+        pens(mut t, d.split(), 12.0, 3.0)
+    }
+    if seed == 3 {
+        _ = pile(mut t, d.split(), 12.4, low + 0.04, 6.6, 3)
+    }
+    return t
+}
+
+/// A bin, with as much in it as `seed` says, and what missed it.
+fn bin(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(14, seed)
+    let c: V = (8.0, 0.0, 8.0)
+    t.tub("y", c, 2.5, 3.3, 0.14, 0.1, 7.0, 12, "dark")
+    t.round("y", c, 2.5, 0.0, 0.3, 12, "dark")
+    t.tub("y", c, 3.42, 3.42, 0.2, 6.75, 7.1, 12, "dark")
+    let full = [5, 0, 8, 3, 6][usize.wrap(seed)]
+    for k in 0..full {
+        let a = 2.4 * f64(k) + d.roll()
+        let far = if k < 4 { 1.0 } else { 0.7 }
+        t.crumpled(8.0 + far * cos(a), 2.6 + 0.55 * f64(k), 8.0 + far * sin(a), 1.25, seed * 20 + k)
+    }
+    for k in 0..d.pick(4) {
+        let a = 2.0 * f64(k) + 6.0 * d.roll()
+        let far = d.between(4.6, 6.6)
+        t.crumpled(8.0 + far * cos(a), 0.0, 8.0 + far * sin(a), d.between(0.7, 0.95), seed * 20 + 10 + k)
+    }
+    return t
+}
+
+/// Paper on the floor.
+fn litter(more: bool, seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(if more { 16 } else { 15 }, seed)
+    for k in 0..(if more { 4 } else { 2 }) + d.pick(4) {
+        t.sheet(d.between(3.0, 13.0), 0.03 + 0.03 * f64(k), d.between(3.0, 13.0), d.between(0.0, 360.0))
+    }
+    for k in 0..d.pick(if more { 5 } else { 3 }) {
+        t.crumpled(d.between(2.0, 14.0), 0.0, d.between(2.0, 14.0), d.between(0.6, 0.95), 300 + seed * 10 + k)
+    }
+    if more and d.chance(0.6) {
+        _ = pile(mut t, d.split(), d.between(4.0, 12.0), 0.1, d.between(4.0, 12.0), 3)
+    }
+    return t
+}
+
+fn wet_there(seed: i32) -> Thing {
+    var t = wet_floor()
+    t.spin([4.0, -23.0, 41.0][usize.wrap(seed)])
+    return t
+}
+
+fn bucket_there(seed: i32) -> Thing {
+    var t = bucket()
+    t.spin([0.0, 27.0, -18.0, 171.0][usize.wrap(seed)])
+    return t
+}
+
+/// A fig nobody watered, that lost more or less of its leaves.
+fn plant(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(17, seed)
+    let c: V = (8.0, 0.0, 8.0)
+    t.tapered("y", c, 2.6, 3.5, 0.0, 6.0, 12, "pot", "", ALL)
+    t.tub("y", c, 3.8, 3.9, 0.35, 5.6, 6.9, 12, "pot")
+    t.round("y", c, 3.5, 6.0, 6.2, 10, "dark")
+    let tall = d.between(16.4, 20.4)
+    let lean = (d.between(-0.8, 0.8), d.between(-0.8, 0.8))
+    let bend: V = (8.0 + lean.0, 12.8, 8.0 + lean.1)
+    let tip: V = (8.0 - 0.6 * lean.0, tall, 8.0 - 0.8 * lean.1)
+    t.rod((8.0, 6.0, 8.0), bend, 0.26, 6, "wood")
+    t.rod(bend, tip, 0.2, 5, "wood")
+    // where leaves are: on the stem, and on two or three branches
+    var limbs: List<(V, V)> = [(bend, tip)]
+    for k in 0..2 + d.pick(2) {
+        let u = d.between(0.2, 0.9)
+        let from: V = (mix(8.0, bend.0, u), mix(6.0, bend.1, u) + 1.6, mix(8.0, bend.2, u))
+        let a = 2.3 * f64(k) + 2.0 * d.roll()
+        let far = d.between(1.6, 2.8)
+        let to: V = (from.0 + far * cos(a), from.1 + d.between(4.0, 6.4), from.2 + far * sin(a))
+        t.rod(from, to, 0.15, 4, "wood")
+        limbs.push((from, to))
+    }
+    for i in 0..[30, 38, 14, 26, 34][usize.wrap(seed)] {
+        let (from, to) = limbs[usize.wrap(i) % limbs.len()]
+        let u = d.between(0.25, 1.0)
+        let at: V = (mix(from.0, to.0, u), mix(from.1, to.1, u), mix(from.2, to.2, u))
+        let turn = 137.5 * f64(i) + 30.0 * d.roll()
+        let a = turn * PI / 180.0
+        let long = d.between(0.8, 2.0)
+        let end: V = (at.0 + long * sin(a), at.1 + 0.7 * d.roll(), at.2 + long * cos(a))
+        t.rod(at, end, 0.06, 3, "leaf")
+        // two squares on their corners, for its ends, and what's between them, each hanging more than the last
+        let size = d.between(1.5, 2.3)
+        t.turn("y", turn, end)
+        t.turn("x", d.between(12.0, 52.0), end)
+        t.turn("z", d.between(-18.0, 18.0), end)
+        let droop = d.between(10.0, 26.0)
+        var z = end.2
+        for (half, long_) in [(0.0, 0.52), (0.26, 0.42), (0.0, 0.0)] {
+            if half > 0.0 {
+                t.flat(end.0 - size * half, z - size * 0.06, end.0 + size * half, z + size * (long_ + 0.06), end.1, "leaf")
+            } else {
+                let m: V = (end.0, end.1, z + size * if long_ > 0.0 { 0.4 } else { 0.12 })
+                let k = size * 0.29
+                t.turn("y", 45.0, m)
+                t.flat(m.0 - k, m.2 - k, m.0 + k, m.2 + k, end.1, "leaf")
+                t.turn("y", -45.0, m)
+            }
+            z += size * long_
+            t.turn("x", droop, (end.0, end.1, z))
+        }
+        t.straight()
+    }
+    // and those that fell
+    for _ in 0..3 + d.pick(6) {
+        let (a, far) = (6.3 * d.roll(), d.between(3.6, 7.0))
+        let (x, z) = (8.0 + far * cos(a), 8.0 + far * sin(a))
+        t.turn("y", d.between(0.0, 360.0), (x, 0.0, z))
+        for (i, way) in [-0.5, 0.5].enumerate() {
+            t.turn("y", 45.0, (x, 0.0, z + way))
+            t.flat(x - 0.5, z + way - 0.5, x + 0.5, z + way + 0.5, 0.10 + 0.01 * f64.nearest(i), "leaf")
+            t.turn("y", -45.0, (x, 0.0, z + way))
+        }
+        t.flat(x - 0.42, z - 0.5, x + 0.42, z + 0.5, 0.12, "leaf")
+        t.straight()
+    }
+    return t
+}
+
+/// Notes pinned to the cloth over a desk.
+fn pinned(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(18, seed)
+    t.shadow((0.0, 11.0, -0.1), (16.0, 23.3, 0.5))
+    for k in 0..seed {
+        let (x, y) = (2.6 + (10.8 * (f64(k) + d.roll()) / f64(seed)), d.between(18.4, 21.6))
+        let paper = d.chance(0.7)
+        t.note(x, y, 0.53 + 0.02 * f64(k), d.between(-7.0, 7.0), if paper { d.between(1.9, 2.4) } else { 1.1 }, if paper { "paper" } else { "yellow" })
+        t.round("z", (x, y + if paper { 1.2 } else { 0.4 }, 0.5), 0.1, 0.5, 0.72, 6, ["red", "enamel", "yellow"][usize.wrap(d.pick(3))])
+    }
+    return t
+}
+
+/// More notes on the board on the wall.
+fn posted(seed: i32) -> Thing {
+    var t = hung()
+    var d = dice(19, seed)
+    for k in 0..seed {
+        let (x, y) = (d.between(3.0, 13.0), d.between(5.0, 10.4))
+        let paper = d.chance(0.65)
+        t.note(x, y, 16.24 + 0.02 * f64(k), d.between(-9.0, 9.0), if paper { d.between(1.8, 2.6) } else { 1.2 }, if paper { "paper" } else { "yellow" })
+        t.round("z", (x, y + if paper { 1.2 } else { 0.4 }, 16.2), 0.1, 16.2, 16.5, 6, ["red", "enamel", "yellow"][usize.wrap(d.pick(3))])
+    }
+    return t
+}
+
+/// A sheet taped to a door or to a machine, on some.
+fn taped(x: f64, y: f64, z: f64, on_wall: bool, seed: i32) -> Thing {
+    var t = if on_wall { hung() } else { standing() }
+    if seed == 2 {
+        t.note(x, y, z, -4.0, 2.6, "paper")
+        for way in [-1.0, 1.0] {
+            t.note(x + way * 1.1, y + 1.7 - way * 0.08, z + 0.02, 40.0 * way, 0.5, "folder")
+        }
+    }
+    return t
+}
+
+/// Its hands, that stopped whenever they did.
+fn hands(seed: i32) -> Thing {
+    var t = hung()
+    var d = dice(20, seed)
+    let f = t.facing("clock", 4.6, 1.6, 6.8)
+    let middle: V = (f.x_at(512.0), f.y_at(512.0), 16.5)
+    t.round("z", middle, 0.17, 16.35, 16.62, 8, "dark")
+    let hour = d.between(0.0, 12.0)
+    for (turn, long, thick) in [(hour / 12.0, 1.42, 0.085), (hour - hour.floor(), 2.25, 0.07)] {
+        let a = 2.0 * PI * turn
+        t.rod((middle.0 - 0.45 * sin(a), middle.1 - 0.45 * cos(a), 16.5), (middle.0 + long * sin(a), middle.1 + long * cos(a), 16.5), thick, 4, "dark")
+    }
+    return t
+}
+
+fn clock() -> Thing {
+    var t = hung()
+    let f = t.facing("clock", 4.6, 1.6, 6.8)
+    let (x, y) = (8.0, 5.0)
+    // the face in strips, whose ends are all behind the rim
+    let rows = [0.0, 189.0, 268.0, 328.0, 379.0, 424.0]
+    for i in 0usize..5 {
+        let (near, far) = (rows[i], rows[i + 1])
+        let half = (458.0 * 458.0 - far * far).sqrt()
+        t.pane(f, (512.0 - half, 512.0 - far, 512.0 + half, 512.0 - near), 16.35)
+        t.pane(f, (512.0 - half, 512.0 + near, 512.0 + half, 512.0 + far), 16.35)
+    }
+    t.tub("z", (x, y, 16.0), 3.42, 3.36, 0.34, 16.0, 16.85, 20, "dark")
+    return t
+}
+
+/// A paper cup on top of the cooler, or on the floor by it.
+fn cup(seed: i32) -> Thing {
+    var t = standing()
+    if seed > 0 {
+        let (x, y, z) = if seed == 1 { (11.0, 14.95, 6.9) } else { (13.4, 0.0, 8.6) }
+        t.shadow((4.4, 0.0, 0.7), (11.6, 14.9, 8.1))
+        t.tub("y", (x, 0.0, z), 0.42, 0.6, 0.06, y, y + 1.3, 8, "crumpled")
+        t.round("y", (x, 0.0, z), 0.42, y, y + 0.1, 8, "crumpled")
+    }
+    return t
+}
+
+/// How a thing is made: how many variations a layer of it has, and what makes one.
+pub type Layer = (i32, fn(i32) -> Thing)
+
+pub fn things() -> List<(str, List<Layer>)> {
+    return [
+        ("cabinet", [(4, |i| cabinet(false, i)), (5, |i| cabinet(true, i)), (7, |i| left_there(30, i, 15.13, 0.6, 15.2, 5.0))]),
+        ("cupboard", [(1, |_| cupboard())]),
+        // what's on it is higher than a block's model can reach, so it's in the upper one's
+        ("cupboard_top", [(7, |i| left_there(31, i, 13.8, 0.8, 15.2, 4.4))]),
+        ("shelf", [(1, |_| shelf()), (11, |i| stock(0, i)), (13, |i| stock(1, i)), (9, |i| stock(2, i)), (7, |i| stock(3, i))]),
+        ("boxes", [(9, boxes)]),
+        ("copier", [(1, |_| copier()), (7, |i| left_there(32, i, 15.45, 1.4, 14.6, 5.2))]),
+        ("cooler", [(1, |_| cooler()), (3, cup)]),
+        ("vending", [(1, |_| vending()), (3, |i| taped(5.6, 18.6, 12.46, false, i))]),
+        ("carton", [(9, one_carton)]),
+        ("open_carton", [(8, open_carton)]),
+        ("office_chair", [(4, office_foot), (7, office_seat)]),
+        ("computer", [(3, |i| computer(false, i)), (5, keyboard)]),
+        ("computer_on", [(3, |i| computer(true, i)), (5, keyboard)]),
+        ("papers", [(11, papers)]),
+        ("phone", [(5, phone)]),
+        ("bin", [(5, bin)]),
+        ("litter", [(9, |i| litter(false, i))]),
+        ("more_litter", [(9, |i| litter(true, i))]),
+        ("wet_floor", [(3, wet_there)]),
+        ("bucket", [(4, bucket_there)]),
+        ("plant", [(5, plant)]),
+        ("desk", [(4, desk)]),
+        ("booth", [(1, |_| booth()), (5, pinned)]),
+        ("table", [(1, |_| table())]),
+        ("panel", [(1, |_| panel())]),
+        ("post", [(1, |_| post())]),
+        ("door", [(1, |_| door()), (3, |i| taped(8.0, 21.0, 16.16, true, i))]),
+        ("clock", [(1, |_| clock()), (13, hands)]),
+        ("exit", [(1, |_| exit())]),
+        ("board", [(1, |_| board()), (4, posted)]),
+        ("white_left", [(1, |_| whiteboard(false))]),
+        ("white_right", [(1, |_| whiteboard(true))]),
+        ("extinguisher", [(1, |_| extinguisher())]),
+        ("fuse_box", [(1, |_| fuse_box())]),
+        ("switch", [(1, |_| switch())]),
+        ("chair", [(7, chair_there)]),
+        ("chair_tipped", [(5, chair_over)]),
+    ]
+}
+
+/// The models of each layer of a thing, or only the one with its name if it isn't one of those.
+pub fn models_of(name: String) -> List<List<String>> {
+    var out: List<List<String>> = []
+    for (n, layers) in things() {
+        if name == n {
+            for (k, (many, _)) in layers.enumerate() {
+                var those: List<String> = []
+                for i in 0..many {
+                    those.push(if k == 0 and many == 1 { String(n) } else { "{n}_{k}_{i}" })
+                }
+                out.push(those)
+            }
+        }
+    }
+    return if out.len() == 0 { [[name.copy()]] } else { out }
+}

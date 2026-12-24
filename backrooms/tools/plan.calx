@@ -1,11 +1,12 @@
-// Prints the pieces' floor plans, or a part of the level as they're laid out in it.
+// Prints the pieces' floor plans, or a part of the level as they're laid out in it, with the first two letters of its furniture.
 //
 //   calx run plan.calx                       the sheet
 //   calx run plan.calx -- 0 0 96 48          from x and z, this many blocks across and down
 
 import std.env.{args}
+import furnish.{furnish}
 import level.{FLICKER, HEAD, LIT, NO_LAMP, WALL, draw, make}
-import pieces.{SIDE, chair_at, piece_at}
+import pieces.{SIDE, chair_at, piece_at, set_at}
 
 fn main() {
     let l = make(1)
@@ -14,6 +15,7 @@ fn main() {
         print(draw(l))
         return
     }
+    let sets = furnish(l, 1)
     let (x0, z0) = (given[0], given[1])
     var marks = String("      ")
     for x in x0..x0 + given[2] {
@@ -32,7 +34,15 @@ fn main() {
             for spot in l.chairs {
                 chair = chair or (spot.x == sx and spot.z == sz and chair_at(x, z))
             }
-            row.push_str(if c == WALL { "##" } else if c == HEAD { "^^" } else if chair { "h " } else if lamp == LIT { "o " } else if lamp == FLICKER { "~ " } else if lamp != NO_LAMP { "x " } else { "  " })
+            var thing = String()
+            if let n = set_at(px, pz).checked_sub(1) {
+                for t in sets[n].things {
+                    if t.x == sx and t.z == sz and t.y == 0 and c != WALL {
+                        thing = t.state[8..10].copy()
+                    }
+                }
+            }
+            row.push_str(if thing != "" { thing } else if c == WALL { "##" } else if c == HEAD { "^^" } else if chair { "h " } else if lamp == LIT { "o " } else if lamp == FLICKER { "~ " } else if lamp != NO_LAMP { "x " } else { "  " })
         }
         println(row)
     }

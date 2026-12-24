@@ -1,20 +1,26 @@
 // Draws the Backrooms: textures laid out in the world rather than by block, light worked out in advance, and stains.
 //
-// Everything comes from one texture of 3072 by 2688 in the block atlas. The first eight squares of 512 are:
+// Everything comes from one texture of 3072 by 3584 in the block atlas. The first eight squares of 512 are:
 //
 //   wallpaper      its bumps      carpet        its bumps
 //   ceiling tiles  their bumps    small parts   noise
 //
 // Under them is the walls' light, and to the right the floor's, the ceiling's and the plan, for all the pieces the level is
-// made of.
+// made of. The photographs on the furniture are under those. How lit each corner of the furniture is comes with its model.
 
 #include <backrooms:pieces.glsl>
 
-const vec2 WHOLE = vec2(3072.0, 2688.0);
+const vec2 WHOLE = vec2(3072.0, 3584.0);
 const vec2 FLOOR_LIGHT = vec2(2064.0, 16.0);
 const vec2 CEILING_LIGHT = vec2(2064.0, 1776.0);
 const ivec2 PLAN = ivec2(2480, 1776);
 const float TOP = 3.0;
+// Where the furniture's pictures are, the same as in tools/patches.calx: all below the last, what's below the third in the
+// left two thirds, and to the right first what shines and then what gives light.
+const vec2 SHINY = vec2(2464.0, 2000.0);
+const float LIT = 2264.0;
+const float THINGS = 2432.0;
+const float MORE_THINGS = 2688.0;
 
 // The corner of our texture in the atlas, in pixels. The biggest sprite comes first, after an edge whose width depends on
 // the player's mipmap and anisotropy settings.
@@ -140,6 +146,80 @@ vec3 flat_light(sampler2D atlas, ivec2 corner, vec2 xz, bool ceiling, float bad)
     return unpack_light(smooth_light(atlas, at), bad);
 }
 
+// The furniture's light. `much` is how much its corners get, from 0 to 1 where nothing is in the way, and `n` is where it faces.
+vec3 furniture_light(sampler2D atlas, ivec2 corner, vec2 on, vec3 p, vec3 n, float much, float bad) {
+    vec2 at = on + n.xz * 0.15;
+    vec3 low = flat_light(atlas, corner, at, false, bad);
+    // more of it comes from where there are lamps
+    float e = 0.5;
+    vec2 lean = vec2(flat_light(atlas, corner, at + vec2(e, 0.0), false, bad).r - flat_light(atlas, corner, at - vec2(e, 0.0), false, bad).r,
+                     flat_light(atlas, corner, at + vec2(0.0, e), false, bad).r - flat_light(atlas, corner, at - vec2(0.0, e), false, bad).r);
+    float toward = clamp(dot(n.xz, lean) / max(low.r, 0.05) * 0.8, -0.35, 0.5);
+    // and what's high up is nearer to them
+    float high = clamp(p.y / TOP, 0.0, 1.0);
+    return low * much * (1.0 + toward) * (1.0 + 0.30 * high * max(n.y + 0.4, 0.0));
+}
+
+// What glass and metal show of the room: the ceiling and its lamps, a little blurred.
+vec3 mirrored(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 r, float bad) {
+    if (r.y < 0.02) {
+        vec2 there = p.xz + r.xz * min(-p.y / min(r.y, -0.05), 5.0);
+        return 0.12 * flat_light(atlas, corner, there + vec2(to_sheet(base + ivec2(floor(there))) + base), false, bad);
+    }
+    float up = (TOP - p.y) / r.y;
+    vec2 there = p.xz + r.xz * min(up, 12.0);
+    ivec2 cell = ivec2(floor(there));
+    ivec2 to = to_sheet(base + cell) + base;
+    vec3 seen = 0.5 * flat_light(atlas, corner, there + vec2(to), true, bad);
+    int lamp = plan(atlas, corner, cell + to, 0).b & 15;
+    vec2 q = there - vec2(cell);
+    float soft = 0.03 + 0.03 * up;
+    float glass = smoothstep(-soft, soft, min(q.x, 0.5 - q.x)) * smoothstep(-soft, soft, min(q.y, 1.0 - q.y));
+    return seen + glass * exp(-up * 0.12) * (lamp == 1 ? 1.0 : lamp == 2 ? bad : 0.0) * vec3(7.0, 6.7, 5.2);
+}
+
+// How far a place is outside a rectangle, or 0 in it.
+float beyond(vec2 at, vec2 low, vec2 high) {
+    return length(max(max(low - at, at - high), 0.0));
+}
+
+// How much shade is under and around what stands in a block, by its number in the plan. `at` is from the block's corner.
+float shade_of(int thing, vec2 at) {
+    int kind = thing & 7;
+    int more = thing >> 3 & 3;
+    float far;
+    if ((thing & 32) != 0) {
+        // a partition, which goes from the middle to some of the sides
+        far = beyond(at, vec2(0.5), vec2(0.5));
+        if ((thing & 1) != 0) far = min(far, beyond(at, vec2(0.5, 0.0), vec2(0.5)));
+        if ((thing & 2) != 0) far = min(far, beyond(at, vec2(0.5), vec2(1.0, 0.5)));
+        if ((thing & 4) != 0) far = min(far, beyond(at, vec2(0.5), vec2(0.5, 1.0)));
+        if ((thing & 8) != 0) far = min(far, beyond(at, vec2(0.0, 0.5), vec2(0.5)));
+        far = max(far - 0.05, 0.0);
+    } else if (kind == 1 || kind == 2 || kind == 6 || thing >= 64) {
+        // its back to a wall, this deep, and `more` is where it faces. A cooler is only half as wide as its block
+        float deep = kind == 1 ? 0.69 : kind == 2 ? 0.80 : 0.50;
+        float side = thing >= 64 ? 0.28 : 0.03;
+        vec2 low = more == 0 ? vec2(side, 1.0 - deep) : more == 3 ? vec2(1.0 - deep, side) : more == 1 ? vec2(0.02, side) : vec2(side, 0.02);
+        vec2 high = more == 1 ? vec2(deep, 1.0 - side) : more == 2 ? vec2(1.0 - side, deep) : more == 0 ? vec2(1.0 - side, 0.98) : vec2(0.98, 1.0 - side);
+        far = beyond(at, low, high);
+    } else if (kind == 3) {
+        // a pot, a bin or a bucket
+        far = max(length(at - 0.5) - 0.16, 0.0);
+    } else if (kind == 4) {
+        return 0.52 * exp(-beyond(at, vec2(0.02), vec2(0.98)) * 6.0);
+    } else if (kind == 5) {
+        // one box, or a stack of them
+        far = more == 0 ? beyond(at, vec2(0.15, 0.21), vec2(0.85, 0.79)) : beyond(at, vec2(0.07), vec2(0.89));
+    } else if (kind == 7) {
+        // a chair, that has legs
+        return 0.50 * smoothstep(0.55, 0.10, length(at - 0.5));
+    } else {
+        return 0.0;
+    }
+    return 0.50 * exp(-far * 6.0) + 0.30 * exp(-far * 28.0);
+}
+
 // The picture's curve, which the camcorder undoes to get the light back.
 const float EXPOSURE = 1.45;
 
@@ -150,13 +230,14 @@ vec3 expose(vec3 c) {
 // A lit lamp is the only thing whose red is all the way up, which is how the camcorder knows it.
 
 // `p` is the place, from the block `base` on the carpet; `eye` the same place from the camera.
-// `px` and `py` are how `eye` changes a pixel over and a pixel up, `tx` and `ty` how `texcoord` does. They have to be taken
+// `lit` is how much light a corner of furniture gets. `px` and `py` are how `eye` changes a pixel over and a pixel up, `tx` and `ty` how `texcoord` does. They have to be taken
 // before anything branches, or they're nonsense along the edges of blocks.
-vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base, vec3 eye, vec3 px, vec3 py, vec2 tx, vec2 ty, float time) {
+vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base, vec3 eye, float lit, vec3 px, vec3 py, vec2 tx, vec2 ty, float time) {
     vec3 lamp_color = vec3(0.0);
     float lamp_on = 0.0;
 
     vec3 n = cross(px, py);
+    vec3 facing = normalize(n + 1e-12) * (dot(n, eye) > 0.0 ? -1.0 : 1.0);
     vec3 an = abs(n);
     n = an.x > an.y && an.x > an.z ? vec3(1.0, 0.0, 0.0) : an.y > an.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
     n *= dot(n, eye) > 0.0 ? -1.0 : 1.0;
@@ -175,12 +256,15 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
 
     // ---- light
 
+    bool furniture = texel.y > MORE_THINGS || texel.x < 2048.0 && texel.y > THINGS || all(greaterThan(texel, SHINY));
     vec3 light;
     bool under = n.y < -0.5;
     bool over = n.y > 0.5;
     vec2 lean = vec2(0.0);
     float corner_dark = 1.0;
-    if (under || over) {
+    if (furniture) {
+        light = furniture_light(atlas, corner, on, p, facing, lit, bad);
+    } else if (under || over) {
         light = flat_light(atlas, corner, on, under, bad);
         float e = 0.12;
         float lx = flat_light(atlas, corner, on + vec2(e, 0.0), under, bad).r;
@@ -231,6 +315,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     // ---- what it's made of
 
     vec3 color;
+    vec3 gleam = vec3(0.0);
     float shine = 0.0;
     if (part == ivec2(0, 0)) {
         // Wallpaper. Up and to the right, as one looks at the wall
@@ -289,15 +374,39 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         float damp = smoothstep(0.65, 0.80, soak);
         color *= mix(vec3(1.0), vec3(0.52, 0.47, 0.40), damp * 0.62);
         shine = damp * 0.6;
+        // under the furniture
+        int set = set_at(base + cell);
+        int here = 0;
+        if (set > 0) {
+            here = plan(atlas, corner, spot, set).b;
+            float dark = 0.0;
+            for (int k = -1; k <= 1; k++) {
+                for (int i = -1; i <= 1; i++) {
+                    dark = max(dark, shade_of(plan(atlas, corner, spot + ivec2(i, k), set).b, inside - vec2(float(i), float(k))));
+                }
+            }
+            corner_dark *= 1.0 - dark;
+        }
         // under a chair, and under what fell
         int thing = plan(atlas, corner, spot, 0).b;
         float middle = length(inside - 0.5);
-        if ((thing & 64) != 0 && chair_at(base + cell)) {
+        if ((thing & 64) != 0 && here == 0 && chair_at(base + cell)) {
             corner_dark *= 1.0 - 0.60 * smoothstep(0.52, 0.14, middle);
         }
         if ((thing & 128) != 0 && hole_at(base + cell)) {
             corner_dark *= 1.0 - 0.45 * smoothstep(0.52, 0.30, middle);
             color = mix(color, vec3(0.50, 0.46, 0.35), 0.35 * smoothstep(0.50, 0.95, mid.b * 0.4 + (0.70 - middle) * 0.9));
+        }
+    } else if (furniture) {
+        color = to_linear(textureGrad(atlas, texcoord, tx, ty).rgb);
+        float edge = pow(1.0 - abs(dot(normalize(eye), facing)), 5.0);
+        if (texel.x > SHINY.x && texel.y > LIT && texel.y < MORE_THINGS) {
+            // a window or a sign with a lamp in it, or a screen that's on
+            light = vec3(1.25, 1.2, 1.08);
+        } else if (texel.x > SHINY.x && texel.y < LIT) {
+            gleam = mirrored(atlas, corner, p, base, reflect(normalize(eye), facing), bad) * (0.045 + 0.7 * edge) * min(lit * 1.6 + 0.1, 1.0);
+        } else {
+            gleam = light * edge * 0.10;
         }
     } else if (part == ivec2(0, 1) && p.y < 1.0) {
         // a tile that came down
@@ -361,14 +470,6 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
             lamp_on = step(0.5, glass) * step(0.6, on);
             lamp_color = vec3(1.0, 1.0 - 0.02 * (1.0 - color.g) - 0.015 * age * age, 0.96 - 0.24 * (1.0 - color.b) - 0.12 * age * age);
             corner_dark = 1.0;
-        } else if (in_part.x > 330.0 && in_part.y > 44.0 && in_part.y < 132.0) {
-            // a chair
-            vec3 floor_ = flat_light(atlas, corner, on, false, bad);
-            vec3 ceiling_ = flat_light(atlas, corner, on, true, bad);
-            light = over ? floor_ * 1.05 : under ? floor_ * 0.16 : mix(floor_, ceiling_, 0.5) * (0.50 + 0.22 * abs(n.x)) * mix(0.55, 1.0, smoothstep(0.0, 0.45, p.y));
-            float shiny = pow(1.0 - abs(dot(normalize(eye), n)), 4.0);
-            light += ceiling_ * shiny * 0.6;
-            corner_dark = 1.0;
         } else if (p.y > TOP + 0.003) {
             // up in the dark, over the tiles
             light = light * exp(-(p.y - TOP) * 7.0) * 0.5;
@@ -393,7 +494,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         light = mix(light, vec3(dot(light, vec3(0.299, 0.587, 0.114))), 0.26) * 1.08;
     }
     light *= corner_dark;
-    vec3 c = color * light;
+    vec3 c = color * light + gleam;
 
     // light off the wet carpet, and a little off everything seen from low down
     float slant = 1.0 - abs(dot(normalize(eye), n));
