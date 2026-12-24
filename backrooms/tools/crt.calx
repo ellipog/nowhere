@@ -1,0 +1,59 @@
+// Shows what a computer's screen says, with the pack's own letters, from a file with a line for each of its 16 and a > before the one
+// that's picked. It's in shots/crt.png, clear where nothing is lit.
+//
+//   calx run --release tools/crt.calx -- page.txt 5dff96 052010
+
+import std.env.{args}
+import std.fs.{read_text}
+import std.image.{Color, Image, Kind}
+import place.{enter}
+
+fn main() ! Error {
+    let given = args()
+    let text = (try read_text(given[0].copy())) ?? ""
+    _ = try enter()
+    let ink = Color.hex(given[1].copy()) ?? Color.gray(255)
+    let dark = Color.hex(given[2].copy()) ?? Color.gray(0)
+    let font = try Image.open("pack/assets/nowhere/textures/font/screen.png")
+    let bar = try Image.open("pack/assets/nowhere/textures/font/bar.png")
+    var chars: List<rune> = []
+    for n in 33u32..127 {
+        chars.push(rune.try_from(n) ?? ' ')
+    }
+    chars.extend(['█', '▀', '▄', '─', '┼'])
+    var out = Image.new(960, 640, Kind.Rgba, Color.rgba(6, 8, 6, 255))
+    for (row, line) in text.lines().enumerate() {
+        let picked = line.starts_with(">")
+        if picked {
+            put(mut out, bar, 0, 0, 216, 48, row * 40, ink)
+            for k in 1usize..4 {
+                put(mut out, bar, 0, 0, 216, 48 + k * 216, row * 40, ink)
+            }
+        }
+        for (n, c) in line.runes().enumerate() {
+            if let at = chars.position(|k| k == c) {
+                if not (picked and n == 0) {
+                    put(mut out, font, at % 16 * 24, at / 16 * 40, 24, n * 24, row * 40, if picked { dark } else { ink })
+                }
+            }
+        }
+    }
+    try out.save("shots/crt.png")
+}
+
+/// Lays part of a letter's picture on it, in a color.
+fn put(im: mut Image, from: Image, sx: usize, sy: usize, w: usize, x: usize, y: usize, c: Color) {
+    for dy in 0usize..40 {
+        for dx in 0usize..w {
+            let a = u32(from.get(sx + dx, sy + dy).a)
+            if a > 0 and x + dx < 960 and y + dy < 640 {
+                let was = im.get(x + dx, y + dy)
+                im.set(x + dx, y + dy, Color.rgba(blend(was.r, c.r, a), blend(was.g, c.g, a), blend(was.b, c.b, a), 255))
+            }
+        }
+    }
+}
+
+fn blend(under: u8, over: u8, much: u32) -> u8 {
+    return u8.wrap((u32(under) * (255 - much) + u32(over) * much) / 255)
+}

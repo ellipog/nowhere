@@ -60,8 +60,8 @@ Marked blocks with the same spot lead to the same place in the level. That's the
 
 The level is offices for the most part. Some way in there are places with dead lamps, standing water, pools, hospital wards, a hotel and a cellar.
 
-- **Computers** that are on open a prompt. `HELP` lists what it knows, such as a map of the walls around, where the nearest way out is, a message board that everyone in there shares, and the lamps.
-- **Papers, boards, drawers and beds** open as something to read: memos, time sheets, letters, photographs and maps. The same one always says the same.
+- **Computers** that are on can be used. A click takes you up to the screen. The wheel picks, a click opens, sneaking goes back and gets you up again, and what you write in the chat is typed in. There's a map of the walls around, the nearest way out, files, telephones to ring, a message board that everyone in there shares, and the lamps.
+- **Papers, boards, drawers and beds** have something to read: memos, time sheets, letters, photographs and maps. You hold it up in front of you until you click again or walk off. The same one always says the same.
 - **Lifts** come when someone presses the button beside them. Inside there's a button for the hotel, the ward, the pools, the offices and the cellar, and the doors open on another lift of that kind somewhere else in the level.
 - **Phones, machines, doors and valves** answer a click.
 
