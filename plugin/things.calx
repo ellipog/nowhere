@@ -35,7 +35,7 @@ const MOST: usize = 128
 /// How far off things are shown.
 const REACH: i32 = 40
 /// Below the world, where the game draws everything there is, whether it has the blocks there or not.
-const UNDER: f64 = -8.0
+const UNDER: f64 = -72.0
 
 /// A model somewhere in the level.
 pub struct Thing {

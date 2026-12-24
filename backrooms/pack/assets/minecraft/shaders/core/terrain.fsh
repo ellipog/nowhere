@@ -38,6 +38,7 @@ layout(location = 9) flat in vec2 level_dark;
 // Which furniture is around, or -1 outside of the level
 layout(location = 10) flat in int level_sets;
 layout(location = 11) in vec3 level_flash;
+layout(location = 14) flat in float level_through;
 #ifdef ALPHA_CUTOUT
 layout(location = 12) flat in vec3 level_from;
 layout(location = 13) flat in vec4 level_matter;
@@ -98,6 +99,7 @@ void main() {
         matter = level_matter;
 #endif
         fragColor = vec4(draw_level(Sampler0, corner, uv, level_place, level_base, camera_place, level_lit, level_sets, px, py, tx, ty, now), 1.0);
+        fragColor.rgb *= 1.0 - level_through;
 #ifndef ALPHA_CUTOUT
         // Water and polished floors are as deep as what they show, so somebody's image stands before that and only there. See puddles.calx
         float dist = length(camera_place);

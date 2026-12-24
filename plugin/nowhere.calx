@@ -27,7 +27,7 @@ import seed.{ChooseSeed, Seed}
 import service.{Levels}
 import tells
 import load.{Load}
-import trips.{Again, Answered, Beat, Broke, Closed, Count, Crowd, Errand, Hurt, Joined, Leaving, Placed, Stepped, Taken, Trip, Way}
+import trips.{Again, Answered, Beat, Broke, Closed, Count, Crowd, Errand, Hurt, Joined, Leaving, Placed, Passes, Stepped, Taken, Trip, Way}
 
 @plugin(id: "nowhere", name: "Nowhere", version: "0.1.0")
 pub struct NowherePlugin {
@@ -109,6 +109,7 @@ pub struct NowherePlugin {
     got_up: GotUp
     hurt: Hurt
     stepped: Stepped
+    passes: Passes
     taken: Taken
     broke: Broke
     placed: Placed

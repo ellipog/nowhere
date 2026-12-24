@@ -7,6 +7,7 @@
 
 // Played back in the middle of the screen, in the shape it was filmed.
 uniform sampler2D InSampler;
+uniform sampler2D MeterSampler;
 
 layout(location = 0) in vec2 texCoord;
 layout(location = 0) out vec4 fragColor;
@@ -32,7 +33,7 @@ vec3 smooth_at(vec2 at) {
 }
 
 void main() {
-    if (!in_there(CameraBlockPos)) {
+    if (!rolls(MeterSampler)) {
         // the picture stays as it is
         discard;
     }

@@ -2,12 +2,12 @@
 module trips
 
 import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_CREATIVE, GAME_MODE_SURVIVAL, GlobalCtx, HEIGHTMAP_MOTION_BLOCKING, LOG_LEVEL_WARN, Location, Player, REGISTRY_DAMAGE_TYPE, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DISCARDED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, STATUS_BUDGET_EXCEEDED, STATUS_NOT_FOUND, STATUS_PENDING, Task, Uuid, World}
-import calcite.attrs.{Owner, Priority, every, message, on, save, session, task}
+import calcite.attrs.{Owner, Priority, every, message, nbt, on, save, session, task}
 import calcite.kit.{Delivery, Event, Place, TaskOn, Text, To, from_bytes, log, str_field, tell, to_bytes}
 import belongings.{give_back, put_away}
 import config.{Admin, Config}
 import copier.{tidy}
-import cover.{Drawn, for_sodium, uncover}
+import cover.{Drawn, cover, for_sodium, uncover}
 import doors.{mend}
 import figure.{forget, watch}
 import held.{drop, still_there}
@@ -279,6 +279,8 @@ fn move_in(ctx: RegionCtx, p: Player, inside: mut Inside) ! AbiError {
             return
         }
     }
+    // so there's something to see at once, before their game has any of the blocks
+    try cover(ctx, p, f64(x) + 0.5, f64(z) + 0.5, try ctx.server_tick(), 60)
     try ctx.player_teleport(p, Location { world: world.raw, x: f64(x) + 0.5, y: f64(Landing.y()), z: f64(z) + 0.5, yaw: to.yaw(), pitch: 0.0f32 })
 }
 
@@ -289,7 +291,7 @@ fn arrive(ctx: RegionCtx, p: Player, world: World, inside: Inside) -> bool ! Abi
     if inside.private {
         // nothing is noted with the wall, as that would outlast the level
         try loosen(ctx, world, at)
-    } else if (try Way.of(ctx, chunk)).slip != inside.slip {
+    } else if (try Way.of(ctx, chunk)).slip != inside.slip or not (try is_loose(ctx, world, BlockPos { x: at.x, y: Landing.y(), z: at.z })) {
         try loosen(ctx, world, at)
         try (Way { slip: inside.slip, from: inside.from.copy(), owner: try ctx.player_uuid(p) }).put(ctx, chunk)
     }
@@ -681,19 +683,68 @@ pub fn hurt(ctx: RegionCtx, e: Event) ! AbiError {
     }
 }
 
+/// Someone on their way through a loose wall: which block it is, and which way they went into it.
+@nbt
+pub struct Passage {
+    pub who: Uuid = Uuid {}
+    pub x: i32 = 0
+    pub z: i32 = 0
+    pub dx: i32 = 0
+    pub dz: i32 = 0
+}
+
+/// How far into it they have to be to get anywhere. Nobody fits further in than 0.7 where there's wall behind it.
+const THROUGH: f64 = 0.6
+
 @on("player_move_block")
 pub fn stepped(ctx: RegionCtx, e: Event) ! AbiError {
     let p = e.player("player") else return
     let to: BlockPos? = e.get("to")
+    let from: BlockPos? = e.get("from")
     let pos = to ?? BlockPos {}
+    let was = from ?? pos
     let world = World { raw: (try ctx.player_location(p)).world }
+    if not is_level(try ctx.world_name(world)) or (was.x == pos.x and was.z == pos.z) or not (try is_loose(ctx, world, pos)) {
+        return
+    }
+    let way = Passage { who: try ctx.player_uuid(p), x: pos.x, z: pos.z, dx: (pos.x - was.x).max(-1).min(1), dz: (pos.z - was.z).max(-1).min(1) }
+    // they're only there once this has let them
+    _ = try Passes.after(ctx, TaskOn.Player(p), 1, 0, to_bytes(way.to_nbt()))
+}
+
+fn is_loose(ctx: RegionCtx, world: World, pos: BlockPos) -> bool ! AbiError {
+    return (try ctx.block_state_name(try ctx.block_get(world, pos))).starts_with("nowhere:loose_wall")
+}
+
+/// Looks at someone in a loose wall until they're through it or out of it again.
+@task
+pub fn passes(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    let ok(way) = Passage.from_nbt(try from_bytes(captures)) else return
+    let ok(p) = ctx.player_by_uuid(way.who) else return
+    if not (try passed(ctx, p, way)) {
+        _ = try Passes.after(ctx, TaskOn.Player(p), 1, 0, captures)
+    }
+}
+
+/// Takes someone who's far enough into a loose wall to where it leads. True once there's nothing more to look for.
+fn passed(ctx: RegionCtx, p: Player, way: Passage) -> bool ! AbiError {
+    let at = try ctx.player_location(p)
+    let world = World { raw: at.world }
+    if floor(at.x) != way.x or floor(at.z) != way.z or not is_level(try ctx.world_name(world)) {
+        return true
+    }
+    // from the side they came in by. Around a corner it's the one they're further from
+    let deep = |at_: f64, block: i32, d: i32| if d > 0 { at_ - f64(block) } else if d < 0 { f64(block + 1) - at_ } else { 0.0 }
+    if deep(at.x, way.x, way.dx).max(deep(at.z, way.z, way.dz)) < THROUGH {
+        return false
+    }
+    try go_through(ctx, p, world, BlockPos { x: way.x, y: floor(at.y), z: way.z })
+    return true
+}
+
+/// Has a loose wall do what it does with someone.
+fn go_through(ctx: RegionCtx, p: Player, world: World, pos: BlockPos) ! AbiError {
     let name = try ctx.world_name(world)
-    if not is_level(name) {
-        return
-    }
-    if not (try ctx.block_state_name(try ctx.block_get(world, pos))).starts_with("nowhere:loose_wall") {
-        return
-    }
     let me = try ctx.player_uuid(p)
     let inside = try Inside.of(ctx, p)
     let cfg = over(try Config.get(ctx), inside.rules)

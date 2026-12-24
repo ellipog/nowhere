@@ -45,7 +45,7 @@ bool reads() {
 }
 
 void main() {
-    if (!in_there(CameraBlockPos)) {
+    if (!rolls(MeterSampler)) {
         fragColor = vec4(0.0);
         return;
     }

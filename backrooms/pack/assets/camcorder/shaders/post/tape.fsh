@@ -7,6 +7,7 @@
 
 // The tape: lines that don't line up, brightness that rings, and colour that's late and smeared.
 uniform sampler2D InSampler;
+uniform sampler2D MeterSampler;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -16,7 +17,7 @@ vec3 at(float x, float y) {
 }
 
 void main() {
-    if (!in_there(CameraBlockPos)) {
+    if (!rolls(MeterSampler)) {
         fragColor = vec4(0.0);
         return;
     }
@@ -45,6 +46,18 @@ void main() {
         float in_band = smoothstep(1.0, 0.2, band);
         off += in_band * (10.0 + 22.0 * wander(line * 0.31 + field, 24.0));
         noisy += in_band * in_band * 0.30;
+    }
+
+    // It takes a moment to come on as somebody gets in, and goes as they get out: snow, and a picture that rolls and tears
+    float since = crossed(MeterSampler);
+    float lost = in_there(CameraBlockPos) ? 1.0 - smoothstep(0.10, 0.95, since) : smoothstep(0.0, 0.8 * GOING_OUT, since);
+    if (lost > 0.001) {
+        float jumps = floor(t * 14.0);
+        off += lost * lost * (90.0 * wander(line * 0.013 + jumps * 3.7, 41.0) + 26.0 * wander(line * 0.17 + field, 42.0));
+        // in steps, as it finds the picture and loses it again
+        float held = step(0.55, hash(vec2(jumps, 43.0)));
+        y = mod(y + lost * mix(0.10, 0.9, held) * VIDEO.y * hash(vec2(jumps, 44.0)), VIDEO.y);
+        noisy += lost * 0.5;
     }
 
     float px = x + off;
@@ -101,6 +114,19 @@ void main() {
         }
         luma = mix(luma * (1.0 - 0.15 * noisy), 0.90, streak * min(noisy * 1.8, 1.0));
         luma += (hash(vec2(floor(px), line + field * 3.0)) - 0.5) * 0.25 * noisy;
+    }
+
+    if (lost > 0.001) {
+        // snow is as wide as it's sharp, and has no color
+        float snow = hash(vec2(floor(x / 2.0), line) + field * vec2(13.7, 7.3));
+        snow = 0.08 + 0.80 * snow * snow;
+        // black bars go up through it
+        snow *= 0.45 + 0.55 * smoothstep(0.10, 0.35, abs(fract(line / VIDEO.y * 1.4 + t * 1.9) - 0.5));
+        float much = clamp(lost * 1.5 - 0.25 + 0.35 * (hash(vec2(floor(line / 5.0), field + 45.0)) - 0.5), 0.0, 1.0);
+        luma = mix(luma, snow, much);
+        chroma *= 1.0 - much;
+        // nothing at all as it comes on
+        luma *= in_there(CameraBlockPos) ? smoothstep(0.02, 0.09, since) : 1.0;
     }
 
     // the lamps beat against the shutter

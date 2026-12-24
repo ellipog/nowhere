@@ -10,7 +10,6 @@
 
 const vec2 FLOOR_LIGHT = vec2(2064.0, 16.0);
 const vec2 CEILING_LIGHT = vec2(2064.0, 1776.0);
-const ivec2 PLAN = ivec2(2480, 1776);
 // How high the ceiling is, and the top of a doorway.
 const float TOP = 3.0;
 const float HEAD = 2.0;

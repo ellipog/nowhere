@@ -1,6 +1,8 @@
 // Where our texture is in the game's.
 
 const vec2 WHOLE = vec2(3072.0, 3840.0);
+// Where in it what's in each block of the level is. See light.glsl.
+const ivec2 PLAN = ivec2(2480, 1776);
 
 // The corner of our texture in the atlas, in pixels. The biggest sprite comes first, after an edge whose width depends on
 // the player's mipmap and anisotropy settings.

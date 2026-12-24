@@ -66,6 +66,25 @@ float unpack_number(vec3 v) {
     return dot(v, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
 }
 
+// Seconds since whoever films got into the level, or out of it. The meter's last pixel has when that was, and by how opaque it is, which.
+float crossed(sampler2D meter) {
+    vec4 last = texelFetch(meter, ivec2(3, 0), 0);
+    if (last.a < 0.25) {
+        return 1000.0;
+    }
+    if ((last.a > 0.75) != in_there(CameraBlockPos)) {
+        return 0.0;
+    }
+    return fract(GameTime - unpack_number(last.rgb) + 1.0) * 1200.0;
+}
+
+// How long the camera stays on once they're out.
+const float GOING_OUT = 0.65;
+
+bool rolls(sampler2D meter) {
+    return in_there(CameraBlockPos) || crossed(meter) < GOING_OUT;
+}
+
 // How much the camera has turned up the light.
 float exposure(sampler2D meter) {
     return unpack_number(texelFetch(meter, ivec2(0, 0), 0).rgb) * 8.0;

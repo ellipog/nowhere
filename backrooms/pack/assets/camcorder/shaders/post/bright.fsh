@@ -12,7 +12,7 @@ uniform sampler2D MeterSampler;
 layout(location = 0) out vec4 fragColor;
 
 void main() {
-    if (!in_there(CameraBlockPos)) {
+    if (!rolls(MeterSampler)) {
         fragColor = vec4(0.0);
         return;
     }

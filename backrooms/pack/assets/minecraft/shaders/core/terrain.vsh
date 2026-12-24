@@ -18,6 +18,7 @@
 #include <backrooms:moves.glsl>
 #define CORNERS_ONLY
 #include <backrooms:sheet.glsl>
+#include <backrooms:passing.glsl>
 #ifdef ALPHA_CUTOUT
 #include <backrooms:matter.glsl>
 #endif
@@ -49,6 +50,8 @@ layout(location = 9) flat out vec2 level_dark;
 layout(location = 10) flat out int level_sets;
 // The way to a cable that sparks, as long as it's bright
 layout(location = 11) out vec3 level_flash;
+// How far the camera is into a wall one can walk through, from 0 to 1. It's dark in there
+layout(location = 14) flat out float level_through;
 #ifdef ALPHA_CUTOUT
 // Where what one sees is seen from, for what's close
 layout(location = 12) flat out vec3 level_from;
@@ -166,9 +169,14 @@ void main() {
     level_area = vec2(0.0);
     level_flash = vec3(0.0);
     level_dark = vec2(0.0);
+    level_through = 0.0;
     if (!inside) {
         // nothing of the level is out here
         return;
+    }
+
+    if (ours && CameraBlockPos.y >= GROUND && CameraBlockPos.y < GROUND + 3) {
+        level_through = smoothstep(0.02, 0.5, into_a_wall(Sampler0, sheet, CameraBlockPos.xz, -CameraOffset.xz));
     }
 
     // Whole numbers first, or places far out would be too coarse. They divide towards 0, so they're moved above it

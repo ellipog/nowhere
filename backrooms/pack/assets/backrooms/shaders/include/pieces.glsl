@@ -14,7 +14,7 @@ ivec2 part_of(ivec2 at, int by) {
 
 // How far up a lift's car is from its place in the level: it's at the bottom of the world. Whoever is in its mirror is RAISED too low, so they're
 // out of the world, where the game draws what there is at once.
-const float CAR_UP = -63.0;
+const float CAR_UP = -127.0;
 const float RAISED = 1.01;
 
 // Whether a height is one down there.

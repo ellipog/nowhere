@@ -107,7 +107,7 @@ pub fn leads(x: i32, z: i32, faces: i32) -> Landing? {
 
 /// How far over a lift its car is. That's at the very bottom of the world: whoever is in the mirror stands right under that, as a game draws
 /// what's out of the world at once, and anything else only once it has built what's around it.
-pub const UP: i32 = -63
+pub const UP: i32 = -127
 
 /// What's in a place of a lift's car, by how far to the right of the lift's left block it is, how far into the wall, and how far over its
 /// floor: what one stands on and in, some light, and the block that's all one sees. The front is shut or not.

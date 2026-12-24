@@ -6,14 +6,22 @@
 #include <camcorder:camera.glsl>
 
 // The light meter. The first pixel is how far the light is turned up, the second when that was, the third how long the
-// picture before lasted.
+// picture before lasted. The fourth is for crossed().
 uniform sampler2D VideoSampler;
 uniform sampler2D LastSampler;
 
 layout(location = 0) out vec4 fragColor;
 
 void main() {
-    if (!in_there(CameraBlockPos)) {
+    bool inside = in_there(CameraBlockPos);
+    if (gl_FragCoord.x > 3.0) {
+        // when they got in or out, and long ago as it begins
+        vec4 last = texelFetch(LastSampler, ivec2(3, 0), 0);
+        bool begins = last.a < 0.25;
+        fragColor = begins || (last.a > 0.75) != inside ? vec4(pack_number(begins ? fract(GameTime + 0.5) : GameTime), inside ? 1.0 : 0.5) : last;
+        return;
+    }
+    if (!rolls(LastSampler)) {
         fragColor = vec4(0.0);
         return;
     }

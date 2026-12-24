@@ -87,9 +87,11 @@ pub fn peopled(ctx: GlobalCtx) -> List<World> ! AbiError {
 /// Has the server make a level, or open the one it has by that name.
 pub fn make(ctx: GlobalCtx, name: String) -> World ! AbiError {
     var settings = LinkedMap<String, Tag>()
-    settings.insert(String("dimension_type"), Tag.String(String("minecraft:the_nether")))
-    settings.insert(String("generator"), Tag.String(String("minecraft:nether")))
+    settings.insert(String("dimension_type"), Tag.String(String("minecraft:overworld")))
+    settings.insert(String("generator"), Tag.String(String("minecraft:overworld")))
     settings.insert(String("seed"), Tag.Long(0))
+    // nobody's game is told that it's another world, which would take a loading screen. That's for worlds with the same type
+    settings.insert(String("seamless"), Tag.Byte(1))
     return try ctx.world_create(name.copy(), to_bytes(Tag.Compound(settings)))
 }
 

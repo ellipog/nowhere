@@ -9,21 +9,22 @@
 uniform sampler2D InSampler;
 // What it saw last.
 uniform sampler2D KeptSampler;
+uniform sampler2D MeterSampler;
+// How far off what it sees is, or 0 where that's nothing at all.
+uniform sampler2D DepthSampler;
 
 layout(location = 0) in vec2 texCoord;
 layout(location = 0) out vec4 fragColor;
 
-// What the game shows where nothing of the level is, which is the color of its fog. For a moment that's so far off, after someone got
-// somewhere else. It's as dark as a corridor instead.
-const vec3 NOTHING = vec3(23.0, 31.0, 48.0) / 255.0;
-
-// Down where the lifts' cars are that's black.
-bool nothing(vec3 c) {
-    return all(lessThan(abs(c - NOTHING), vec3(0.002))) || CameraBlockPos.y < 32 && c == vec3(0.0);
+// Whether there's nothing of the level somewhere, so the game shows its sky. For a moment that's so far off, after someone got somewhere else.
+// It's as dark as a corridor instead.
+bool nothing(vec2 uv) {
+    return in_there(CameraBlockPos) && texture(DepthSampler, uv).r <= 0.0;
 }
 
-vec3 light_of(vec3 c) {
-    if (nothing(c)) {
+vec3 light_of(vec2 uv) {
+    vec3 c = texture(InSampler, uv).rgb;
+    if (nothing(uv)) {
         return vec3(0.170, 0.140, 0.062);
     }
     vec3 l = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
@@ -35,20 +36,14 @@ vec3 light_of(vec3 c) {
     return l;
 }
 
-// Whether there's nothing in most of the picture yet, as the level is still on its way to someone who got somewhere far off. It's the color
-// of the game's fog then, which has nothing to do with this place.
-bool nothing_yet(ivec2 size) {
+// Whether there's nothing in most of the picture yet, as the level is still on its way to someone who got somewhere far off.
+bool nothing_yet() {
     const vec2 AT[8] = vec2[8](vec2(0.10, 0.50), vec2(0.25, 0.80), vec2(0.50, 0.50), vec2(0.40, 0.15), vec2(0.60, 0.90), vec2(0.10, 0.90), vec2(0.50, 0.70), vec2(0.30, 0.35));
     int none = 0;
-    int same = 0;
-    vec3 first;
     for (int i = 0; i < 8; i++) {
-        vec3 c = texelFetch(InSampler, ivec2(AT[i] * vec2(size)), 0).rgb;
-        first = i == 0 ? c : first;
-        none += nothing(c) ? 1 : 0;
-        same += c == first ? 1 : 0;
+        none += nothing(AT[i]) ? 1 : 0;
     }
-    return none > 4 || same == 8;
+    return none > 4;
 }
 
 vec2 bend(vec2 p, float by) {
@@ -57,13 +52,13 @@ vec2 bend(vec2 p, float by) {
 }
 
 void main() {
-    if (!in_there(CameraBlockPos)) {
+    if (!rolls(MeterSampler)) {
         fragColor = vec4(0.0);
         return;
     }
     float t = seconds();
     vec2 size = vec2(textureSize(InSampler, 0));
-    if (nothing_yet(ivec2(size))) {
+    if (nothing_yet()) {
         // the last picture stays as it was
         fragColor = texelFetch(KeptSampler, ivec2(gl_FragCoord.xy), 0);
         return;
@@ -96,9 +91,9 @@ void main() {
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
             vec2 o = vec2(float(x), float(y)) * texel;
-            sum.r += light_of(texture(InSampler, r * to_uv + 0.5 + o).rgb).r;
-            sum.g += light_of(texture(InSampler, g * to_uv + 0.5 + o).rgb).g;
-            sum.b += light_of(texture(InSampler, b * to_uv + 0.5 + o).rgb).b;
+            sum.r += light_of(r * to_uv + 0.5 + o).r;
+            sum.g += light_of(g * to_uv + 0.5 + o).g;
+            sum.b += light_of(b * to_uv + 0.5 + o).b;
         }
     }
     fragColor = pack_light(sum / 9.0);

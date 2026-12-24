@@ -105,7 +105,7 @@ fn put(ctx: RegionCtx, p: Player, x: f64, z: f64, number: usize) ! AbiError {
     out.push(u8.wrap(16 + number - NUMBER))
     varint(mut out, DISPLAY)
     // below the world, where the game draws everything there is, whether it has the blocks there or not
-    for v in [x, -8.0, z] {
+    for v in [x, -72.0, z] {
         put_f64_be(mut out, v)
     }
     out.extend([0u8, 0, 0, 0, 0])
