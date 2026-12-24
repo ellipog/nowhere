@@ -48,7 +48,7 @@
 - The game cuts the dust of someone running, and of a broken block, out of the picture a model names as its `particle`. That has to be `dust.png`, which is empty. Out of `level.png` it's bits of everything.
 - Chunks that were generated keep the level they were made with. Delete the dimension's folder in a test world after changing it.
 - Mods that draw terrain with their own shaders, such as Sodium, don't use the ones in the pack. `view.calx` with `plain` draws what's left. It hasn't been tried with Sodium itself.
-- The dimension uses the Nether's dimension type and the void's biome, as Calcite can't make a world with a plugin's own yet. Where the level hasn't loaded one sees the Nether's fog, which is blue here. The camcorder shows black in its place.
+- The dimension uses the Nether's dimension type and the void's biome, as Calcite can't make a world with a plugin's own yet. Where the level hasn't loaded one sees the Nether's fog, which is always (23, 31, 48) here. `lens.fsh` makes that dark, and all of the picture black while there's nothing else in it.
 - The wall someone came in through lets them out as soon as they step into it, also by accident.
 - The recordings are real ones, CC0, listed in `pack/CREDITS.md`. No Mojang sounds.
 

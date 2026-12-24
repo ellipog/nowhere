@@ -133,6 +133,12 @@ fn answer(ctx: RegionCtx, p: Player, name: String, state: String, at: BlockPos, 
             try sit(ctx, p, at.x, at.y, at.z, state, now)
             return 6
         }
+        "computer" if (try Config.get(ctx)).computers => {
+            // it stays on, for everyone
+            try play(ctx, p, "click", x, y, z, 0.8, 1.05)
+            try ctx.block_set(World { raw: (try ctx.player_location(p)).world }, at, try ctx.block_state_resolve(state.replace("computer", "computer_on")), 18)
+            return 12
+        }
         "computer" | "computer_on" | "tv" | "switch" => {
             try play(ctx, p, "click", x, y, z, 0.8, if name.starts_with("computer") { 1.25 } else { 1.0 })
             return 6

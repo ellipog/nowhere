@@ -10,7 +10,14 @@ uniform sampler2D InSampler;
 layout(location = 0) in vec2 texCoord;
 layout(location = 0) out vec4 fragColor;
 
+// What the game shows where nothing of the level is, which is the color of its fog. For a moment that's so far off, after someone got
+// somewhere else. It's as dark as a corridor instead.
+const vec3 NOTHING = vec3(23.0, 31.0, 48.0) / 255.0;
+
 vec3 light_of(vec3 c) {
+    if (all(lessThan(abs(c - NOTHING), vec3(0.002)))) {
+        return vec3(0.170, 0.140, 0.062);
+    }
     vec3 l = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
     l = -log(1.0 - min(l, 0.96)) / 1.45;
     // Only a lamp is as red as can be
