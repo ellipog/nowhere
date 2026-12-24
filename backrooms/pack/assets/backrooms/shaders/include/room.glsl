@@ -168,6 +168,7 @@ vec3 along(sampler2D atlas, ivec2 corner, Start s, vec3 origin, vec3 ray, vec3 r
     ivec2 block = s.base + ivec2(floor(p.xz - n.xz * 0.5));
     ivec2 base = part_of(block, 240) * 240;
     p.xz += vec2(s.base - base);
+    seen_from = origin;
     return draw_level(atlas, corner, (vec2(corner) + texel) / size, p, base, origin + way * far, 0.0, sets_around(block), px, py, tx, ty, now);
 }
 

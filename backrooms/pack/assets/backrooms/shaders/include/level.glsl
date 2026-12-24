@@ -10,6 +10,7 @@
 #include <backrooms:stuff.glsl>
 #include <backrooms:hotel.glsl>
 #include <backrooms:cellar.glsl>
+#include <backrooms:material.glsl>
 #include <backrooms:fine.glsl>
 #include <backrooms:overhead.glsl>
 #include <backrooms:clocks.glsl>
@@ -32,6 +33,9 @@ const vec2 SHINY_TOO = vec2(1648.0, 3584.0);
 // Where what one sees is seen from, which sways as one walks. Places are counted from where it would be without that. It matters for what's
 // seen in something or through it from close by.
 vec3 seen_from = vec3(0.0);
+
+// What a side of furniture is of, as matter.glsl has it.
+vec4 matter = vec4(0.0);
 
 // How far it is from a floor to what it shows, or 0 if it shows nothing.
 float in_floor = 0.0;
@@ -139,9 +143,13 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         corner_dark *= (1.0 - 0.18 * exp(-near * 4.0)) * (1.0 - 0.18 * exp(-down * 3.6)) * (1.0 - 0.24 * exp(-max(p.y, 0.0) * 3.4));
     }
 
+    // what it'd be with nothing in the way, and how much of that is left
+    vec3 whole = light;
+    float kept = 1.0;
     if (shade > 0.0 && p.y < TOP - 0.01) {
         vec2 keeps = shaded(atlas, corner, own ? p + facing * 0.03 : p + n * 0.002, own ? facing : n, base, cell, sets, light.r, own, beam, now);
-        light *= mix(1.0, keeps.x, shade * (own ? 0.7 : 1.0));
+        kept = mix(1.0, keeps.x, shade * (own ? 0.7 : 1.0));
+        light *= kept;
         beam.light *= mix(1.0, keeps.y, shade);
     }
 
@@ -151,6 +159,8 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     // Along a wall, to the right as one looks at it, and which wall it is
     vec3 right = n.x > 0.5 ? vec3(0.0, 0.0, -1.0) : n.x < -0.5 ? vec3(0.0, 0.0, 1.0) : n.z > 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(-1.0, 0.0, 0.0);
     float u = dot(p, right);
+    // how far one sees along it for each block one'd see into it: to the right and down, or east and south
+    vec2 slant = (over ? way.xz : vec2(dot(way, right), -way.y)) / max(-dot(way, n), 0.05);
     vec2 gx = vec2(dot(px, right), -px.y);
     vec2 gy = vec2(dot(py, right), -py.y);
     float strip = floor(u);
@@ -178,22 +188,28 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     look.rough = 0.1;
     vec3 gleam = vec3(0.0);
     float shine = 0.0;
+    Matter of = Matter(1.0, 0.0, 0.0);
     if (rooms && part == ivec2(0, 0)) {
         float wide = max(length(gx), length(gy));
         if (tiled) {
             // white, with a dark row as high as one's hip, and others under the ceiling
             float row = floor(p.y * 8.0);
             vec3 tone = row == 8.0 || row == 22.0 ? vec3(0.055, 0.190, 0.185) : vec3(0.68, 0.72, 0.66);
-            look = glazed(atlas, corner, vec2(u, -p.y), wide, tone, left, n, right, vec3(0.0, -1.0, 0.0));
+            look = glazed(atlas, corner, vec2(u, -p.y), wide, tone, left, n, right, vec3(0.0, -1.0, 0.0), slant);
         } else if (ward) {
             look = painted(atlas, corner, u, p.y, gx, gy, plane, left, n, right);
+            of = Matter(0.55, 0.04, 0.0);
         } else if (hotel) {
             look = papered_red(atlas, corner, u, p.y, gx, gy, plane, left, n, right);
+            // the gold on it shines, and the red is dull
+            of = p.y > 1.03 && p.y < 2.88 ? Matter(mix(0.66, 0.40, look.gloss / 0.16), mix(0.022, 0.12, look.gloss / 0.16), look.gloss / 0.16) : Matter(0.40, 0.04, 0.0);
         } else if (cellar) {
+            of = Matter(0.60, 0.035, 0.0);
             look = formed(atlas, corner, u, p.y, gx, gy, plane, int(hash(floor(p.xz / 40.0) + 3.0) * 4.0), left, n, right);
         } else {
-            look = papered(atlas, corner, u, p.y, gx, gy, plane, strip, left, now.area.y, n);
+            look = papered(atlas, corner, u, p.y, gx, gy, plane, strip, left, now.area.y, n, right);
             shine = 0.02;
+            of = Matter(0.50, 0.04, 0.0);
         }
         if (other > 0.0) {
             look.color *= past > 0.0 ? 1.0 - 0.6 * exp(-past * 28.0) : 1.0;
@@ -208,7 +224,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         vec2 fy = py.xz;
         vec3 mid = stain(atlas, corner, p.zx / 6.0);
         if (tiled) {
-            look = flooded(atlas, corner, p.xz, eye.xz, max(length(fx), length(fy)), left, n, now);
+            look = flooded(atlas, corner, p.xz, eye.xz, max(length(fx), length(fy)), left, n, slant, now);
         } else if (ward) {
             look = vinyl(atlas, corner, p.xz, fx, fy, left);
         } else if (hotel) {
@@ -231,6 +247,10 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         look.color = to_linear(graded(atlas, texcoord, tx, ty).rgb);
         float edge = pow(1.0 - abs(dot(way, facing)), 5.0);
         float wide = max(length(tx), length(ty)) * float(textureSize(atlas, 0).x);
+        if (matter.y > 0.0) {
+            of = Matter(matter.x, matter.y, matter.z);
+            look.n = embossed(atlas, texcoord, tx, ty, px, py, facing, matter.w, wide);
+        }
         // which of all those there are
         float one = hash(vec2(lamp_of(cell)) + 101.0);
         if (within(texel, CLOCK)) {
@@ -383,7 +403,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                 look.color = pendulum((texel - PENDULUM.xy) / PENDULUM.zw, one, wide / PENDULUM.z, now.time);
             }
         } else {
-            gleam = light * edge * 0.10;
+            gleam = light * edge * (of.shows > 0.0 ? 0.04 : 0.10);
             vec2 q = (texel - XRAY.xy) / XRAY.zw;
             if (all(greaterThan(q, vec2(0.035, 0.10))) && all(lessThan(q, vec2(0.965, 0.895)))) {
                 // the light behind the films, a tube that has seen better days in some
@@ -472,7 +492,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         } else if (rooms && in_part.y < 40.0 && in_part.x >= 256.0 && p.y < 0.2) {
             // skirting
             if (tiled) {
-                look = glazed(atlas, corner, vec2(u, -p.y), max(length(gx), length(gy)), vec3(0.055, 0.190, 0.185), left, n, right, vec3(0.0, -1.0, 0.0));
+                look = glazed(atlas, corner, vec2(u, -p.y), max(length(gx), length(gy)), vec3(0.055, 0.190, 0.185), left, n, right, vec3(0.0, -1.0, 0.0), slant);
             } else if (ward) {
                 look.color = vec3(0.045, 0.060, 0.050);
                 look.gloss = 0.3;
@@ -505,13 +525,19 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         }
     }
     light *= corner_dark;
+    vec3 shines = vec3(0.0);
+    if (glows < 0.5 && dist < 40.0 && (furniture ? of.shows > 0.0 : !under)) {
+        float more = by_lamps(atlas, corner, own ? p + facing * 0.03 : p, base, cell, own ? facing : n, look, of, way, whole, kept, now, shines);
+        light *= mix(1.0, more, smoothstep(40.0, 24.0, dist));
+        shines *= corner_dark * smoothstep(40.0, 24.0, dist);
+    }
     vec3 torch = camera_lamp(eye, look.n, now);
     vec3 spark = SPARK * max(dot(look.n, now.flash), 0.0);
     if (furniture) {
         // the wire itself
         gleam += SPARK * 6.0 * smoothstep(6.0, 10.0, length(now.flash));
     }
-    vec3 c = look.color * (light + (torch + beam.light + shone + spark) * mix(1.0, corner_dark, 0.5)) + gleam;
+    vec3 c = look.color * (light + (torch + beam.light + shone + spark) * mix(1.0, corner_dark, 0.5)) + gleam + shines;
 
     if (look.gloss > 0.0) {
         // what's in front of it, in it: most at a slant

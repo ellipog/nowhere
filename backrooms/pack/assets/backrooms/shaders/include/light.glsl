@@ -8,7 +8,6 @@
 // Under them is the walls' light, and to the right the floor's, the ceiling's and the plan, for all the pieces the level is
 // made of. The photographs on the furniture are under those. How lit each corner of the furniture is comes with its model.
 
-const vec2 WHOLE = vec2(3072.0, 3840.0);
 const vec2 FLOOR_LIGHT = vec2(2064.0, 16.0);
 const vec2 CEILING_LIGHT = vec2(2064.0, 1776.0);
 const ivec2 PLAN = ivec2(2480, 1776);
@@ -61,25 +60,8 @@ vec4 graded(sampler2D atlas, vec2 uv, vec2 dx, vec2 dy) {
 }
 #endif
 
-// The corner of our texture in the atlas, in pixels. The biggest sprite comes first, after an edge whose width depends on
-// the player's mipmap and anisotropy settings.
-bool find_level(sampler2D atlas, vec2 uv, out ivec2 corner) {
-    for (int i = 0; i < 9; i++) {
-        int p = 1 << (i + 4) % 9;
-        ivec3 a = ivec3(texelFetch(atlas, ivec2(p, p), 0).rgb * 255.0 + 0.5);
-        ivec3 b = ivec3(texelFetch(atlas, ivec2(p + 1, p), 0).rgb * 255.0 + 0.5);
-        if (a == ivec3(11, 87, 199) && b == ivec3(203, 5, 61)) {
-            corner = ivec2(p);
-#if defined(ROOMS_ONLY) || defined(THINGS)
-            count_copies(atlas, corner);
-#endif
-            vec2 at = uv * vec2(textureSize(atlas, 0)) - vec2(corner);
-            return all(greaterThan(at, vec2(-0.5))) && all(lessThan(at, WHOLE + 0.5));
-        }
-    }
-    corner = ivec2(0);
-    return false;
-}
+#include <backrooms:sheet.glsl>
+
 
 
 // A surface that repeats each block. Seen at a slant it takes several samples along the way it's squeezed.

@@ -17,7 +17,7 @@ import looks.{looks}
 import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
 import marks.{mark}
-import patches.{TALL, WIDE, patches}
+import patches.{TALL, WIDE, matter, patches}
 import pieces.{ACROSS, DOWN, SIDE}
 import programs.{AMBER, CAMERA, COLOR, DEFRAG, LAND, GREEN, HALL, HEART, LOGO, MAP, PAPER, PONG, Program, STARS, WHITE, programs}
 import sheet.{LAYERS, LEVELS, WITH_CHAIR, WITH_HOLE, cables, lay}
@@ -39,6 +39,7 @@ fn places(l: Level) ! Error {
     }
     out.push_str("\nbool within(vec2 texel, vec4 place) \{\n    return all(greaterThan(texel, place.xy - 2.0)) && all(lessThan(texel, place.xy + place.zw + 2.0));\n\}\n")
     try write_text("{ROOT}/pack/assets/backrooms/shaders/include/places.glsl", out)
+    try write_text("{ROOT}/pack/assets/backrooms/shaders/include/matter.glsl", try matter())
     let torn = cables(l).map(|c| "ivec2({c.0}, {c.1})")
     try write_text("{ROOT}/pack/assets/backrooms/shaders/include/cables.glsl", "// Which torn cable of each piece sparks, if one does. Made by tools/build.calx.\n\nconst ivec2 SPARKS[{torn.len()}] = ivec2[{torn.len()}]({torn.join(", ")});\n")
 }

@@ -74,6 +74,16 @@ Look papered_red(sampler2D atlas, ivec2 corner, float u, float y, vec2 gx, vec2 
         look.gloss = 0.16 * gold;
         look.rough = 0.14;
         look.bump += 0.10 * gold;
+        // it's pressed into the paper from behind, so it's round at its edges
+        float shows = 1.0 - smoothstep(0.02, 0.07, w);
+        if (shows > 0.0 && abs(figure) < 0.05) {
+            const float E = 0.004;
+            float over_ = flower(vec2((at.x + E) * 0.80, at.y * 0.92)) - figure;
+            float up_ = flower(vec2(at.x * 0.80, (at.y + E) * 0.92)) - figure;
+            look.n = normalize(n - (right * over_ + vec3(0.0, up_, 0.0)) / E * smoothstep(0.035, 0.004, abs(figure)) * 0.85 * shows);
+        }
+        // and the threads of the paper
+        look.n = normalize(look.n + right * (weave.r - 0.5) * 0.25 * shows);
         return look;
     }
     look.gloss = 0.42;

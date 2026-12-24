@@ -17,7 +17,15 @@ vec3 mostly(vec3 a, vec3 b, float much) {
 }
 
 // Glazed tiles, 8 of them to a block, with dirt between them. `at` is right and down along the surface.
-Look glazed(sampler2D atlas, ivec2 corner, vec2 at, float wide, vec3 tone, float left, vec3 n, vec3 right, vec3 down) {
+// Where one is come out in a square hole, for a ray that goes in at `q`, from -0.5 to 0.5 across it, and `slant` along for each it goes in. It's
+// `deep` as it's wide. The last is how far down that is, from 0 at the edge to 1 on the ground.
+vec3 into_hole(vec2 q, vec2 slant, float deep) {
+    vec2 room = (0.5 * sign(slant) - q) / mix(slant, vec2(1e-5), lessThan(abs(slant), vec2(1e-5)));
+    float t = min(min(room.x, room.y), deep);
+    return vec3(q + slant * t, t / deep);
+}
+
+Look glazed(sampler2D atlas, ivec2 corner, vec2 at, float wide, vec3 tone, float left, vec3 n, vec3 right, vec3 down, vec2 slant) {
     Look look;
     vec2 q = at * 8.0;
     vec2 tile = mod(floor(q), 1920.0);
@@ -34,7 +42,20 @@ Look glazed(sampler2D atlas, ivec2 corner, vec2 at, float wide, vec3 tone, float
     // some have cracks, and some have come off
     float weak = smoothstep(0.58, 0.80, stain(atlas, corner, (floor(q) + 0.5) / 28.0).b);
     float broken = step(0.998 - (0.004 + 0.45 * weak) * left, hash(tile + 31.0)) * clear;
-    look.color = mix(look.color, vec3(0.36, 0.33, 0.27) * (0.8 + 0.4 * mid.b), broken);
+    vec3 in_hole = into_hole(in_, slant, 0.13);
+    if (broken > 0.0 && w < 0.5) {
+        // the mortar is where the ray meets it, with ridges where the trowel went, and on its way there it can meet the side of the next tile
+        float ridge = 0.5 + 0.5 * sin((in_hole.x + hash(tile) * 3.0) * 38.0 + 4.0 * mid.r);
+        vec3 bed = vec3(0.36, 0.33, 0.27) * (0.62 + 0.40 * ridge) * (0.8 + 0.4 * mid.b);
+        // darker in its corners, and the one below what the light comes from
+        vec2 rim = 0.5 - abs(in_hole.xy);
+        bed *= 1.0 - 0.45 * exp(-rim.x * 11.0) - 0.45 * exp(-rim.y * 11.0);
+        bed *= 1.0 - 0.45 * smoothstep(0.24, 0.0, in_hole.y + 0.5) * (abs(n.y) > 0.5 ? 0.0 : 1.0);
+        vec3 side = mix(tone * 0.55, vec3(0.42, 0.36, 0.27), 0.4) * (1.0 - 0.5 * in_hole.z);
+        look.color = mix(look.color, in_hole.z < 0.999 ? side : bed, broken);
+    } else {
+        look.color = mix(look.color, vec3(0.36, 0.33, 0.27) * (0.8 + 0.4 * mid.b), broken);
+    }
     vec3 dirt = mix(vec3(0.40, 0.39, 0.31), vec3(0.17, 0.15, 0.10), smoothstep(0.35, 0.75, big.g) * (0.5 + 0.5 * left));
     look.color = mix(look.color, dirt, joint);
     // and a film of what was in the water
@@ -50,12 +71,12 @@ Look glazed(sampler2D atlas, ivec2 corner, vec2 at, float wide, vec3 tone, float
 }
 
 // Wallpaper. `plane` is which wall it is, `u` how far right along it and `wide` how much of it is in a pixel.
-Look papered(sampler2D atlas, ivec2 corner, float u, float y, vec2 gx, vec2 gy, float plane, float strip, float left, float soaked, vec3 n) {
+Look papered(sampler2D atlas, ivec2 corner, float u, float y, vec2 gx, vec2 gy, float plane, float strip, float left, float soaked, vec3 n, vec3 right) {
     Look look;
     vec2 at = vec2(u, -y);
     vec3 color = to_linear(surface(atlas, corner, vec2(0.0, 0.0), at, gx, gy, vec3(214.0, 190.0, 116.0), 0.03));
     vec3 bump = surface(atlas, corner, vec2(1.0, 0.0), at, gx, gy, vec3(129.0, 127.0, 140.0), 0.03) * 2.0 - 1.0;
-    look.bump = 1.0 - 0.38 * bump.y;
+    look.bump = 1.0 + 0.16 * bump.z;
 
     // no two walls are stained alike
     vec3 big = stain(atlas, corner, at / vec2(12.0) + vec2(0.0, hash(vec2(plane, 1.0))));
@@ -92,8 +113,16 @@ Look papered(sampler2D atlas, ivec2 corner, float u, float y, vec2 gx, vec2 gy, 
         color = mix(color, vec3(0.045, 0.050, 0.030), mould * 0.75);
     }
     look.color = color;
-    look.n = n;
+    look.n = normalize(n + (right * bump.x + vec3(0.0, -bump.y, 0.0)) * 2.2);
     return look;
+}
+
+// How far gone the paint is, over 0.7 it's off.
+float flaked(sampler2D atlas, ivec2 corner, vec2 at, float plane, float left) {
+    float big = stain(atlas, corner, at / 12.0 + vec2(0.0, hash(vec2(plane, 4.0)))).g;
+    float mid = stain(atlas, corner, at / 4.0 + vec2(0.0, hash(vec2(plane, 5.0)))).g;
+    float small = stain(atlas, corner, at / 0.9 + vec2(0.0, hash(vec2(plane, 6.0)))).r;
+    return big * 0.55 + mid * 0.35 + small * 0.18 + 0.10 * left;
 }
 
 // Paint, as in a hospital: shiny and green as high as one's chest and dull over that. It comes off in flakes.
@@ -128,7 +157,14 @@ Look painted(sampler2D atlas, ivec2 corner, float u, float y, vec2 gx, vec2 gy, 
     color = mostly(color, vec3(0.55, 0.50, 0.38), dirt * 0.8);
     look.color = color;
     look.bump = 1.0 - 0.10 * bump.y * (1.0 - 0.5 * low);
-    look.n = normalize(n + right * 0.020 * bump.x * low);
+    look.n = normalize(n + right * 0.020 * bump.x * low + (right * bump.x + vec3(0.0, -bump.y, 0.0)) * off * 0.9);
+    if (wide < 0.02 && much > 0.62 && much < 0.76) {
+        // the paint is thick, and curls up where it lets go
+        const float E = 0.006;
+        vec2 to = vec2(flaked(atlas, corner, at + vec2(E, 0.0), plane, left), flaked(atlas, corner, at + vec2(0.0, E), plane, left)) - much;
+        float edge_ = smoothstep(0.670, 0.698, much) * (1.0 - smoothstep(0.708, 0.722, much));
+        look.n = normalize(look.n + (right * to.x + vec3(0.0, -to.y, 0.0)) / E * edge_ * 1.1 * (1.0 - smoothstep(0.006, 0.02, wide)));
+    }
     look.gloss = 0.75 * low * (1.0 - off) * (1.0 - 0.6 * scuff);
     look.rough = 0.05 + 0.05 * mid.g;
     return look;
@@ -193,11 +229,11 @@ float web(vec2 xz, float time, float far) {
 }
 
 // A floor of glazed tiles with clear water on some of it, and light playing on the bottom. `me` is where it is from the camera.
-Look flooded(sampler2D atlas, ivec2 corner, vec2 xz, vec2 me, float wide, float left, vec3 n, Now now) {
+Look flooded(sampler2D atlas, ivec2 corner, vec2 xz, vec2 me, float wide, float left, vec3 n, vec2 slant, Now now) {
     float deep = depth_at(atlas, corner, xz, 0.80 * now.area.z);
     float pool = smoothstep(0.0, 0.02, deep);
     vec2 wave = pool > 0.0 ? waves(xz, me, now.time) * (1.0 - smoothstep(0.02, 0.10, wide)) : vec2(0.0);
-    Look look = glazed(atlas, corner, xz + wave * 0.6 * pool, wide, vec3(0.46, 0.54, 0.50), left, n, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0));
+    Look look = glazed(atlas, corner, xz + wave * 0.6 * pool, wide, vec3(0.46, 0.54, 0.50), left, n, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), slant);
     // the edge of it dries and leaves a line
     look.color = mostly(look.color, vec3(0.74, 0.68, 0.50), exp(-abs(deep + 0.04) * 60.0) * 0.6);
     if (pool > 0.0) {
@@ -226,7 +262,8 @@ Look carpeted(sampler2D atlas, ivec2 corner, vec2 xz, vec2 me, vec2 fx, vec2 fy,
     vec2 at = xz + wave * 0.35 * pool;
     look.color = to_linear(surface(atlas, corner, vec2(2.0, 0.0), at, fx, fy, vec3(155.0, 138.0, 83.0), 0.02));
     vec3 bump = surface(atlas, corner, vec2(3.0, 0.0), at, fx, fy, vec3(128.0, 127.0, 145.0), 0.02) * 2.0 - 1.0;
-    look.bump = mix(1.0 - 0.30 * clamp(dot(bump.xy, lean), -1.0, 1.0) - 0.10 * bump.y + 0.22 * bump.z, 1.0, 0.6 * pool);
+    look.bump = mix(1.0 + 0.24 * bump.z, 1.0, 0.6 * pool);
+    look.n = normalize(vec3(bump.x * 1.6 * (1.0 - pool), 1.0, bump.y * 1.6 * (1.0 - pool)));
     vec3 big = stain(atlas, corner, xz / 20.0);
     look.color *= vec3(0.86, 0.84, 0.86) * (0.86 + 0.28 * big.r);
     look.color = mostly(look.color, vec3(0.78, 0.71, 0.58), smoothstep(0.45, 0.95, mid.g) * mix(0.20, 0.7, left));
@@ -239,7 +276,7 @@ Look carpeted(sampler2D atlas, ivec2 corner, vec2 xz, vec2 me, vec2 fx, vec2 fy,
         // soaked, and then under water that isn't clean
         look.color = mostly(look.color, vec3(0.42, 0.37, 0.30), smoothstep(-0.30, 0.0, deep));
         look.color = mix(look.color, vec3(0.040, 0.032, 0.014), pool * (1.0 - exp(-max(deep, 0.0) * 2.4)));
-        look.n = normalize(vec3(-wave.x, 1.0, -wave.y));
+        look.n = normalize(mix(look.n, vec3(-wave.x, 1.0, -wave.y), pool));
         look.gloss = pool;
         look.rough = 0.002;
     }

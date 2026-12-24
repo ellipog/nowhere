@@ -14,6 +14,9 @@
 // Furniture that's shown as items goes with what shines, so there's a program for just that
 #define THINGS
 #include <backrooms:moves.glsl>
+#define CORNERS_ONLY
+#include <backrooms:sheet.glsl>
+#include <backrooms:matter.glsl>
 #endif
 
 layout(location = 0) in vec3 Position;
@@ -198,6 +201,9 @@ void main() {
     door = vec3(0.0);
     door_is = ivec2(0);
     if (Position.y > 512.0) {
+        // what it's of, in place of what only others have
+        ivec2 sheet;
+        over = find_level(Sampler0, UV0, sheet) ? matter_of(UV0 * vec2(textureSize(Sampler0, 0)) - vec2(sheet)) : vec4(0.0);
         thing_at_last(Position - vec3(0.0, Position.y < 1536.0 ? 1024.0 : 2048.0, 0.0), Position.y < 1536.0);
         gl_Position = all_ * vec4(eye, 1.0);
         deep = vec4(all_[0][2], all_[1][2], all_[2][2], all_[3][2]);

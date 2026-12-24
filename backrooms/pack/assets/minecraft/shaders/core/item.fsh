@@ -146,6 +146,7 @@ vec3 furniture_there() {
     // counted from where the blocks there count it from, which can be further on
     ivec2 from = part_of(base.xy + ivec2(floor(there.xz)), 240) * 240;
     seen_from = origin;
+    matter = over;
     vec3 c = draw_level(Sampler0, corner, uv, there + vec3(base.xy - from, 0.0).xzy, from, eye, plain, base.z, px, py, tx, ty, now);
     if (further_in > 0.0) {
         vec4 at = vec4(eye + normalize(eye - origin) * further_in, 1.0);

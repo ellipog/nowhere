@@ -609,3 +609,45 @@ pub fn develop(p: Patch) -> List<Color> ! Error {
     }
     return out
 }
+
+/// What each picture is of, for how it takes the light: how rough it is, how much it shows of what's straight ahead, how much of a metal it
+/// is, and how much of its light and dark is bumps. What isn't here has a shine of its own in level.glsl, or none.
+const MATTER: [(str, f64, f64, f64, f64); 14] = [
+    // sheet metal with paint on it
+    ("drawers cupboard fuse lockers bedhead steel locker grey enamel mint vending panel drain", 0.36, 0.045, 0.0, 0.35),
+    ("drum red_drum green_steel danger", 0.42, 0.045, 0.1, 0.9),
+    ("rust", 0.75, 0.05, 0.3, 1.2),
+    ("alu upright", 0.34, 0.55, 1.0, 0.25),
+    // wood, with varnish and without
+    ("door wood mahogany bedside", 0.30, 0.045, 0.0, 0.6),
+    ("laminate", 0.38, 0.04, 0.0, 0.3),
+    ("planks", 0.70, 0.035, 0.0, 1.3),
+    // cloth
+    ("fabric curtain blanket linen towel velvet green_velvet mesh", 0.95, 0.02, 0.0, 1.5),
+    ("seat leather strap vinyl bag", 0.42, 0.04, 0.0, 1.1),
+    // paper, card and cork
+    ("card card_top paper kraft pale_card pale_top pale_kraft folder crumpled board clipboard skeleton eye_chart wash depth", 0.80, 0.03, 0.0, 0.8),
+    // plastic, and what's enamelled
+    ("computer pc keys phone copier beige cream white_plastic dark tv switch cooler pedestal aqua binders", 0.44, 0.04, 0.0, 0.45),
+    ("yellow orange red sign no_diving ceramic white clock", 0.28, 0.045, 0.0, 0.2),
+    ("pot", 0.70, 0.035, 0.0, 1.0),
+    ("leaf", 0.45, 0.04, 0.0, 0.8),
+]
+
+/// The same for shaders: where each picture is, and what it's of.
+pub fn matter() -> String ! Error {
+    var at: List<String> = []
+    var of: List<String> = []
+    var known: List<String> = []
+    let all = patches()
+    for (names, rough, shows, metal, bumps) in MATTER {
+        for name in names.split(" ") {
+            let p = all.find(|p| p.name == name) else fail "there's no picture of {name}"
+            at.push("vec4({p.x}.0, {p.y}.0, {p.x + p.w}.0, {p.y + p.h}.0)")
+            of.push("vec4({rough}, {shows}, {metal}, {bumps})")
+            known.push(name.copy())
+        }
+    }
+    let n = at.len()
+    return "// What the furniture's pictures are of: how rough, how much it shows of what's straight ahead, how much of a metal, and how bumpy. Made by\n// tools/build.calx.\n\nconst vec4 MATTER_AT[{n}] = vec4[{n}](\n    {at.join(",\n    ")}\n);\nconst vec4 MATTER_OF[{n}] = vec4[{n}](\n    {of.join(",\n    ")}\n);\n\n// For a corner of a side, by where it is in the texture. A side is all of one picture.\nvec4 matter_of(vec2 texel) \{\n    for (int i = 0; i < {n}; i++) \{\n        if (all(greaterThan(texel, MATTER_AT[i].xy - 2.0)) && all(lessThan(texel, MATTER_AT[i].zw + 2.0))) \{\n            return MATTER_OF[i];\n        \}\n    \}\n    return vec4(1.0, 0.0, 0.0, 0.0);\n\}\n"
+}

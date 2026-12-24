@@ -39,6 +39,7 @@ layout(location = 10) flat in int level_sets;
 layout(location = 11) in vec3 level_flash;
 #ifdef ALPHA_CUTOUT
 layout(location = 12) flat in vec3 level_from;
+layout(location = 13) flat in vec4 level_matter;
 #endif
 
 #ifndef OIT_ALPHA_ONLY
@@ -93,6 +94,7 @@ void main() {
         now.flash = level_flash;
 #ifdef ALPHA_CUTOUT
         seen_from = level_from;
+        matter = level_matter;
 #endif
         fragColor = vec4(draw_level(Sampler0, corner, uv, level_place, level_base, camera_place, level_lit, level_sets, px, py, tx, ty, now), 1.0);
 #ifndef ALPHA_CUTOUT

@@ -15,6 +15,11 @@
 #include <backrooms:cables.glsl>
 #include <backrooms:sparks.glsl>
 #include <backrooms:moves.glsl>
+#ifdef ALPHA_CUTOUT
+#define CORNERS_ONLY
+#include <backrooms:sheet.glsl>
+#include <backrooms:matter.glsl>
+#endif
 
 #ifdef MULTIDRAW_TERRAIN
 layout(location = 0) in ivec3 ChunkPosition;
@@ -46,6 +51,9 @@ layout(location = 11) out vec3 level_flash;
 #ifdef ALPHA_CUTOUT
 // Where what one sees is seen from, for what's close
 layout(location = 12) flat out vec3 level_from;
+// What it's of: see matter.glsl
+layout(location = 13) flat out vec4 level_matter;
+uniform sampler2D Sampler0;
 #endif
 
 // Stains and such repeat after this many blocks, a whole number of pieces and of sections. The carpet is at GROUND.
@@ -112,6 +120,11 @@ void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(eye, 1.0);
 
 #ifdef ALPHA_CUTOUT
+    level_matter = vec4(0.0);
+    ivec2 sheet;
+    if (find_level(Sampler0, uv, sheet)) {
+        level_matter = matter_of(pixel - vec2(sheet));
+    }
     level_from = vec3(0.0);
     if (dot(eye, eye) < 64.0) {
         vec4 center = inverse(ProjMat * ModelViewMat) * vec4(0.0, 0.0, 1.0, 0.0);

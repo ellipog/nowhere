@@ -11,6 +11,7 @@ Look fine_look(sampler2D atlas, ivec2 corner, vec3 at, vec3 n, vec3 way, vec2 me
     wide = sqrt(wide * longer);
     vec3 right = abs(n.x) > 0.5 ? vec3(0.0, 0.0, -n.x) : vec3(n.z, 0.0, 0.0);
     float u = dot(at, right);
+    vec2 slant = (n.y > 0.5 ? way.xz : vec2(dot(way, right), -way.y)) / max(-dot(way, n), 0.05);
     float plane = floor((abs(n.x) > 0.5 ? at.x + n.x * 3.0 : at.z + 31.0 + n.z * 3.0) + 0.5);
     float when = 0.5;
     if (n.y > -0.5) {
@@ -42,7 +43,7 @@ Look fine_look(sampler2D atlas, ivec2 corner, vec3 at, vec3 n, vec3 way, vec2 me
         float shine;
         if (hotel) look = patterned(atlas, corner, at.xz, gx, gy, 1.0, vec2(0.0), left);
         else if (ward) look = vinyl(atlas, corner, at.xz, gx, gy, left);
-        else if (tiled) look = flooded(atlas, corner, at.xz, me, wide, left, n, now);
+        else if (tiled) look = flooded(atlas, corner, at.xz, me, wide, left, n, slant, now);
         else if (cellar) look = poured(atlas, corner, at.xz, me, gx, gy, 1.0, now.cellar, now.time, left);
         else look = carpeted(atlas, corner, at.xz, me, gx, gy, vec2(0.0), left, now, shine);
         if (now.other > 0.0) {
@@ -54,10 +55,10 @@ Look fine_look(sampler2D atlas, ivec2 corner, vec3 at, vec3 n, vec3 way, vec2 me
     float row = floor(at.y * 8.0);
     if (hotel) look = papered_red(atlas, corner, u, at.y, gx, gy, plane, left, n, right);
     else if (ward) look = painted(atlas, corner, u, at.y, gx, gy, plane, left, n, right);
-    else if (tiled) look = glazed(atlas, corner, vec2(u, -at.y), wide, row == 8.0 || row == 22.0 ? vec3(0.055, 0.190, 0.185) : vec3(0.68, 0.72, 0.66), left, n, right, vec3(0.0, -1.0, 0.0));
+    else if (tiled) look = glazed(atlas, corner, vec2(u, -at.y), wide, row == 8.0 || row == 22.0 ? vec3(0.055, 0.190, 0.185) : vec3(0.68, 0.72, 0.66), left, n, right, vec3(0.0, -1.0, 0.0), slant);
     else if (cellar) look = formed(atlas, corner, u, at.y, gx, gy, plane, int(hash(floor(at.xz / 40.0) + 3.0) * 4.0), left, n, right);
     else {
-        look = papered(atlas, corner, u, at.y, gx, gy, plane, floor(u), left, now.area.y, n);
+        look = papered(atlas, corner, u, at.y, gx, gy, plane, floor(u), left, now.area.y, n, right);
         if (at.y < 0.09) {
             // the skirting
             look.color = mostly(vec3(0.40, 0.33, 0.19), vec3(0.45, 0.38, 0.27), now.area.y);

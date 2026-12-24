@@ -50,6 +50,28 @@ void box_of(sampler2D atlas, ivec2 corner, int n, out vec3 low, out vec3 high) {
     high = texelFetch(atlas, corner + number_at(n * 3 + 1), 0).rgb * PART - LESS;
 }
 
+// The four lamps that give a block the most: how far east, south and up of a place each is, and how bright it is, with 0 for none.
+struct Lamps {
+    vec4 east;
+    vec4 south;
+    float up;
+    vec4 power;
+};
+
+Lamps lamps_by(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, ivec2 cell, Now now) {
+    ivec2 on_sheet = (cell + to_sheet(base + cell) + base + SHEET * 4) % SHEET;
+    ivec3 more = whole_texel(atlas, corner + LAMPS_AT + ivec2(on_sheet.x * 2 + 1, on_sheet.y));
+    ivec4 four = ivec4(whole_texel(atlas, corner + LAMPS_AT + ivec2(on_sheet.x * 2, on_sheet.y)), more.r);
+    Lamps all;
+    all.east = vec4((four >> 4) - 8 + cell.x) + 0.25 - p.x;
+    all.south = vec4((four & 15) - 8 + cell.y) + 0.5 - p.z;
+    all.east += mix(vec4(0.0), vec4(0.002), lessThan(abs(all.east), vec4(0.001)));
+    all.south += mix(vec4(0.0), vec4(0.002), lessThan(abs(all.south), vec4(0.001)));
+    all.up = TOP + 0.02 - p.y;
+    all.power = LAMP_POWER * mix(vec4(now.on.x), vec4(now.on.y), notEqual(more.g & ivec4(1, 2, 4, 8), ivec4(0))) * vec4(greaterThan(four, ivec4(0)));
+    return all;
+}
+
 vec3 color_of(sampler2D atlas, ivec2 corner, int n) {
     return to_linear(texelFetch(atlas, corner + number_at(n * 3 + 2), 0).rgb);
 }
@@ -125,19 +147,12 @@ vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cel
     if (around == 0 && here.y == 0) {
         return vec2(1.0);
     }
-    // the four lamps that give it the most, and how much that is
-    ivec3 more = whole_texel(atlas, corner + LAMPS_AT + ivec2(on_sheet.x * 2 + 1, on_sheet.y));
-    ivec4 four = ivec4(whole_texel(atlas, corner + LAMPS_AT + ivec2(on_sheet.x * 2, on_sheet.y)), more.r);
-    ivec4 off_x = (four >> 4) - 8;
-    ivec4 off_z = (four & 15) - 8;
-    vec4 east = vec4(off_x + cell.x) + 0.25 - p.x;
-    vec4 south = vec4(off_z + cell.y) + 0.5 - p.z;
-    east += mix(vec4(0.0), vec4(0.002), lessThan(abs(east), vec4(0.001)));
-    south += mix(vec4(0.0), vec4(0.002), lessThan(abs(south), vec4(0.001)));
-    float up = TOP + 0.02 - p.y;
+    Lamps all = lamps_by(atlas, corner, p, base, cell, now);
+    vec4 east = all.east;
+    vec4 south = all.south;
+    float up = all.up;
     vec4 far = east * east + south * south + up * up;
-    vec4 gives = max(east * n.x + south * n.z + up * n.y, 0.0) * up / (far * far + 0.05) * LAMP_POWER;
-    gives *= mix(vec4(now.on.x), vec4(now.on.y), notEqual(more.g & ivec4(1, 2, 4, 8), ivec4(0))) * vec4(greaterThan(four, ivec4(0)));
+    vec4 gives = max(east * n.x + south * n.z + up * n.y, 0.0) * up / (far * far + 0.05) * all.power;
     vec4 stays = vec4(1.0);
     float open = 1.0;
     float past = 1.0;
@@ -204,10 +219,10 @@ vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cel
             }
         }
     }
-    float all = dot(gives, vec4(1.0));
+    float sum = dot(gives, vec4(1.0));
     // the light has been through a curve that makes more of its shade
     float before = pow(max(lit, 0.001) * 0.807, 0.704);
-    float straight = min(all, 0.80 * before);
-    float after = (all > 0.0 ? straight * dot(gives, stays) / all : 0.0) + (before - straight) * mix(1.0, open, 0.9);
+    float straight = min(sum, 0.80 * before);
+    float after = (sum > 0.0 ? straight * dot(gives, stays) / sum : 0.0) + (before - straight) * mix(1.0, open, 0.9);
     return vec2(mix(0.08, 1.0, pow(clamp(after / before, 0.0, 1.0), 2.3)), past);
 }
