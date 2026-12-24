@@ -33,20 +33,6 @@ bool find_level(sampler2D atlas, vec2 uv, out ivec2 corner) {
     return false;
 }
 
-vec3 to_linear(vec3 c) {
-    return c * c * (c * 0.305306011 + 0.682171111) + c * 0.012522878;
-}
-
-vec3 to_srgb(vec3 c) {
-    return max(1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, 0.0);
-}
-
-// The picture's curve, which the camcorder undoes to get the light back.
-const float EXPOSURE = 1.45;
-
-vec3 expose(vec3 c) {
-    return to_srgb(1.0 - exp(-c * EXPOSURE));
-}
 
 // A surface that repeats each block. Seen at a slant it takes several samples along the way it's squeezed.
 // Too far off for that, it's all its middle colour, which is `mean`.

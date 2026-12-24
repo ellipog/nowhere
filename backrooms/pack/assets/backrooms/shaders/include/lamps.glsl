@@ -6,6 +6,21 @@ float hash(vec2 p) {
     return fract((q.x + q.y) * q.z);
 }
 
+vec3 to_linear(vec3 c) {
+    return c * c * (c * 0.305306011 + 0.682171111) + c * 0.012522878;
+}
+
+vec3 to_srgb(vec3 c) {
+    return max(1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, 0.0);
+}
+
+// The picture's curve, which the camcorder undoes to get the light back.
+const float EXPOSURE = 1.45;
+
+vec3 expose(vec3 c) {
+    return to_srgb(1.0 - exp(-c * EXPOSURE));
+}
+
 // What it's like in the level at the moment.
 struct Now {
     // How much of the area here is dead lamps, standing water, tiles, and a ward. At most one of them isn't 0.
@@ -48,16 +63,17 @@ float lamp_on(int kind, ivec2 lamp, Now now) {
     return on * still_on(lamp, now.dark, now.time);
 }
 
-Now now_at(vec4 area, float camera_dark, float dark, vec3 ahead, float time) {
+// `dark` is how far the lamps are out, and how much of the area the camera is in has dead ones.
+Now now_at(vec4 area, vec2 dark, vec3 ahead, float time) {
     Now now;
     now.area = area;
-    now.dark = dark;
-    now.lamp = max(smoothstep(0.62, 0.92, dark), smoothstep(0.45, 0.85, camera_dark));
+    now.dark = dark.x;
+    now.lamp = max(smoothstep(0.62, 0.92, dark.x), smoothstep(0.45, 0.85, dark.y));
     now.ahead = ahead;
     now.time = time;
     // all of the lamps together, a little unsteady while they go
-    float left = 1.0 - smoothstep(0.14, 0.86, dark);
-    left *= mix(1.0, 0.72 + 0.28 * hash(vec2(floor(time * 24.0), 5.0)), smoothstep(0.0, 0.2, dark));
+    float left = 1.0 - smoothstep(0.14, 0.86, dark.x);
+    left *= mix(1.0, 0.72 + 0.28 * hash(vec2(floor(time * 24.0), 5.0)), smoothstep(0.0, 0.2, dark.x));
     now.on = left * vec2(1.0 - 0.99 * area.x, flicker(time));
     return now;
 }
@@ -73,5 +89,12 @@ vec3 camera_lamp(vec3 eye, vec3 n, Now now) {
     // a small lamp with a small mirror behind it: bright in the middle, a ring, and a little all around
     float beam = 0.70 * smoothstep(0.900, 0.995, c) + 0.30 * smoothstep(0.780, 0.905, c) + 0.035 * smoothstep(0.2, 0.9, c);
     beam *= 1.0 + 0.10 * sin(sqrt(max(1.0 - c, 0.0)) * 60.0);
-    return now.lamp * vec3(1.0, 0.84, 0.56) * 11.0 * beam * (0.12 + 0.88 * max(-dot(n, way), 0.0)) / (1.4 + far);
+    return now.lamp * vec3(1.0, 0.84, 0.56) * 11.0 * beam * (0.12 + 0.88 * max(-dot(n, way), 0.0)) / (2.6 + far);
+}
+
+// The air is stale, and hides a little of what's `far` away. `lit` is how much light there is.
+vec3 through_air(vec3 c, float far, float lit, Now now) {
+    float haze = 1.0 - exp(-max(far - 2.0, 0.0) * 0.011);
+    vec3 air = mix(vec3(0.42, 0.36, 0.17), vec3(0.36, 0.38, 0.32), max(now.area.z, now.area.w)) * 0.75;
+    return mix(c, air, haze * clamp(lit * 1.4, 0.05 * now.on.x, 1.0));
 }

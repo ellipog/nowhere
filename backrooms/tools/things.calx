@@ -1284,21 +1284,7 @@ fn taped(x: f64, y: f64, z: f64, on_wall: bool, seed: i32) -> Thing {
     return t
 }
 
-/// Its hands, that stopped whenever they did.
-fn hands(seed: i32) -> Thing {
-    var t = hung()
-    var d = dice(20, seed)
-    let f = t.facing("clock", 4.6, 1.6, 6.8)
-    let middle: V = (f.x_at(512.0), f.y_at(512.0), 16.5)
-    t.round("z", middle, 0.17, 16.35, 16.62, 8, "dark")
-    let hour = d.between(0.0, 12.0)
-    for (turn, long, thick) in [(hour / 12.0, 1.42, 0.085), (hour - hour.floor(), 2.25, 0.07)] {
-        let a = 2.0 * PI * turn
-        t.rod((middle.0 - 0.45 * sin(a), middle.1 - 0.45 * cos(a), 16.5), (middle.0 + long * sin(a), middle.1 + long * cos(a), 16.5), thick, 4, "dark")
-    }
-    return t
-}
-
+/// Its hands move, so moving.glsl draws them.
 fn clock() -> Thing {
     var t = hung()
     let f = t.facing("clock", 4.6, 1.6, 6.8)
@@ -1360,7 +1346,7 @@ pub fn things() -> List<(str, List<Layer>)> {
         ("panel", [(1, |_| panel())]),
         ("post", [(1, |_| post())]),
         ("door", [(1, |_| door()), (3, |i| taped(8.0, 21.0, 16.16, true, i))]),
-        ("clock", [(1, |_| clock()), (13, hands)]),
+        ("clock", [(1, |_| clock())]),
         ("exit", [(1, |_| exit())]),
         ("board", [(1, |_| board()), (4, posted)]),
         ("white_left", [(1, |_| whiteboard(false))]),

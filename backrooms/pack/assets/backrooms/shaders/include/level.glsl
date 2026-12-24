@@ -5,6 +5,8 @@
 #include <backrooms:light.glsl>
 #include <backrooms:rays.glsl>
 #include <backrooms:stuff.glsl>
+#include <backrooms:places.glsl>
+#include <backrooms:moving.glsl>
 
 // Where the furniture's pictures are, the same as in tools/patches.calx: all below the last, what's below the third in the
 // left two thirds, and to the right first what shines and then what gives light.
@@ -208,9 +210,23 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     } else if (furniture) {
         look.color = to_linear(textureGrad(atlas, texcoord, tx, ty).rgb);
         float edge = pow(1.0 - abs(dot(way, facing)), 5.0);
+        float wide = max(length(tx), length(ty)) * float(textureSize(atlas, 0).x);
+        // which of all those there are
+        float one = hash(vec2(lamp_of(cell)) + 101.0);
+        if (within(texel, CLOCK)) {
+            look.color = clock_hands(look.color, (texel - CLOCK.xy) / CLOCK.zw * 2.0 - 1.0, 2.0 * wide / CLOCK.z, one, now.time);
+        }
         if (texel.x > SHINY.x && texel.y > LIT && texel.y < MORE_THINGS) {
             // a window or a sign with a lamp in it, or a screen that's on
             light = vec3(1.25, 1.2, 1.08);
+            if (within(texel, SCREEN_ON)) {
+                look.color = vec3(0.0);
+                gleam = screen((texel - SCREEN_ON.xy) / SCREEN_ON.zw, wide / SCREEN_ON.z, one, now.dark > 0.5, now.time);
+                gleam += mirrored(atlas, corner, p, base, reflect(way, facing), now) * (0.030 + 0.6 * edge) * min(lit * 1.6 + 0.1, 1.0);
+            } else if (!within(texel, EXIT)) {
+                // the machines are on the same wires as the lamps. The signs have batteries
+                light *= mix(1.0, 0.94 + 0.06 * sin(now.time * 40.0 + one * 60.0), step(0.6, one)) * still_on(lamp_of(cell), now.dark, now.time);
+            }
         } else if (texel.x > SHINY.x && texel.y < LIT) {
             gleam = mirrored(atlas, corner, p, base, reflect(way, facing), now) * (0.045 + 0.7 * edge) * min(lit * 1.6 + 0.1, 1.0);
         } else {
@@ -346,10 +362,5 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         c += seen * shine * (0.02 + 0.5 * pow(slant, 5.0)) * 0.55;
     }
 
-    // stale air
-    float haze = 1.0 - exp(-max(dist - 2.0, 0.0) * 0.011);
-    vec3 air = mix(vec3(0.42, 0.36, 0.17), vec3(0.36, 0.38, 0.32), max(now.area.z, now.area.w)) * 0.75;
-    c = mix(c, air, haze * clamp(light.r * 1.4, 0.05 * now.on.x, 1.0));
-
-    return glows > 0.5 ? lamp_color : min(expose(c), vec3(0.98));
+    return glows > 0.5 ? lamp_color : min(expose(through_air(c, dist, light.r, now)), vec3(0.98));
 }

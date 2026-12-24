@@ -1,0 +1,73 @@
+#version 330
+#extension GL_ARB_separate_shader_objects : require
+
+// Places the corners of players and such. With entity.fsh it takes over from the game's own shader of that name, and gives them
+// the light of the level.
+
+#include <minecraft:globals.glsl>
+#include <minecraft:dynamictransforms.glsl>
+#include <minecraft:projection.glsl>
+#ifndef NO_CARDINAL_LIGHTING
+#include <minecraft:light.glsl>
+#endif
+#include <backrooms:pieces.glsl>
+
+layout(location = 0) in vec3 Position;
+layout(location = 1) in vec4 Color;
+layout(location = 2) in vec2 UV0;
+layout(location = 3) in ivec2 UV1;
+layout(location = 4) in ivec2 UV2;
+layout(location = 5) in vec3 Normal;
+
+#ifndef OIT_ALPHA_ONLY
+#ifndef NO_OVERLAY
+uniform sampler2D Sampler1;
+#endif
+#ifndef EMISSIVE
+uniform sampler2D Sampler2;
+#endif
+#endif
+
+layout(location = 0) out vec4 color;
+layout(location = 1) out vec4 over;
+layout(location = 2) out vec2 uv;
+layout(location = 3) out vec2 glint_uv;
+layout(location = 4) out vec3 eye;
+layout(location = 5) out vec3 normal;
+layout(location = 6) out vec4 area;
+// How far the lamps are out, how many are dead by the camera, how lit it is, and whether it's on the screen and not in there
+layout(location = 7) flat out vec4 lit;
+// What the game's own lights add up to, on the front and on the back
+layout(location = 8) out vec2 plain;
+
+void main() {
+    gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
+    color = Color;
+    eye = Position;
+    normal = Normal;
+
+    uv = UV0;
+#ifdef APPLY_TEXTURE_MATRIX
+    uv = (TextureMat * vec4(UV0, 0.0, 1.0)).xy;
+#endif
+    glint_uv = (TextureMat * vec4(UV0, 0.0, 1.0)).xy;
+
+    over = vec4(0.0, 0.0, 0.0, 1.0);
+#if !defined(NO_OVERLAY) && !defined(OIT_ALPHA_ONLY)
+    over = texelFetch(Sampler1, UV1, 0);
+#endif
+
+    // There's no light from a sky in the level, so with any it isn't in there
+    lit = vec4(0.0, 0.0, clamp(float(UV2.x) / 240.0, 0.0, 1.0), UV2.y > 8 ? 1.0 : 0.0);
+#if !defined(EMISSIVE) && !defined(OIT_ALPHA_ONLY)
+    lit.xy = texelFetch(Sampler2, ivec2(0, 8), 0).rg;
+#endif
+    vec2 place = Position.xz - CameraOffset.xz;
+    area = area_at(CameraBlockPos.xz + ivec2(floor(place)), fract(place));
+
+    plain = vec2(1.0);
+#ifndef NO_CARDINAL_LIGHTING
+    vec2 toward = minecraft_compute_light(Light0_Direction, Light1_Direction, Normal);
+    plain = vec2(minecraft_mix_light_separate(toward, vec4(1.0)).r, minecraft_mix_light_separate(-toward, vec4(1.0)).r);
+#endif
+}

@@ -9,7 +9,12 @@
 // Any of these can come with it:
 //
 //   cam       through the camcorder, into shots/cam-NAME.png
+//   film=8    films it for this many seconds, into shots/NAME.mp4. Takes ffmpeg
+//   walk=3    walks this far ahead while filming
+//   turn=40   and turns this much to the right
+//   out=2     and after so many seconds the lights go out, for 5
 //   time=60   so many seconds after the camcorder went on
+//   zoom=3    this much closer
 //   dark=1    with the lamps this far out, from 0 to 1
 //   area=2    as if the place were of this kind: 1 dead lamps, 2 water, 3 tiles, 4 a ward
 //   timing    says how long the graphics card takes, with what's behind the walls drawn too
@@ -22,6 +27,7 @@ import std.json
 import std.json.{Json}
 import std.math.{PI, atan2, cos, sin, tan}
 import std.nbt.{Tag, parse_snbt}
+import std.process.{Command, Stdio}
 import std.zip.{Zip}
 import art.{TALL, WIDE}
 import camcorder.{Camcorder}
@@ -425,6 +431,54 @@ fn draw(g: Gl, sections: List<(u32, i32)>) {
     }
 }
 
+/// The light map as lightmap.fsh makes it, with the lamps this far out, and with dead ones all around or not.
+fn light_map(dark: f64, dead: bool) -> List<u8> {
+    var lit = filled(16 * 16 * 4, 255u8)
+    lit[8 * 16 * 4] = u8.wrap(i32.saturate(dark * 255.0))
+    lit[8 * 16 * 4 + 1] = if dead { 255 } else { 0 }
+    return lit
+}
+
+/// Puts the camera somewhere, so many seconds after the camcorder went on. Returns the bytes of the game's `Globals`.
+fn aim(g: Gl, program: u32, v: View, seconds: f64, zoom: f64, block: (i32, i32, i32)) -> List<u8> {
+    let (bx, by, bz) = block
+    let eye = v.y + 1.62
+    var globals: List<u8> = []
+    for n in [bx, by, bz, 0] {
+        int(mut globals, n)
+    }
+    for n in [f64(bx) - v.x, f64(by) - eye, f64(bz) - v.z, seconds / 1200.0, f64(ACROSS), f64(DOWN), 0.0, 0.0] {
+        float(mut globals, n)
+    }
+    _ = g.uniforms(program, "Globals", 0, globals)
+    // 70 degrees up and down, from 5 cm to 1 km
+    let (near, far) = (0.05, 1000.0)
+    let up = zoom / tan(35.0 * PI / 180.0)
+    var lens: List<u8> = []
+    for n in [up * f64(DOWN) / f64(ACROSS), 0.0, 0.0, 0.0, 0.0, up, 0.0, 0.0, 0.0, 0.0, (far + near) / (near - far), -1.0, 0.0, 0.0, 2.0 * far * near / (near - far), 0.0] {
+        float(mut lens, n)
+    }
+    _ = g.uniforms(program, "Projection", 1, lens)
+    let (yaw, pitch) = (v.yaw * PI / 180.0, v.pitch * PI / 180.0)
+    let f: V = (-sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
+    let r: V = (-cos(yaw), 0.0, -sin(yaw))
+    let u: V = (r.1 * f.2 - r.2 * f.1, r.2 * f.0 - r.0 * f.2, r.0 * f.1 - r.1 * f.0)
+    var turned: List<u8> = []
+    for n in [r.0, u.0, -f.0, 0.0, r.1, u.1, -f.1, 0.0, r.2, u.2, -f.2, 0.0, 0.0, 0.0, 0.0, 1.0] {
+        float(mut turned, n)
+    }
+    for n in [ATLAS, ATLAS, 0, 0] {
+        int(mut turned, n)
+    }
+    _ = g.uniforms(program, "TerrainUniform", 2, turned)
+    var fog: List<u8> = []
+    for n in [0.0, 0.0, 0.0, 1.0, 1.0e6, 2.0e6, 1.0e6, 2.0e6, 1.0e6, 1.0e6, 0.0, 0.0] {
+        float(mut fog, n)
+    }
+    _ = g.uniforms(program, "Fog", 3, fog)
+    return globals
+}
+
 fn main() ! Error {
     _ = try enter()
     // what's left of the arguments without the words that say how
@@ -432,6 +486,8 @@ fn main() ! Error {
     var (cam, count_them, timing) = (false, false, false)
     var seconds = 24.0
     var dark = 0.0
+    var zoom = 1.0
+    var (film, walk, turn_by, lights) = (0.0, 0.0, 0.0, 1.0e9)
     var area = String()
     for a in args() {
         if a == "cam" {
@@ -442,6 +498,17 @@ fn main() ! Error {
             count_them = true
         } else if let ("time", s) = a.split_once("=") {
             seconds = f64.parse(s) ?? seconds
+        } else if let ("film", s) = a.split_once("=") {
+            film = f64.parse(s) ?? film
+            cam = true
+        } else if let ("walk", s) = a.split_once("=") {
+            walk = f64.parse(s) ?? walk
+        } else if let ("turn", s) = a.split_once("=") {
+            turn_by = f64.parse(s) ?? turn_by
+        } else if let ("out", s) = a.split_once("=") {
+            lights = f64.parse(s) ?? lights
+        } else if let ("zoom", s) = a.split_once("=") {
+            zoom = f64.parse(s) ?? zoom
         } else if let ("dark", s) = a.split_once("=") {
             dark = f64.parse(s) ?? dark
         } else if let ("area", s) = a.split_once("=") {
@@ -519,10 +586,8 @@ fn main() ! Error {
         }
     }
     g.picture(program, "Sampler0", 0, ATLAS, ATLAS, atlas)
-    // as lightmap.fsh makes it
-    var lit = filled(16 * 16 * 4, 255u8)
-    lit[8 * 16 * 4] = u8.wrap(i32.saturate(dark * 255.0))
-    g.picture(program, "Sampler2", 1, 16, 16, lit)
+    let dead = area == "1"
+    g.picture(program, "Sampler2", 1, 16, 16, light_map(dark, dead))
 
     let by_name = given.len() > 0 and given[0] == "near"
     var sheet_: List<List<u8>> = []
@@ -600,39 +665,7 @@ fn main() ! Error {
         }
         g.order(order)
 
-        var globals: List<u8> = []
-        for n in [bx, by, bz, 0] {
-            int(mut globals, n)
-        }
-        for n in [f64(bx) - v.x, f64(by) - eye, f64(bz) - v.z, seconds / 1200.0, f64(ACROSS), f64(DOWN), 0.0, 0.0] {
-            float(mut globals, n)
-        }
-        _ = g.uniforms(program, "Globals", 0, globals)
-        // 70 degrees up and down, from 5 cm to 1 km
-        let (near, far) = (0.05, 1000.0)
-        let up = 1.0 / tan(35.0 * PI / 180.0)
-        var lens: List<u8> = []
-        for n in [up * f64(DOWN) / f64(ACROSS), 0.0, 0.0, 0.0, 0.0, up, 0.0, 0.0, 0.0, 0.0, (far + near) / (near - far), -1.0, 0.0, 0.0, 2.0 * far * near / (near - far), 0.0] {
-            float(mut lens, n)
-        }
-        _ = g.uniforms(program, "Projection", 1, lens)
-        let (yaw, pitch) = (v.yaw * PI / 180.0, v.pitch * PI / 180.0)
-        let f: V = (-sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
-        let r: V = (-cos(yaw), 0.0, -sin(yaw))
-        let u: V = (r.1 * f.2 - r.2 * f.1, r.2 * f.0 - r.0 * f.2, r.0 * f.1 - r.1 * f.0)
-        var turned: List<u8> = []
-        for n in [r.0, u.0, -f.0, 0.0, r.1, u.1, -f.1, 0.0, r.2, u.2, -f.2, 0.0, 0.0, 0.0, 0.0, 1.0] {
-            float(mut turned, n)
-        }
-        for n in [ATLAS, ATLAS, 0, 0] {
-            int(mut turned, n)
-        }
-        _ = g.uniforms(program, "TerrainUniform", 2, turned)
-        var fog: List<u8> = []
-        for n in [0.0, 0.0, 0.0, 1.0, 1.0e6, 2.0e6, 1.0e6, 2.0e6, 1.0e6, 1.0e6, 0.0, 0.0] {
-            float(mut fog, n)
-        }
-        _ = g.uniforms(program, "Fog", 3, fog)
+        let globals = aim(g, program, v, seconds, zoom, (bx, by, bz))
         // the nearest first, as the game does, so what's behind them costs nothing
         sections.sort_by(|a, b| ((a.0 - bx).abs() + (a.2 - bz).abs()).cmp((b.0 - bx).abs() + (b.2 - bz).abs()))
 
@@ -660,6 +693,39 @@ fn main() ! Error {
             }
             println("{v.name}: {least} ms{if cam { ", and {more} ms for the camcorder" } else { "" }}")
         }
+        if film > 0.0 {
+            let c = camera else panic("there's no camcorder")
+            let wide = DOWN * 4 / 3
+            let to = "shots/{v.name}.mp4"
+            var maker = try Command.new("ffmpeg").args(["-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "{wide}x{DOWN}", "-r", "30", "-i", "-", "-c:v", "libx264", "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart", to.copy()]).stdin(Stdio.Pipe).spawn()
+            c.forget(g)
+            for i in 0..i32.saturate(film * 30.0) {
+                let t = f64(i) / 30.0
+                // as the game does it: a second to go out and four to come back
+                let gone = ((t - lights).min(1.0) - ((t - lights - 5.0) / 4.0).max(0.0)).max(dark)
+                g.renew(1, 16, 16, light_map(gone, dead))
+                let part = t / film
+                let ease = part * part * (3.0 - 2.0 * part)
+                let (yaw, far) = (v.yaw + turn_by * ease, walk * ease)
+                let there = View { name: v.name.copy(), x: v.x - far * sin(yaw * PI / 180.0), y: v.y + 0.030 * sin(far * 4.4), z: v.z + far * cos(yaw * PI / 180.0), yaw: yaw, pitch: v.pitch }
+                g.use_again(program)
+                let theirs = aim(g, program, there, seconds + t, zoom, (bx, by, bz))
+                draw(g, ready)
+                c.film(g, theirs)
+                let all = g.pixels()
+                var frame: List<u8> = []
+                frame.reserve(usize.wrap(wide * DOWN) * 3)
+                for y in 0usize..usize.wrap(DOWN) {
+                    let start = (y * usize.wrap(ACROSS) + usize.wrap((ACROSS - wide) / 2)) * 3
+                    frame.extend(all[start..start + usize.wrap(wide) * 3])
+                }
+                try maker.write(frame)
+            }
+            _ = maker.wait()
+            g.use_again(program)
+            println(to)
+            continue
+        }
         draw(g, ready)
         if let c = camera {
             c.forget(g)
@@ -682,7 +748,7 @@ fn main() ! Error {
         try picture.save(to.copy())
         println(to)
     }
-    if by_name {
+    if sheet_.len() > 0 {
         // all of them on one, two to a row
         let (w, h) = (usize.wrap(ACROSS / 2), usize.wrap(DOWN / 2))
         let rows = (sheet_.len() + 1) / 2

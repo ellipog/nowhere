@@ -38,10 +38,14 @@ fn with_includes(text: String, jar: Zip) -> String ! Error {
     return out
 }
 
-/// A shader by its name, such as `minecraft:core/terrain` and `vsh`, with what's defined for it.
-pub fn shader(name: String, end: str, defines: String, jar: Zip) -> String ! Error {
+/// A shader by its name, such as `minecraft:core/terrain` and `vsh`.
+pub fn source(name: String, end: str, jar: Zip) -> String ! Error {
     let (space, path) = name.split_once(":") else fail "{name} has no namespace"
-    let all = try with_includes(try file("assets/{space}/shaders/{path}.{end}", jar), jar)
-    // the names as they are outside Vulkan
-    return all.replace("#version 330", "#version 330\n{defines}").replace("gl_VertexIndex", "gl_VertexID")
+    return try with_includes(try file("assets/{space}/shaders/{path}.{end}", jar), jar)
+}
+
+/// The same for OpenGL, with what's defined for it.
+pub fn shader(name: String, end: str, defines: String, jar: Zip) -> String ! Error {
+    // some names are others outside Vulkan
+    return (try source(name, end, jar)).replace("#version 330", "#version 330\n{defines}").replace("gl_VertexIndex", "gl_VertexID")
 }

@@ -35,6 +35,7 @@ layout(location = 5) out vec3 camera_place;
 layout(location = 6) flat out ivec2 level_base;
 layout(location = 7) out float level_lit;
 layout(location = 8) out vec4 level_area;
+// How far the lamps are out, and how much of where the camera is has dead ones
 layout(location = 9) flat out vec2 level_dark;
 layout(location = 10) flat out int level_set;
 
@@ -91,9 +92,10 @@ void main() {
     ivec3 block = ChunkPosition + ivec3(byte_of(face.x, 0), byte_of(face.x, 1), byte_of(face.x, 2)) / 15;
     level_area = area_at(block.xz, place.xz + vec2(ChunkPosition.xz - block.xz));
     level_set = set_at(block.xz);
-    level_dark = vec2(area_at(CameraBlockPos.xz, -CameraOffset.xz).x, 0.0);
-#ifndef OIT_ALPHA_ONLY
-    // how far the lamps are out, which lightmap.fsh left there
-    level_dark.y = texelFetch(Sampler2, ivec2(0, 8), 0).r;
+#ifdef OIT_ALPHA_ONLY
+    level_dark = vec2(0.0);
+#else
+    // which lightmap.fsh left there
+    level_dark = texelFetch(Sampler2, ivec2(0, 8), 0).rg;
 #endif
 }

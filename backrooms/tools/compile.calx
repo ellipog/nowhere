@@ -1,0 +1,175 @@
+/// Compiles all of the pack's shaders with the compiler the game has, shaderc, and set up the way the game does it, for each
+/// set of features the game builds them with. It finds what the game would refuse, without starting it. Windows only.
+///
+///   calx run --release tools/compile.calx
+
+import std.c.{CLibrary}
+import std.env.{variable}
+import std.fs.{is_dir, is_file, make_dir_all, read, walk, write}
+import std.zip.{Zip}
+import place.{enter}
+import shaders.{game, source}
+
+type Make = extern "C" fn() -> usize
+type Target = extern "C" fn(usize, i32, u32)
+type Flag = extern "C" fn(usize, bool)
+type Level = extern "C" fn(usize, i32)
+type Macro = extern "C" fn(usize, *const u8, usize, *const u8, usize)
+type Compile = extern "C" fn(usize, *const u8, usize, i32, *const u8, *const u8, usize) -> usize
+type Ask = extern "C" fn(usize) -> i32
+type Say = extern "C" fn(usize) -> *const u8
+type Drop = extern "C" fn(usize)
+
+const VULKAN_1_2: u32 = 0x402000
+
+/// The compiler as the game ships it, out of its library's jar.
+fn from_game() -> String ! Error {
+    let to = String("../run/shaderc/shaderc.dll")
+    if is_file(to) {
+        return to
+    }
+    let home = variable("USERPROFILE") ?? "."
+    for root in ["{home}/.gradle/caches/modules-2/files-2.1/org.lwjgl/lwjgl-shaderc", "{home}/AppData/Roaming/.minecraft/libraries/org/lwjgl/lwjgl-shaderc"] {
+        if not is_dir(root) {
+            continue
+        }
+        for at in try walk(root) {
+            let path = at.path.copy()
+            if path.ends_with("natives-windows.jar") {
+                let jar = try Zip.open(try read(path))
+                for e in jar.entries() {
+                    if e.name.ends_with("/shaderc.dll") {
+                        try make_dir_all("../run/shaderc")
+                        try write(to, try jar.read_named(e.name.copy()))
+                        return to
+                    }
+                }
+            }
+        }
+    }
+    fail "the game's libraries aren't on this computer"
+}
+
+fn text(s: String) -> List<u8> {
+    var out = s.to_bytes()
+    out.push(0)
+    return out
+}
+
+struct Compiler {
+    library: CLibrary
+    compiler: usize
+}
+
+impl Compiler {
+    fn open() -> Compiler ! Error {
+        unsafe {
+            let library = try CLibrary.open(try from_game())
+            let compiler = library.symbol("shaderc_compiler_initialize").to_fn<Make>()()
+            return Compiler { library: library, compiler: compiler }
+        }
+    }
+
+    /// What's wrong with a shader, or nothing.
+    fn wrong(self, name: String, code: String, vertex: bool, defines: List<(String, String)>) -> String? {
+        unsafe {
+            let how = self.library.symbol("shaderc_compile_options_initialize").to_fn<Make>()()
+            self.library.symbol("shaderc_compile_options_set_target_env").to_fn<Target>()(how, 0, VULKAN_1_2)
+            self.library.symbol("shaderc_compile_options_set_auto_bind_uniforms").to_fn<Flag>()(how, true)
+            self.library.symbol("shaderc_compile_options_set_optimization_level").to_fn<Level>()(how, 0)
+            let define = self.library.symbol("shaderc_compile_options_add_macro_definition").to_fn<Macro>()
+            for (key, value) in defines {
+                define(how, text(key.copy()).as_ptr(), key.len(), text(value.copy()).as_ptr(), value.len())
+            }
+            let bytes = text(code)
+            let made = self.library.symbol("shaderc_compile_into_spv").to_fn<Compile>()(self.compiler, bytes.as_ptr(), bytes.len() - 1, if vertex { 0 } else { 1 }, text(name).as_ptr(), text("main").as_ptr(), how)
+            var said: String? = none
+            if self.library.symbol("shaderc_result_get_compilation_status").to_fn<Ask>()(made) != 0 {
+                let from = self.library.symbol("shaderc_result_get_error_message").to_fn<Say>()(made)
+                var all: List<u8> = []
+                var i = 0usize
+                while from.add(i).read() != 0 {
+                    all.push(from.add(i).read())
+                    i += 1
+                }
+                said = some(String.from_utf8(all) ?? "it didn't say why")
+            }
+            self.library.symbol("shaderc_result_release").to_fn<Drop>()(made)
+            self.library.symbol("shaderc_compile_options_release").to_fn<Drop>()(how)
+            return said
+        }
+    }
+}
+
+/// Every mix of these, each on or off. Those with a `|` in them are more than one name.
+fn mixes(of: List<str>) -> List<String> {
+    var out: List<String> = [String()]
+    for one in of {
+        for had in out.copy() {
+            out.push(if had.is_empty() { String(one) } else { "{had}|{one}" })
+        }
+    }
+    return out
+}
+
+const OIT: [str; 3] = ["OIT|OIT_NUMBER_OF_DEPTH_BINS=64|OIT_TRANSMITTANCE_TARGET_COUNT=4|OIT_ALPHA_ONLY|OIT_DEPTH_BOUNDS", "OIT|OIT_NUMBER_OF_DEPTH_BINS=64|OIT_TRANSMITTANCE_TARGET_COUNT=4|OIT_ALPHA_ONLY|OIT_TRANSMITTANCE", "OIT|OIT_NUMBER_OF_DEPTH_BINS=64|OIT_TRANSMITTANCE_TARGET_COUNT=4|OIT_ACCUMULATE"]
+
+/// The features a shader can be built with, by its name.
+fn features(name: String) -> List<String> {
+    let base = match name {
+        "minecraft:core/terrain" => mixes(["ALPHA_CUTOUT=0.5", "MULTIDRAW_TERRAIN", "IMPROVED_FOG", "CLOUDS_IN_FOG", "CHECK_WATER_MASK"]),
+        "minecraft:core/entity" => mixes(["ALPHA_CUTOUT=0.1", "PER_FACE_LIGHTING", "NO_CARDINAL_LIGHTING", "NO_OVERLAY", "EMISSIVE", "GLINT", "DISSOLVE", "APPLY_TEXTURE_MATRIX"]).filter(|f| not (f.contains("PER_FACE") and f.contains("NO_CARDINAL"))),
+        "minecraft:core/item" => mixes(["GLINT", "GLINT_SPECIAL"]).map(|f| if f.is_empty() { String("ALPHA_CUTOUT=0.1") } else { "ALPHA_CUTOUT=0.1|{f}" }),
+        _ => [String()],
+    }
+    var out = base.copy()
+    if name.starts_with("minecraft:core/") and not name.ends_with("lightmap") {
+        for stage in OIT {
+            for f in base {
+                if not f.contains("FOG") and not f.contains("WATER") {
+                    out.push(if f.is_empty() { String(stage) } else { "{f}|{stage}" })
+                }
+            }
+        }
+    }
+    return out
+}
+
+fn main() ! Error {
+    _ = try enter()
+    let jar = try game()
+    let compiler = try Compiler.open()
+    var (built, bad) = (0, 0)
+    for at in try walk("pack/assets") {
+        let path = at.path.replace("\\", "/")
+        let vertex = path.ends_with(".vsh")
+        if not vertex and not path.ends_with(".fsh") {
+            continue
+        }
+        let parts = path.split("/shaders/")
+        let space = parts[0].split("/")
+        let name = "{space[space.len() - 1]}:{parts[1][..parts[1].len() - 4]}"
+        let code = try source(name, if vertex { "vsh" } else { "fsh" }, jar)
+        var said: List<String> = []
+        for f in features(name) {
+            var defines: List<(String, String)> = [("RENDERPEARL_DEPTH_IS_ZERO_TO_ONE", ""), ("PER_FACE_INCREMENT", "2"), ("PER_BAKED_FACE_INCREMENT", "8"), ("PER_BAKED_FACE_VERTEX_INCREMENT", "2")]
+            for one in f.split("|") {
+                if let (key, value) = one.split_once("=") {
+                    defines.push((key.copy(), value.copy()))
+                } else if not one.is_empty() {
+                    defines.push((one.copy(), String()))
+                }
+            }
+            built += 1
+            if let why = compiler.wrong(name, code, vertex, defines) {
+                bad += 1
+                if not said.contains(why) {
+                    println("{path} with {f}:\n{why}")
+                    said.push(why)
+                }
+            }
+        }
+    }
+    println("{built} built, {bad} of them wrong")
+    assert(bad == 0)
+}

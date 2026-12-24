@@ -74,7 +74,7 @@ void main() {
     ivec2 corner;
     if (find_level(Sampler0, uv, corner)) {
         vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);
-        Now now = now_at(level_area, level_dark.x, level_dark.y, ahead, GameTime * 1200.0);
+        Now now = now_at(level_area, level_dark, ahead, GameTime * 1200.0);
         fragColor = vec4(draw_level(Sampler0, corner, uv, level_place, level_base, camera_place, level_lit, level_set, px, py, tx, ty, now), 1.0);
         return;
     }

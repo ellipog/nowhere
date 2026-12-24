@@ -224,6 +224,15 @@ impl Gl {
         }
     }
 
+    /// Puts something else in a picture that `picture` made.
+    pub fn renew(self, slot: u32, wide: i32, tall: i32, pixels: List<u8>) {
+        unsafe {
+            self.at("glActiveTexture").to_fn<One>()(0x84C0 + slot)
+            self.at("glTexImage2D").to_fn<Pixels>()(TEXTURE, 0, 0x8058, wide, tall, 0, 0x1908, 0x1401, pixels.as_ptr())
+            self.at("glActiveTexture").to_fn<One>()(0x84C0 + SPARE)
+        }
+    }
+
     /// Gives one of the program's samplers a row of whole numbers, four to a texel.
     pub fn numbers(self, program: u32, name: String, slot: u32, bytes: List<u8>) {
         unsafe {

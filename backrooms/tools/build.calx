@@ -14,12 +14,27 @@ import place.{enter}
 import furnish.{Furniture, furnish}
 import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
+import patches.{patches}
 import pieces.{ACROSS, DOWN, SIDE}
 import sheet.{LAYERS, WITH_CHAIR, WITH_HOLE, lay}
 
 const ROOT: str = "."
 const SCAN: str = "source/carpet/Carpet011_1K-PNG"
 const SEED: u64 = 1
+
+// ---- for the shaders
+
+/// Writes where in the texture the pictures are that the shaders have to find.
+fn places() ! Error {
+    var out = String("// Where some of the furniture's pictures are in the texture: left, top, width and height. Made by tools/build.calx.\n\n")
+    for p in patches() {
+        if ["clock", "screen_on", "exit"].contains(p.name) {
+            out.push_str("const vec4 {p.name.to_upper_root()} = vec4({p.x}.0, {p.y}.0, {p.w}.0, {p.h}.0);\n")
+        }
+    }
+    out.push_str("\nbool within(vec2 texel, vec4 place) \{\n    return all(greaterThan(texel, place.xy - 2.0)) && all(lessThan(texel, place.xy + place.zw + 2.0));\n\}\n")
+    try write_text("{ROOT}/pack/assets/backrooms/shaders/include/places.glsl", out)
+}
 
 // ---- the level, for the plugin
 
@@ -72,6 +87,7 @@ fn main() ! Error {
     _ = try enter()
     let l = make(SEED)
     try models()
+    try places()
     let sets = furnish(l, SEED)
     try plugin(l, sets)
     try write_text("{ROOT}/plan.txt", draw(l))
