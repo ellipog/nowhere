@@ -1,0 +1,43 @@
+# Builds the resource pack and the plugin with the newest Calcite nightly, and runs the plugin's tests.
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get Calx and wasm-ld
+        run: |
+          set -euo pipefail
+          curl -fsSL https://calxlang.com/install.sh | sh
+          echo "$HOME/.calx/bin" >> "$GITHUB_PATH"
+          ld=$(ls -d /usr/lib/llvm-*/bin 2>/dev/null | sort -V | tail -1 || true)
+          if [ ! -x "$ld/wasm-ld" ]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q lld
+            ld=$(ls -d /usr/lib/llvm-*/bin | sort -V | tail -1)
+          fi
+          echo "$ld" >> "$GITHUB_PATH"
+
+      - name: Get Calcite's plugin SDK
+        run: calx run --release tools/setup.calx
+
+      - name: Build the pack and the plugin
+        run: calx run --release tools/serve.calx -- build
+
+      - name: Test
+        run: calx test --release plugin/tests.calx
