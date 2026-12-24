@@ -4,12 +4,14 @@
 #include <backrooms:lamps.glsl>
 #include <backrooms:light.glsl>
 #include <backrooms:solids.glsl>
+#include <backrooms:places.glsl>
+#include <backrooms:programs.glsl>
+#include <backrooms:signs.glsl>
 #include <backrooms:rays.glsl>
 #include <backrooms:stuff.glsl>
-#include <backrooms:places.glsl>
 #include <backrooms:clocks.glsl>
-#include <backrooms:programs.glsl>
 #include <backrooms:terminal.glsl>
+#include <backrooms:glow.glsl>
 
 // Where the furniture's pictures are, the same as in tools/patches.calx: all below the last, what's below the third in the
 // left two thirds, and to the right first what shines and then what gives light.
@@ -49,6 +51,10 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     // ---- light
 
     bool furniture = texel.y > MORE_THINGS || texel.x < 2048.0 && texel.y > THINGS || all(greaterThan(texel, SHINY));
+    // what's a thing itself has some shade of its own already
+    bool own = furniture || part == ivec2(0, 1);
+    vec3 shone;
+    Beam beam = glow(atlas, corner, own ? p + facing * 0.03 : out_, own ? facing : n, base, cell, dist < 40.0 ? sets : 0, now.on.x, shone, now);
     vec3 light;
     bool under = n.y < -0.5;
     bool over = n.y > 0.5;
@@ -103,10 +109,9 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     }
 
     if (shade > 0.0 && p.y < TOP - 0.01) {
-        // what's a thing itself has some shade of its own already
-        bool own = furniture || part == ivec2(0, 1);
-        float keeps = shaded(atlas, corner, own ? p + facing * 0.03 : p, own ? facing : n, base, cell, sets, light.r, own, now);
-        light *= mix(1.0, keeps, shade * (own ? 0.7 : 1.0));
+        vec2 keeps = shaded(atlas, corner, own ? p + facing * 0.03 : p, own ? facing : n, base, cell, sets, light.r, own, beam, now);
+        light *= mix(1.0, keeps.x, shade * (own ? 0.7 : 1.0));
+        beam.light *= mix(1.0, keeps.y, shade);
     }
 
     // some rooms have been left longer than others
@@ -332,7 +337,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     }
     light *= corner_dark;
     vec3 torch = camera_lamp(eye, look.n, now);
-    vec3 c = look.color * (light + torch * mix(1.0, corner_dark, 0.5)) + gleam;
+    vec3 c = look.color * (light + (torch + beam.light + shone) * mix(1.0, corner_dark, 0.5)) + gleam;
 
     if (look.gloss > 0.0) {
         // what's in front of it, in it: most at a slant

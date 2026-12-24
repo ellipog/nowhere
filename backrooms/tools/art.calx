@@ -35,6 +35,11 @@ const AROUND: (i32, i32) = (2856, 0)
 /// How far shade goes, in blocks. solids.glsl has the same.
 const REACH: f64 = 1.6
 const BOXES: (i32, i32) = (2944, 3112)
+/// What shines near each block, with each set of furniture below the other, and then once more for two more of them.
+const GLOWS: (i32, i32) = (2960, 0)
+/// What shines by itself, as glow.glsl counts it: how far that goes, how strong it is, and how far in front of the middle of its
+/// block it's from.
+const GLOWING: [(str, f64, f64, f64); 4] = [("", 0.0, 0.0, 0.0), ("vending", 6.5, 1.4, 0.47), ("exit", 5.5, 0.5, 0.63), ("computer_on", 3.6, 0.35, 0.10)]
 const WALLS: i32 = 1024
 /// What the computers show: their letters, then what's there when, then all that's written.
 pub const SCREENS: (i32, i32) = (2560, 3328)
@@ -536,7 +541,76 @@ impl Atlas {
             }
         }
         try self.solids(l, sets)
+        for (set, all) in sets.enumerate() {
+            self.glows(l, set, all)
+        }
     }
+
+    /// Writes which four of what shines in its piece give each block the most.
+    fn glows(mut self, l: Level, set: usize, all: Furniture) {
+        var near: List<List<(f64, i32)>> = []
+        for _ in 0..W * D {
+            near.push([])
+        }
+        for t in all.things {
+            for (kind, (name, reach, strong, ahead)) in GLOWING.enumerate() {
+                if kind == 0 or not t.state.starts_with("nowhere:{name}[") {
+                    continue
+                }
+                for (face, (way, dx, dz)) in [("north", 0.0, -1.0), ("east", 1.0, 0.0), ("south", 0.0, 1.0), ("west", -1.0, 0.0)].enumerate() {
+                    if not t.state.contains("facing={way}") {
+                        continue
+                    }
+                    let (gx, gz) = (f64(t.x) + 0.5 + dx * ahead, f64(t.z) + 0.5 + dz * ahead)
+                    for z in (t.z - 7).max(t.z / SIDE * SIDE)..(t.z + 9).min((t.z / SIDE + 1) * SIDE) {
+                        for x in (t.x - 7).max(t.x / SIDE * SIDE)..(t.x + 9).min((t.x / SIDE + 1) * SIDE) {
+                            let (off_x, off_z) = (f64(x) + 0.5 - gx, f64(z) + 0.5 - gz)
+                            let far = (off_x * off_x + off_z * off_z).sqrt()
+                            // none that's behind it, or where the walls are in between
+                            if far > reach + 0.7 or off_x * dx + off_z * dz < -0.75 or l.is_wall(x, z) or not sees(l, gx, gz, x, z) {
+                                continue
+                            }
+                            near[usize.wrap(z * W + x)].push((strong / (far * far + 0.3), (i32.wrap(u32.wrap(kind)) << 10) | (i32.wrap(u32.wrap(face)) << 8) | ((t.x - x + 8) << 4) | (t.z - z + 8)))
+                        }
+                    }
+                }
+            }
+        }
+        var most = 0usize
+        for (at, found) in near.enumerate() {
+            var best = found.copy()
+            best.sort_by(|a, b| b.0.total_cmp(a.0))
+            most = most.max(best.len())
+            let (x, z) = (i32.wrap(u32.wrap(at)) % W, i32.wrap(u32.wrap(at)) / W)
+            var bits = [0; 4]
+            for i in 0usize..best.len().min(4) {
+                bits[i] = best[i].1
+            }
+            for (half, (a, b)) in [(bits[0], bits[1]), (bits[2], bits[3])].enumerate() {
+                self.raw(GLOWS.0 + x, GLOWS.1 + (i32.wrap(u32.wrap(half)) * 3 + i32.wrap(u32.wrap(set))) * D + z, u8.wrap(a >> 4), u8.wrap(a << 4 | b >> 8), u8.wrap(b))
+            }
+        }
+        println("up to {most} things shine on one block")
+    }
+}
+
+/// Whether any of a block can be seen from a place, past the walls.
+fn sees(l: Level, gx: f64, gz: f64, x: i32, z: i32) -> bool {
+    for (ox, oz) in [(0.5, 0.5), (0.05, 0.05), (0.95, 0.05), (0.05, 0.95), (0.95, 0.95)] {
+        let (tx, tz) = (f64(x) + ox - gx, f64(z) + oz - gz)
+        var clear = true
+        for i in 1..60 {
+            let s = f64(i) / 60.0
+            if l.is_wall(i32.saturate((gx + tx * s).floor()), i32.saturate((gz + tz * s).floor())) {
+                clear = false
+                break
+            }
+        }
+        if clear {
+            return true
+        }
+    }
+    return false
 }
 
 /// Whether what stands in a block can shade one that it's `n` from: 5 across, with that one in the middle. What's low has to

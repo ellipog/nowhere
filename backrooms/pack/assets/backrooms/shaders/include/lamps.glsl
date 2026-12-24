@@ -88,6 +88,9 @@ vec3 camera_lamp(vec3 eye, vec3 n, Now now) {
     float c = dot(way, now.ahead);
     // a small lamp with a small mirror behind it: bright in the middle, a ring, and a little all around
     float beam = 0.70 * smoothstep(0.900, 0.995, c) + 0.30 * smoothstep(0.780, 0.905, c) + 0.035 * smoothstep(0.2, 0.9, c);
+    // its battery isn't new
+    float spell = hash(vec2(floor(now.time * 0.23), 21.0));
+    beam *= spell < 0.22 && fract(now.time * 0.23) < 0.30 && hash(vec2(floor(now.time * 13.0), 23.0)) < 0.45 ? 0.25 : 0.96 + 0.04 * sin(now.time * 9.0);
     beam *= 1.0 + 0.10 * sin(sqrt(max(1.0 - c, 0.0)) * 60.0);
     return now.lamp * vec3(1.0, 0.84, 0.56) * 11.0 * beam * (0.12 + 0.88 * max(-dot(n, way), 0.0)) / (2.6 + far);
 }

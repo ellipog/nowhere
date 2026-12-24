@@ -65,9 +65,44 @@ float covers(vec3 low, vec3 high) {
     return max(x.x * z.x, x.y * z.y);
 }
 
+// How much of a light a box hides, from 0 to 1. `g` is the light and `wide` half its width and height, and all of it is as seen
+// from the place that's lit.
+float in_front(vec3 low, vec3 high, vec3 g, vec2 wide) {
+    float far = length(g.xz);
+    vec2 way = g.xz / far;
+    vec2 middle = 0.5 * (low.xz + high.xz);
+    vec2 half_ = 0.5 * (high.xz - low.xz);
+    float along = dot(middle, way);
+    float deep = dot(half_, abs(way));
+    float first = max((along - deep) / far, 0.0);
+    float last = min((along + deep) / far, 1.0);
+    if (first >= last) {
+        return 0.0;
+    }
+    // where on the way there it's the most in it
+    float t = abs(g.y) > 0.01 ? clamp(0.5 * (low.y + high.y) / g.y, first, last) : 0.5 * (first + last);
+    float aside = dot(middle, vec2(-way.y, way.x));
+    float side = dot(half_, abs(way.yx));
+    vec2 soft = wide * t + 0.012;
+    float x = clamp((min(soft.x, aside + side) - max(-soft.x, aside - side)) / (2.0 * soft.x), 0.0, 1.0);
+    float y = clamp((min(g.y * t + soft.y, high.y) - max(g.y * t - soft.y, low.y)) / (2.0 * soft.y), 0.0, 1.0);
+    return x * y;
+}
+
+// A light that's near, as glow.glsl finds it: what it gives, where it is from the place that's lit, half its width and height, the
+// block it's in, and how high up what's in there can be in its way.
+struct Beam {
+    vec3 light;
+    vec3 g;
+    vec2 wide;
+    ivec2 cell;
+    float under;
+};
+
 // How much of its light a place keeps, with the furniture around it. `p` is from `base`, `n` is the way its surface faces, and
 // `lit` is how bright it is with nothing there. What it's part of itself doesn't count for furniture: that's what `own` is for.
-float shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell, int sets, float lit, bool own, Now now) {
+// The second number is for the light of `beam`.
+vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell, int sets, float lit, bool own, Beam beam, Now now) {
     ivec2 to = to_sheet(base + cell) + base;
     int set = set_of(sets, base + cell);
     ivec2 on_sheet = (cell + to + SHEET * 4) % SHEET;
@@ -75,7 +110,7 @@ float shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 ce
     int around = bits.r | bits.g << 8 | bits.b << 16;
     ivec3 here = thing_at(atlas, corner, cell + to, set, base + cell);
     if (around == 0 && here.y == 0) {
-        return 1.0;
+        return vec2(1.0);
     }
     // the four lamps that give it the most, and how much that is
     ivec3 more = whole_texel(atlas, corner + LAMPS_AT + ivec2(on_sheet.x * 2 + 1, on_sheet.y));
@@ -92,6 +127,8 @@ float shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 ce
     gives *= mix(vec4(now.on.x), vec4(now.on.y), notEqual(more.g & ivec4(1, 2, 4, 8), ivec4(0))) * vec4(greaterThan(four, ivec4(0)));
     vec4 stays = vec4(1.0);
     float open = 1.0;
+    float past = 1.0;
+    bool shines = beam.light != vec3(0.0);
     ivec2 piece = (base + cell + SIDE * 2000000) / SIDE;
     // a column or a row of blocks two away is too far for most of this one
     vec2 inside = p.xz - vec2(cell);
@@ -140,6 +177,9 @@ float shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 ce
             if (high.y > 0.0) {
                 stays *= 1.0 - counts * hides(low, high, east, south, up);
             }
+            if (shines && (there != beam.cell || high.y + p.y < beam.under)) {
+                past *= 1.0 - counts * in_front(low, high, beam.g, beam.wide);
+            }
             if (h.y > 0.0) {
                 open *= 1.0 - 0.92 * counts * covers(l, h);
             }
@@ -150,5 +190,5 @@ float shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 ce
     float before = pow(max(lit, 0.001) * 0.807, 0.704);
     float straight = min(all, 0.80 * before);
     float after = (all > 0.0 ? straight * dot(gives, stays) / all : 0.0) + (before - straight) * mix(1.0, open, 0.9);
-    return mix(0.08, 1.0, pow(clamp(after / before, 0.0, 1.0), 2.3));
+    return vec2(mix(0.08, 1.0, pow(clamp(after / before, 0.0, 1.0), 2.3)), past);
 }

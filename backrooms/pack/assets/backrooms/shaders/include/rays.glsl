@@ -41,6 +41,8 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
     vec3 seen = vec3(0.0);
     vec3 n = vec3(0.0, -sign(r.y), 0.0);
     bool met = false;
+    ivec2 before = cell;
+    int its = set;
     for (int i = 0; i < 30; i++) {
         float out_ = min(next.x, next.y);
         ivec3 thing = thing_at(atlas, corner, cell + to, set, base + cell);
@@ -65,6 +67,8 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
                 seen = color_of(atlas, corner, which) * lit * (0.62 + 0.38 * n.y) * (0.55 + 0.45 * smoothstep(0.0, 0.9, at.y));
                 t = there;
                 met = true;
+                before = cell;
+                its = set;
                 break;
             }
             n = vec3(0.0, -sign(r.y), 0.0);
@@ -76,6 +80,8 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
         t = out_;
         bool x = next.x < next.y;
         ivec2 was = cell + to;
+        before = cell;
+        its = set;
         cell += x ? ivec2(go.x, 0) : ivec2(0, go.y);
         next += x ? vec2(abs(inv.x), 0.0) : vec2(0.0, abs(inv.z));
         ivec2 now_in = (base + cell + SIDE * 2000000) / SIDE;
@@ -122,6 +128,13 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
         }
     }
     seen += camera_lamp(eye + r * t, n, now) * (met ? 0.3 : 0.2);
+    if (met && its > 0) {
+        ivec2 on_sheet = (before + to_sheet(base + before) + base + SHEET * 4) % SHEET;
+        ivec3 near = whole_texel(atlas, corner + GLOWS_AT + ivec2(on_sheet.x, on_sheet.y + (its - 1) * SHEET.y));
+        if (near != ivec3(0)) {
+            seen += shines_at(atlas, corner, near, before, cell, at, n, now);
+        }
+    }
     // it's a long way, with the same stale air
     return vec4(mix(seen, vec3(0.30, 0.26, 0.13) * min(seen.r * 2.0, 1.0), 1.0 - exp(-t * 0.02)), t);
 }

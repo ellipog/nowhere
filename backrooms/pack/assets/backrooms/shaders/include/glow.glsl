@@ -1,0 +1,131 @@
+// The light that what shines by itself throws on what's around it.
+
+// How much of a light gets to a place, past the walls. `p` is from `base`, and `g` is the light from `p`. It's in the block
+// `from_`, which isn't in its way. What the furniture hides is up to solids.glsl.
+float gets_there(sampler2D atlas, ivec2 corner, vec3 p, vec3 g, vec2 wide, ivec2 base, ivec2 from_) {
+    bool east = abs(g.x) > abs(g.z);
+    vec2 from = east ? p.xz : p.zx;
+    vec2 go = east ? g.xz : g.zx;
+    int a = int(floor(from.x));
+    int b = int(floor(from.x + go.x));
+    int step_ = b < a ? -1 : 1;
+    float hidden = 0.0;
+    ivec2 piece = ivec2(-1);
+    ivec2 to = ivec2(0);
+    for (int i = 0; i < 9; i++) {
+        int column = a + i * step_;
+        // how far to the side the way is there, and a little to both sides of that
+        float s0 = clamp((float(column) - from.x) / go.x, 0.0, 1.0);
+        float s1 = clamp((float(column + 1) - from.x) / go.x, 0.0, 1.0);
+        float r0 = from.y + go.y * s0;
+        float r1 = from.y + go.y * s1;
+        int row = int(floor(min(r0, r1) - 0.18));
+        int until = int(floor(max(r0, r1) + 0.18));
+        for (; row <= until; row++) {
+            ivec2 there = east ? ivec2(column, row) : ivec2(row, column);
+            ivec2 its = (base + there + SIDE * 2000000) / SIDE;
+            if (its != piece) {
+                piece = its;
+                to = to_sheet(base + there) + base;
+            }
+            vec3 at = vec3(float(there.x) - p.x, -p.y, float(there.y) - p.z);
+            int b = plan(atlas, corner, there + to, 0).b;
+            if ((b & 48) != 0 && there != from_) {
+                hidden += in_front(at + vec3(0.0, (b & 16) != 0 ? 0.0 : HEAD, 0.0), at + vec3(1.0, TOP, 1.0), g, wide);
+            }
+        }
+        if (column == b || hidden >= 1.0) {
+            break;
+        }
+    }
+    return clamp(1.0 - hidden, 0.0, 1.0);
+}
+
+// One of them, as a place sees it: how much light it gives there, which way it is, what it is and the block it's in.
+struct Shine {
+    float much;
+    vec3 g;
+    int bits;
+    ivec2 cell;
+};
+
+// `bits` says what it is and where, from the block `there`. The surface at `p` faces `n`.
+Shine shine_of(int bits, ivec2 there, vec3 p, vec3 n) {
+    int kind = bits >> 10 & 3;
+    vec2 ahead = AHEAD[bits >> 8 & 3];
+    ivec2 cell = there + ivec2(bits >> 4 & 15, bits & 15) - 8;
+    vec4 shape = GLOW_SHAPE[kind];
+    vec3 g = vec3(vec2(cell) + 0.5 + ahead * shape.x, shape.y).xzy - p;
+    float far = dot(g, g);
+    float reach = GLOW_REACH[kind];
+    vec3 way = g / sqrt(max(far, 1e-4));
+    float leaves = max(-dot(way.xz, ahead), 0.0);
+    float much = leaves * (0.12 + 0.88 * max(dot(n, way), 0.0)) * smoothstep(-0.12, 0.0, dot(n, way)) / (far + 0.20) * smoothstep(reach * reach, reach * reach * 0.3, far);
+    return Shine(kind == 0 ? 0.0 : much * GLOW_POWER[kind], g, bits, cell);
+}
+
+// All that shines on a place by itself: the light of what gives the most, and that of the next. `p` is from `base` and in the
+// block `cell`, and `lit` is how bright it already is.
+Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell, int sets, float lit, out vec3 next, Now now) {
+    Beam most = Beam(vec3(0.0), vec3(0.0), vec2(0.0), ivec2(0), 0.0);
+    next = vec3(0.0);
+    if (sets == 0) {
+        return most;
+    }
+    ivec2 in_piece = (base + cell + SIDE * 2000000) % SIDE;
+    vec2 inside = p.xz - vec2(cell);
+    // the light of the next piece goes a little way into this one
+    ivec2 edge = ivec2(in_piece.x < 3 ? -in_piece.x - 1 : in_piece.x > SIDE - 4 ? SIDE - in_piece.x : 0, in_piece.y < 3 ? -in_piece.y - 1 : in_piece.y > SIDE - 4 ? SIDE - in_piece.y : 0);
+    // the two that give the most
+    Shine first = Shine(0.0, vec3(0.0), 0, ivec2(0));
+    Shine second = first;
+    for (int k = 0; k < 3; k++) {
+        ivec2 off = k == 0 ? ivec2(0) : k == 1 ? ivec2(edge.x, 0) : ivec2(0, edge.y);
+        ivec2 there = cell + off;
+        int set = set_of(sets, base + there);
+        if (set == 0 || k > 0 && off == ivec2(0)) {
+            continue;
+        }
+        ivec2 on_sheet = (there + to_sheet(base + there) + base + SHEET * 4) % SHEET;
+        ivec2 at = corner + GLOWS_AT + ivec2(on_sheet.x, on_sheet.y + (set - 1) * SHEET.y);
+        ivec3 t = whole_texel(atlas, at);
+        if (t == ivec3(0)) {
+            continue;
+        }
+        ivec3 u = whole_texel(atlas, at + ivec2(0, SHEET.y * 3));
+        ivec4 four = ivec4(t.r << 4 | t.g >> 4, (t.g & 15) << 8 | t.b, u.r << 4 | u.g >> 4, (u.g & 15) << 8 | u.b);
+        float fade = 1.0;
+        if (k > 0) {
+            float over = off.x < 0 ? inside.x - float(off.x) - 1.0 : off.x > 0 ? float(off.x) - inside.x : off.y < 0 ? inside.y - float(off.y) - 1.0 : float(off.y) - inside.y;
+            fade = smoothstep(3.0, 1.0, over);
+        }
+        for (int j = 0; j < 4 && four[j] != 0; j++) {
+            Shine s = shine_of(four[j], there, p, n);
+            s.much *= fade;
+            if (s.much > first.much) {
+                second = first;
+                first = s;
+            } else if (s.much > second.much) {
+                second = s;
+            }
+        }
+    }
+    for (int k = 0; k < 2; k++) {
+        Shine s = k == 0 ? first : second;
+        if (s.much < 0.004 + 0.012 * lit) {
+            break;
+        }
+        int kind = s.bits >> 10 & 3;
+        vec3 light = kind == VENDING ? vec3(0.95, 1.0, 1.05) * still_on(lamp_of(s.cell), now.dark, now.time) : kind == SIGN ? vec3(1.0, 0.33, 0.25) : screen_light(s.cell, now);
+        vec4 shape = GLOW_SHAPE[kind];
+        vec2 wide = vec2(shape.z * max(abs(dot(normalize(s.g.xz + 1e-4), AHEAD[s.bits >> 8 & 3])), 0.15), shape.w);
+        // it comes in gradually from where it's too little to see
+        light *= (s.much - 0.004 - 0.012 * lit) * gets_there(atlas, corner, p, s.g, wide, base, s.cell);
+        if (k == 0) {
+            most = Beam(light, s.g, wide, s.cell, kind == MONITOR ? 0.95 : 0.0);
+        } else {
+            next = light;
+        }
+    }
+    return most;
+}

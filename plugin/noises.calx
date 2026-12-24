@@ -184,8 +184,8 @@ fn machines(ctx: RegionCtx, p: Player, around: List<Source>, now: i64, ears: mut
             COMPUTER => ("fan", 5.0, 0.5, 200),
             _ => continue,
         }
-        // nothing runs out with the lamps but the lamps
-        if s.away > reach or (s.kind == LAMP and ears.dark) {
+        // the machines are on the same wires as the lamps, and the computers aren't
+        if s.away > reach or (ears.dark and s.kind != COMPUTER) {
             continue
         }
         let (x, z) = (floor(s.x), floor(s.z))
@@ -260,15 +260,12 @@ fn something(ctx: RegionCtx, p: Player, at: Location, ears: mut Ears) ! AbiError
     try play(ctx, p, name, s.x, s.y, s.z, 1.0, 0.95 + 0.1 * try chance(ctx))
 }
 
-/// Ends the sounds that the lamps make.
+/// Ends the sounds of all that has no power without the lamps.
 pub fn quiet(ctx: RegionCtx, p: Player, ears: mut Ears) ! AbiError {
-    for name in ["hum", "buzz"] {
+    for name in ["hum", "buzz", "cold", "fan"] {
         try hush(ctx, p, name)
     }
     ears.hum = 0
-    // the lamps' own places, so they can start again with the light
+    // so each can start again: the computers at once, and the others with the light
     ears.running = []
-    for name in ["cold", "fan"] {
-        try hush(ctx, p, name)
-    }
 }
