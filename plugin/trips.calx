@@ -129,6 +129,7 @@ pub fn slip_out(ctx: RegionCtx, p: Player, to: own Place?) ! AbiError {
     } else {
         world = try ctx.world_by_name(String("minecraft:overworld"))
     }
+    try dry(ctx, p)
     try ctx.player_teleport(p, Location { world: world.raw, x: place.x, y: place.y, z: place.z, yaw: place.yaw, pitch: place.pitch })
 }
 

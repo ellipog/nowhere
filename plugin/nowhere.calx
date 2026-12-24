@@ -17,7 +17,7 @@ import noises.{Ears}
 import notes.{Paper}
 import pack.{Publish, Published}
 import place.{Generator, OpenLevel, Opened, Opening}
-import puddles.{Run, WadeOn, Wades}
+import puddles.{DryOut, WadeOn, Waded, Wades}
 import spots.{Spots}
 import terminal.{Board, Breaker, GotUp, Rung, Said, Screen, Scrolled, Sits, Typed}
 import inside.{Inside}
@@ -67,8 +67,9 @@ pub struct NowherePlugin {
     sweeps: Sweeps
     cover: Cover
     wades: Wades
-    run: Run
     wade_on: WadeOn
+    dry_out: DryOut
+    waded: Waded
     things: Things
     doors: Doors
     hinges: Hinges
