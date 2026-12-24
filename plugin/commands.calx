@@ -3,6 +3,7 @@ module commands
 import calcite.{AbiError, BlockPos, GlobalCtx, LOG_LEVEL_WARN, Player, PlayerInfo, RegionCtx, Uuid, World}
 import calcite.attrs.{command, message}
 import calcite.kit.{CommandInput, Delivery, Part, Source, Text, TickCtx, To, arg_player, arg_spec, arg_text, arg_value, command_spec, is_command, log, need, parser_of, reply, string_parser, suggest, tell}
+import figure.{Figure}
 import lamps.{lights_out}
 import marks.{looked_at, mark, marks_near, unmark}
 import place.{WORLD}
@@ -28,6 +29,7 @@ impl Part for Nowhere {
         try add(ctx, "spots", [], 0, "global")
         try add(ctx, "unspot", ["spot"], 1, "global")
         try add(ctx, "dark", ["seconds"], 0, "global")
+        try add(ctx, "figure", ["who"], 0, "global")
         try add(ctx, "spot", ["name"], 1, "region")
         try add(ctx, "mark", ["spot", "at"], 0, "region")
         try add(ctx, "unmark", ["at"], 0, "region")
@@ -86,6 +88,7 @@ fn run(global: GlobalCtx, region: RegionCtx, cmd: CommandInput) -> Text ! Text {
         "spots" => try all_spots(global),
         "unspot" => try unspot(global, cmd),
         "dark" => try dark(global, cmd),
+        "figure" => try send_figure(global, cmd),
         "spot" => try spot(region, cmd),
         "mark" => try marked(region, cmd),
         "unmark" => try unmarked(region, cmd),
@@ -129,6 +132,18 @@ fn dark(ctx: GlobalCtx, cmd: CommandInput) -> Text ! Text {
     let seconds = (long ?? 45).max(0).min(3600)
     try lights_out(ctx, i64(seconds) * 20)
     return Text.plain(if seconds == 0 { "The lamps are on." } else { "The lamps are out for {seconds} seconds." })
+}
+
+/// Has the figure stand somewhere around someone, as soon as there's a place for it.
+fn send_figure(ctx: GlobalCtx, cmd: CommandInput) -> Text ! Text {
+    let p = try meant(cmd)
+    if not (try in_there(ctx)).any(|i| i.player == p.raw) {
+        fail Text.plain("They aren't in there.")
+    }
+    var figure = try Figure.of(ctx, p)
+    figure.next = 0
+    try figure.put(ctx, p)
+    return Text.plain("It's behind {try ctx.player_name(p)}.")
 }
 
 // ---- in and out

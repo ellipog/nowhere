@@ -185,10 +185,10 @@ pub fn sides_of(part: Json) -> List<Side> ! Error {
     var out: List<Side> = []
     let name = (part.get("model") ?? Json.Null).as_str() ?? ""
     let (space, path) = name.split_once(":") else fail "there's no model {name}"
-    if space != "backrooms" {
+    if space != "backrooms" and space != "nowhere" {
         fail "{name} is the game's own"
     }
-    let model = try json.parse((try read_text("pack/assets/backrooms/models/{path}.json")) ?? "")
+    let model = try json.parse((try read_text("pack/assets/{space}/models/{path}.json")) ?? "")
     let (tx, ty) = (number(part, "/x"), number(part, "/y"))
     let elements = model.get("elements") ?? Json.Null
     for i in 0usize..elements.len() {

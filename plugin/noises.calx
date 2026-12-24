@@ -146,7 +146,7 @@ pub fn floor(v: f64) -> i32 {
 }
 
 /// How straight someone looks at a place: 1 is right at it, and 0 is off to a side.
-fn looks_at(at: Location, x: f64, y: f64, z: f64) -> f64 {
+pub fn looks_at(at: Location, x: f64, y: f64, z: f64) -> f64 {
     let (yaw, pitch) = (f64(at.yaw) * PI / 180.0, f64(at.pitch) * PI / 180.0)
     let (dx, dy, dz) = (x - at.x, y - at.y - EYES, z - at.z)
     let far = (dx * dx + dy * dy + dz * dz).sqrt().max(0.01)

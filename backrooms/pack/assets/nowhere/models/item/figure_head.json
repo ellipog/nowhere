@@ -1,0 +1,6 @@
+{
+    "textures": { "0": "nowhere:item/figure", "particle": "nowhere:item/figure" },
+    "elements": [
+        { "from": [4.0, 16.0, 4.0], "to": [12.0, 24.0, 12.0], "faces": { "up": { "uv": [2.0, 0.0, 4.0, 2.0], "texture": "#0" }, "down": { "uv": [4.0, 0.0, 6.0, 2.0], "texture": "#0" }, "east": { "uv": [0.0, 2.0, 2.0, 4.0], "texture": "#0" }, "north": { "uv": [2.0, 2.0, 4.0, 4.0], "texture": "#0" }, "west": { "uv": [4.0, 2.0, 6.0, 4.0], "texture": "#0" }, "south": { "uv": [6.0, 2.0, 8.0, 4.0], "texture": "#0" } } }
+    ]
+}

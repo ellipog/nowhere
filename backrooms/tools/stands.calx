@@ -1,0 +1,112 @@
+/// Someone who stands in the level, drawn for the viewer as the game draws items.
+module stands
+
+import std.image.{Image, Kind}
+import std.json
+import std.math.{PI, cos, sin}
+import std.zip.{Zip}
+import faces.{V, sides_of}
+import gl.{Gl}
+import shaders.{shader}
+
+pub struct Stands {
+    program: u32
+    corners: i32
+}
+
+fn word(out: mut List<u8>, v: u32) {
+    for shift in [0u32, 8, 16, 24] {
+        out.push(u8.wrap(v >> shift))
+    }
+}
+
+fn float(out: mut List<u8>, v: f64) {
+    word(mut out, f32.nearest(v).to_bits())
+}
+
+/// Turned around the upright axis, so what faces south faces `yaw`, as the game counts it.
+fn about(p: V, yaw: f64) -> V {
+    let a = yaw * PI / 180.0
+    return (p.0 * cos(a) - p.2 * sin(a), p.1, p.0 * sin(a) + p.2 * cos(a))
+}
+
+impl Stands {
+    /// `lit` is the level of light where it stands, up to 15, and `area` what kind of place it is, if that was asked for.
+    pub fn open(g: Gl, jar: Zip, lit: i32, area: String, light_map: List<u8>) -> Stands ! Error {
+        var places = try shader("minecraft:core/item", "vsh", "", jar)
+        // the corners come out of a list, as with the level's own
+        for (line, instead) in [
+            ("layout(location = 0) in vec3 Position;", "uniform samplerBuffer Corners;\n#define Position texelFetch(Corners, gl_VertexID * 3).xyz"),
+            ("layout(location = 1) in vec4 Color;", "#define Color vec4(1.0)"),
+            ("layout(location = 2) in vec2 UV0;", "#define UV0 texelFetch(Corners, gl_VertexID * 3 + 1).xy"),
+            ("layout(location = 3) in ivec2 UV1;", "#define UV1 ivec2(0, 10)"),
+            ("layout(location = 4) in ivec2 UV2;", "#define UV2 ivec2(LIT * 16, 0)"),
+            ("layout(location = 6) in vec3 Normal;", "#define Normal texelFetch(Corners, gl_VertexID * 3 + 2).xyz"),
+        ] {
+            assert(places.contains(line))
+            places = places.replace(line, instead)
+        }
+        if area.len() > 0 {
+            places = places.replace("AREAS[int(pick(nearest, 79u) % 16u)]", area)
+        }
+        let program = try g.program(places.replace("LIT * 16", "{lit * 16}"), try shader("minecraft:core/item", "fsh", "#define ALPHA_CUTOUT 0.1", jar))
+        let skin = (try Image.open("pack/assets/nowhere/textures/item/figure.png")).to(Kind.Rgba)
+        g.picture(program, "Sampler0", 10, 64, 64, skin.pixels.copy())
+        g.sharp(10)
+        var none_: List<u8> = []
+        for _ in 0..256 * 4 {
+            none_.push(255)
+        }
+        g.picture(program, "Sampler1", 11, 16, 16, none_)
+        g.picture(program, "Sampler2", 12, 16, 16, light_map)
+        return Stands { program: program, corners: 0 }
+    }
+
+    /// Puts it at a place from the camera, with its body facing one way and its head another.
+    pub fn stand(mut self, g: Gl, at: V, body: f64, head: f64) ! Error {
+        var numbers: List<u8> = []
+        self.corners = 0
+        for (name, yaw) in [("figure_body", body), ("figure_head", head)] {
+            for side in try sides_of(try json.parse("\{\"model\": \"nowhere:item/{name}\"\}")) {
+                let placed = side.at.map(|p| {
+                    // as an item display has it: from its middle, nine tenths as big, and turned around once
+                    let q = about(((p.0 - 0.5) * -0.95, (p.1 - 0.5) * 0.95 + 0.95, (p.2 - 0.5) * -0.95), yaw)
+                    (at.0 + q.0, at.1 + q.1, at.2 + q.2)
+                })
+                let (a, b, d) = (placed[0], placed[1], placed[3])
+                let (e, f) = ((b.0 - a.0, b.1 - a.1, b.2 - a.2), (d.0 - a.0, d.1 - a.1, d.2 - a.2))
+                let n = (e.1 * f.2 - e.2 * f.1, e.2 * f.0 - e.0 * f.2, e.0 * f.1 - e.1 * f.0)
+                let long = (n.0 * n.0 + n.1 * n.1 + n.2 * n.2).sqrt()
+                for k in [0usize, 1, 2, 2, 3, 0] {
+                    for v in [placed[k].0, placed[k].1, placed[k].2, 1.0, side.uv[k].0, side.uv[k].1, 0.0, 0.0, n.0 / long, n.1 / long, n.2 / long, 0.0] {
+                        float(mut numbers, v)
+                    }
+                    self.corners += 1
+                }
+            }
+        }
+        g.use_again(self.program)
+        g.floats(self.program, "Corners", 13, numbers)
+    }
+
+    /// Draws it, seen as the rest was: `globals`, `lens` and `turned` are what those shaders were given.
+    pub fn draw(self, g: Gl, globals: List<u8>, lens: List<u8>, turned: List<u8>) {
+        g.use_again(self.program)
+        _ = g.uniforms(self.program, "Globals", 10, globals)
+        _ = g.uniforms(self.program, "Projection", 11, lens)
+        var moves = turned[..64].copy()
+        for i in 0..16 {
+            float(mut moves, if i % 5 == 0 { 1.0 } else { 0.0 })
+        }
+        for _ in 0..8 {
+            float(mut moves, 1.0)
+        }
+        _ = g.uniforms(self.program, "DynamicTransforms", 12, moves)
+        var lights: List<u8> = []
+        for v in [0.2, 1.0, -0.7, 0.0, -0.2, 1.0, 0.7, 0.0] {
+            float(mut lights, v)
+        }
+        _ = g.uniforms(self.program, "Lighting", 13, lights)
+        g.corners(self.corners)
+    }
+}

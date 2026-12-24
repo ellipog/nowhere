@@ -9,15 +9,17 @@ import std.fs.{make_dir_all, read_text, write, write_text}
 import std.image.{Image, Kind}
 
 import art.{Atlas, SCREENS, WRITTEN, WRITTEN_DOWN, atlas, places_of}
-import bake.{bake}
+import bake.{Baked, PER, bake, middle}
 import place.{enter}
+import figure.{figure}
 import furnish.{Furniture, furnish}
 import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
 import patches.{TALL, WIDE, patches}
 import pieces.{ACROSS, DOWN, SIDE}
 import programs.{AMBER, CAMERA, COLOR, DEFRAG, LAND, GREEN, HALL, HEART, LOGO, MAP, PAPER, PONG, Program, STARS, WHITE, programs}
-import sheet.{LAYERS, WITH_CHAIR, WITH_HOLE, lay}
+import sheet.{LAYERS, LEVELS, WITH_CHAIR, WITH_HOLE, lay}
+import std.math.{pow}
 
 const ROOT: str = "."
 const SCAN: str = "source/carpet/Carpet011_1K-PNG"
@@ -202,16 +204,41 @@ fn plugin(l: Level, sets: List<Furniture>) ! Error {
     try write_text("{ROOT}/../plugin/pieces.calx", (try read_text("{ROOT}/tools/pieces.calx")) ?? panic("pieces.calx is not text"))
 }
 
+/// Writes how bright each block of the floor is, from 0 to 15, for sheet.calx. alive.glsl has the other half of this.
+fn levels(b: Baked) ! Error {
+    let mid = middle(b)
+    var lines: List<String> = []
+    for z in 0..D {
+        var line = String()
+        for x in 0..W {
+            var sum = 0.0
+            for k in 0..PER {
+                for i in 0..PER {
+                    let v = b.floor[usize.wrap((z * PER + k) * W * PER + x * PER + i)]
+                    sum += v.steady.r + v.flicker.r
+                }
+            }
+            // as light.glsl unpacks it
+            let much = sum / mid / f64(PER * PER)
+            let seen = much * pow((much / 0.60).max(0.48).min(1.8), 0.42)
+            line.push_str("{i32.saturate(15.0 * (seen / 2.6).sqrt() + 0.5).max(1).min(15):x}")
+        }
+        lines.push(line)
+    }
+    try write_text(LEVELS, "{lines.join("\n")}\n")
+}
+
 fn main() ! Error {
     _ = try enter()
     let l = make(SEED)
     try models()
     try places()
     try terminals()
+    try figure()
     let sets = furnish(l, SEED)
-    try plugin(l, sets)
     try write_text("{ROOT}/plan.txt", draw(l))
     if args().contains("models") {
+        try plugin(l, sets)
         return
     }
     let dir = "{ROOT}/pack/assets/backrooms/textures/block"
@@ -224,8 +251,11 @@ fn main() ! Error {
         try old.furnish(l, sets)
         old
     } else {
-        try atlas(l, sets, bake(l, 5), try Image.open("{SCAN}_Color.png"), try Image.open("{SCAN}_Displacement.png"))
+        let baked = bake(l, 5)
+        try levels(baked)
+        try atlas(l, sets, baked, try Image.open("{SCAN}_Color.png"), try Image.open("{SCAN}_Displacement.png"))
     }
+    try plugin(l, sets)
     let im = Image.from_pixels(WIDE, TALL, Kind.Rgba, a.pixels.copy())
     try im.save("{dir}/level.png")
     // what flies off when someone runs, which the game cuts from the picture a model names for it: nothing

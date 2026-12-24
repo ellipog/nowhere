@@ -1,0 +1,196 @@
+/// Someone in a yellow suit who stands far off, seen by one player only, and is gone when they come near.
+module figure
+
+import calcite.{AbiError, BlockPos, Location, Player, RegionCtx, VIRTUAL_KIND_FAKE_ENTITY, VirtualObject, World}
+import calcite.attrs.{Owner, on, session}
+import calcite.kit.{Event, to_bytes}
+import noises.{Ears, floor, looks_at}
+import pack.{darken}
+import place.{WORLD}
+import sounds.{BEAT, chance}
+import std.math.{PI, atan2, cos, sin}
+import std.nbt.{parse_snbt}
+
+/// How close someone gets, in blocks.
+const NEAR: f64 = 8.5
+/// Ticks someone can look at it for, and ticks it waits to be seen at all.
+const LOOK: i32 = 140
+const WAIT: i32 = 2400
+/// Ticks the lamps take to go out.
+const GOING: i32 = 25
+
+@session(per: Owner.Player)
+pub struct Figure {
+    /// Its body and its head, or 0 while it isn't there.
+    pub body: u64 = 0
+    pub head: u64 = 0
+    pub x: f64 = 0.0
+    pub z: f64 = 0.0
+    /// Ticks they looked at it for, and ticks until it leaves by itself.
+    pub seen: i32 = 0
+    pub left: i32 = 0
+    /// Ticks until it's gone, once the lamps go out for that.
+    pub going: i32 = 0
+    /// Ticks until it's there again. Under 0 is nobody knows yet.
+    pub next: i32 = -1
+    /// Whether they were in the dark the last time.
+    pub dark: bool = false
+}
+
+/// Puts it somewhere for a player in the level, or takes it away, `minutes` apart or so.
+pub fn watch(ctx: RegionCtx, p: Player, at: Location, minutes: f64, ears: Ears) ! AbiError {
+    var f = try Figure.of(ctx, p)
+    let came_on = f.dark and not ears.dark
+    f.dark = ears.dark
+    if f.body == 0 {
+        if minutes <= 0.0 and f.next != 0 {
+            return
+        }
+        if f.next < 0 {
+            f.next = i32.saturate(minutes * 1200.0 * (0.5 + try chance(ctx)))
+        }
+        f.next = (f.next - BEAT).max(0)
+        // it's a good time to be close when the lamps go out, as they'll see it when they come on again
+        if ears.dark and minutes > 0.0 and (try chance(ctx)) < 0.004 {
+            _ = try stand(ctx, p, at, 7.0, 12.0, true, mut f)
+        } else if f.next == 0 {
+            _ = try stand(ctx, p, at, 11.0, 30.0, false, mut f)
+        }
+        try f.put(ctx, p)
+        return
+    }
+    f.left -= BEAT
+    if came_on {
+        f.left = f.left.min(160)
+    }
+    if f.going > 0 {
+        f.going -= BEAT
+        if f.going <= 0 {
+            try leave(ctx, mut f)
+            f.next = -1
+            if not ears.dark {
+                try darken(ctx, p, false)
+            }
+        }
+        try f.put(ctx, p)
+        return
+    }
+    let away = ((f.x - at.x) * (f.x - at.x) + (f.z - at.z) * (f.z - at.z)).sqrt()
+    let look = looks_at(at, f.x, 65.4, f.z)
+    let clear = look > 0.6 and try sees(ctx, at, f.x, f.z)
+    if clear {
+        f.seen += BEAT
+    }
+    if ears.dark {
+        // nobody sees it move
+    } else if clear and (away < NEAR or f.seen > LOOK or f.left <= 0) {
+        f.going = GOING
+        try darken(ctx, p, true)
+    } else if look < 0.2 and (f.seen > 10 or f.left <= 0 or away < NEAR) {
+        // they looked away
+        try leave(ctx, mut f)
+        f.next = -1
+    }
+    try f.put(ctx, p)
+}
+
+/// Takes it away.
+fn leave(ctx: RegionCtx, f: mut Figure) ! AbiError {
+    for raw in [f.body, f.head] {
+        if raw != 0 {
+            match ctx.virtual_destroy(VirtualObject { raw: raw }) {
+                ok => {},
+                // it's gone already where the plugin was loaded again
+                err(_) => {},
+            }
+        }
+    }
+    f.body = 0
+    f.head = 0
+    f.seen = 0
+}
+
+/// Takes it away from someone who isn't in the level any more.
+pub fn forget(ctx: RegionCtx, p: Player) ! AbiError {
+    var f = try Figure.of(ctx, p)
+    try leave(ctx, mut f)
+    try Figure.clear(ctx, p)
+}
+
+@on("player_quit")
+pub fn left(ctx: RegionCtx, e: Event) ! AbiError {
+    let p = e.player("player") else return
+    try forget(ctx, p)
+}
+
+/// The state numbers of the level's air, which is full of light.
+fn airs(ctx: RegionCtx) -> List<u32> ! AbiError {
+    var out: List<u32> = [0]
+    for level in 1..16 {
+        out.push(try ctx.block_state_resolve("minecraft:light[level={level}]"))
+    }
+    return out
+}
+
+/// Whether someone sees the head of whoever stands at a place.
+fn sees(ctx: RegionCtx, at: Location, x: f64, z: f64) -> bool ! AbiError {
+    return try clear_to(ctx, at, x, z, try airs(ctx))
+}
+
+fn clear_to(ctx: RegionCtx, at: Location, x: f64, z: f64, air: List<u32>) -> bool ! AbiError {
+    let world = World { raw: at.world }
+    let (dx, dz) = (x - at.x, z - at.z)
+    let steps = i32.saturate((dx * dx + dz * dz).sqrt() / 0.4) + 1
+    for i in 1..steps + 1 {
+        let u = f64(i) / f64(steps)
+        let ok(state) = ctx.block_get(world, BlockPos { x: floor(at.x + dx * u), y: 65, z: floor(at.z + dz * u) }) else return false
+        if not air.contains(state) {
+            return false
+        }
+    }
+    return true
+}
+
+/// Finds a place for it between `least` and `most` blocks away that they can see from where they are. Without `anywhere` it's
+/// one they don't look at just now.
+fn stand(ctx: RegionCtx, p: Player, at: Location, least: f64, most: f64, anywhere: bool, f: mut Figure) -> bool ! AbiError {
+    let air = try airs(ctx)
+    let world = World { raw: at.world }
+    for _ in 0..14 {
+        let turn = 2.0 * PI * try chance(ctx)
+        let far = least + (most - least) * try chance(ctx)
+        let (x, z) = (f64(floor(at.x + far * cos(turn))) + 0.5, f64(floor(at.z + far * sin(turn))) + 0.5)
+        if not anywhere and looks_at(at, x, 65.4, z) > 0.15 {
+            continue
+        }
+        // nothing at its feet either
+        let ok(state) = ctx.block_get(world, BlockPos { x: floor(x), y: 64, z: floor(z) }) else continue
+        if not air.contains(state) or not (try clear_to(ctx, at, x, z, air)) {
+            continue
+        }
+        // its body is turned some other way, and only its head follows them
+        let to_them = atan2(x - at.x, at.z - z) * 180.0 / PI
+        let yaw = to_them + (if (try chance(ctx)) < 0.25 { 180.0 } else { 0.0 }) + 150.0 * (try chance(ctx)) - 75.0
+        f.body = (try part(ctx, "figure_body", x, z, yaw, "fixed", 0.42)).raw
+        f.head = (try part(ctx, "figure_head", x, z, 0.0, "vertical", 0.0)).raw
+        for raw in [f.body, f.head] {
+            try ctx.virtual_show(VirtualObject { raw: raw }, p)
+        }
+        f.x = x
+        f.z = z
+        f.seen = 0
+        f.left = WAIT
+        return true
+    }
+    return false
+}
+
+/// One of its two parts, as something shown that nobody holds.
+fn part(ctx: RegionCtx, name: str, x: f64, z: f64, yaw: f64, turns: str, shade: f64) -> VirtualObject ! AbiError {
+    let item = "\{id:\"minecraft:paper\",count:1,components:\{\"minecraft:item_model\":\"nowhere:{name}\"\}\}"
+    // from the middle of its model, which is a block over its feet
+    let shape = "transformation:\{translation:[0f,0.95f,0f],scale:[0.95f,0.95f,0.95f],left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f]\}"
+    let text = "\{world:\"{WORLD}\",type:\"item_display\",pos:[{x}d,64.0d,{z}d],rotation:[{yaw}f,0f],nbt:\{item:{item},{shape},billboard:\"{turns}\",view_range:2f,shadow_radius:{shade}f,shadow_strength:0.7f\}\}"
+    let ok(spec) = parse_snbt(text) else fail AbiError { code: -1 }
+    return try ctx.virtual_create(VIRTUAL_KIND_FAKE_ENTITY, to_bytes(spec))
+}

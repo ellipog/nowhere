@@ -224,6 +224,17 @@ impl Gl {
         }
     }
 
+    /// Has a picture that `picture` made show its pixels as they are.
+    pub fn sharp(self, slot: u32) {
+        unsafe {
+            self.at("glActiveTexture").to_fn<One>()(0x84C0 + slot)
+            for what in [0x2801u32, 0x2800] {
+                self.at("glTexParameteri").to_fn<Number>()(TEXTURE, what, 0x2600)
+            }
+            self.at("glActiveTexture").to_fn<One>()(0x84C0 + SPARE)
+        }
+    }
+
     /// Puts something else in a picture that `picture` made.
     pub fn renew(self, slot: u32, wide: i32, tall: i32, pixels: List<u8>) {
         unsafe {
@@ -354,6 +365,11 @@ impl Gl {
     /// Draws this many corners as triangles.
     pub fn draw(self, corners: i32) {
         unsafe { (self.draw_some)(4, corners, 0x1405, 0) }
+    }
+
+    /// The same with corners that are in no order but their own.
+    pub fn corners(self, count: i32) {
+        unsafe { self.at("glDrawArrays").to_fn<Run>()(4, 0, count) }
     }
 
     /// What was drawn, three bytes a pixel from the top left.

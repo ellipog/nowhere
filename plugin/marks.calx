@@ -38,7 +38,9 @@ pub fn looked_at(ctx: RegionCtx, p: Player) -> BlockPos? ! AbiError {
     for i in 0..STEPS {
         let far = f64(i) * REACH / f64(STEPS)
         let pos = BlockPos { x: floor(at.x + dx * far), y: floor(at.y + 1.62 + dy * far), z: floor(at.z + dz * far) }
-        if (try ctx.block_get(world, pos)) != 0 {
+        let state = try ctx.block_get(world, pos)
+        // the level's air is full of light
+        if state != 0 and not (try ctx.block_state_name(state)).starts_with("minecraft:light[") {
             return some(pos)
         }
     }

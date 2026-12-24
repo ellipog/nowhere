@@ -1,0 +1,131 @@
+/// Someone who stands far off: a player's body in a yellow suit, as two items, so the head can turn by itself.
+module figure
+
+import std.fs.{make_dir_all, write_text}
+import std.image.{Image, Kind}
+import noise.{hash}
+
+const ROOT: str = "pack/assets/nowhere"
+/// Pixels across the picture and down it, laid out as a player's skin is.
+const SIDE: i32 = 64
+
+type Rgb = [i32; 3]
+
+const SUIT: Rgb = [172, 146, 60]
+const FOLD: Rgb = [146, 121, 46]
+const BRIGHT: Rgb = [188, 162, 76]
+const SEAM: Rgb = [112, 90, 36]
+const RUBBER: Rgb = [30, 31, 33]
+const GLASS: Rgb = [16, 18, 21]
+const SHEEN: Rgb = [58, 68, 74]
+const TAPE: Rgb = [138, 141, 140]
+const FILTER: Rgb = [74, 77, 79]
+const HOLES: Rgb = [40, 42, 44]
+const TANK: Rgb = [92, 98, 88]
+
+/// What a place on the suit is made of. `part` and `side` say where it is, and `u` and `v` how far to the right and down, of
+/// `w` by `h`.
+fn cloth(part: str, side: str, u: i32, v: i32, w: i32, h: i32) -> Rgb {
+    let r = hash(u + 13 * w + 97 * (if side == "back" { 1 } else if side == "left" { 2 } else { 0 }), v + 31 * h, 5)
+    let plain = if r < 0.14 { FOLD } else if r > 0.90 { BRIGHT } else { SUIT }
+    if part == "head" {
+        if side == "front" {
+            // a window in a rubber frame, and what's breathed through under it
+            if v >= 2 and v <= 5 and u >= 1 and u <= 6 {
+                let frame = v == 2 and (u == 1 or u == 6)
+                return if frame { SEAM } else if u + v == 6 or (u + v == 7 and v > 3) { SHEEN } else { GLASS }
+            }
+            if v >= 6 and u >= 2 and u <= 5 {
+                return if u == 2 or u == 5 { FILTER } else if v == 6 { RUBBER } else { HOLES }
+            }
+            return if v == 1 or v == 6 { FOLD } else { plain }
+        }
+        return if side == "back" and u > 2 and u < 5 { FOLD } else if v == h - 1 { SEAM } else { plain }
+    }
+    if part == "body" {
+        if side == "front" {
+            // its zip, under a flap, and the straps
+            return if u == 3 { SEAM } else if u == 4 { BRIGHT } else if (u == 1 or u == 6) and v < 7 { RUBBER } else if v == 9 { FOLD } else if u >= 5 and u <= 6 and v == 8 { TAPE } else { plain }
+        }
+        if side == "back" {
+            return if u >= 2 and u <= 5 and v >= 1 and v <= 8 { if u == 2 { HOLES } else if v == 1 { FILTER } else { TANK } } else if (u == 1 or u == 6) and v < 9 { RUBBER } else { plain }
+        }
+        return if v == 9 { FOLD } else { plain }
+    }
+    if side == "bottom" {
+        return RUBBER
+    }
+    if part == "arm" {
+        return if v >= 10 { RUBBER } else if v == 9 { TAPE } else if v == 4 { FOLD } else { plain }
+    }
+    return if v >= 9 { RUBBER } else if v == 8 { TAPE } else if v == 3 and side == "front" { FOLD } else { plain }
+}
+
+/// A box of a body: which part it is, where the skin has it, how wide, tall and deep it is, and its corner in the model.
+type Limb = (str, i32, i32, i32, i32, i32, f64, f64, f64)
+
+const BODY: [Limb; 5] = [
+    ("body", 16, 16, 8, 12, 4, 4.0, 4.0, 6.0),
+    // it faces north, so its right hand is to the east
+    ("arm", 40, 16, 4, 12, 4, 12.0, 4.0, 6.0),
+    ("arm", 32, 48, 4, 12, 4, 0.0, 4.0, 6.0),
+    ("leg", 0, 16, 4, 12, 4, 8.0, -8.0, 6.0),
+    ("leg", 16, 48, 4, 12, 4, 4.0, -8.0, 6.0),
+]
+const HEAD: [Limb; 1] = [("head", 0, 0, 8, 8, 8, 4.0, 16.0, 4.0)]
+
+/// Where the skin has each side of a box, from its corner, and which way that side faces in the model.
+fn sides(w: i32, h: i32, d: i32) -> [(str, str, i32, i32, i32, i32); 6] {
+    return [
+        ("top", "up", d, 0, w, d),
+        ("bottom", "down", d + w, 0, w, d),
+        ("right", "east", 0, d, d, h),
+        ("front", "north", d, d, w, h),
+        ("left", "west", d + w, d, d, h),
+        ("back", "south", d + w + d, d, w, h),
+    ]
+}
+
+fn model(limbs: List<Limb>) -> String {
+    var out: List<String> = []
+    for (part, u, v, w, h, d, x, y, z) in limbs {
+        let faces = sides(w, h, d).map(|s| "\"{s.1}\": \{ \"uv\": [{f64(u + s.2) / 4.0}, {f64(v + s.3) / 4.0}, {f64(u + s.2 + s.4) / 4.0}, {f64(v + s.3 + s.5) / 4.0}], \"texture\": \"#0\" \}")
+        // the arms hang a little away from it
+        let lean = if part == "arm" { ", \"rotation\": \{ \"origin\": [{if x > 8.0 { 12.0 } else { 4.0 }}, 15, 8], \"axis\": \"z\", \"angle\": {if x > 8.0 { 3.5 } else { -3.5 }} \}" } else { "" }
+        out.push("        \{ \"from\": [{x}, {y}, {z}], \"to\": [{x + f64(w)}, {y + f64(h)}, {z + f64(d)}]{lean}, \"faces\": \{ {faces.join(", ")} \} \}")
+    }
+    return "\{\n    \"textures\": \{ \"0\": \"nowhere:item/figure\", \"particle\": \"nowhere:item/figure\" \},\n    \"elements\": [\n{out.join(",\n")}\n    ]\n\}\n"
+}
+
+/// Writes the figure's picture, its two models and its two items.
+pub fn figure() ! Error {
+    for dir in ["textures/item", "models/item", "items"] {
+        try make_dir_all("{ROOT}/{dir}")
+    }
+    var px: List<u8> = []
+    for _ in 0..SIDE * SIDE * 4 {
+        px.push(0)
+    }
+    var all = BODY.to_list()
+    all.extend(HEAD)
+    for (part, u, v, w, h, d, _, _, _) in all {
+        for (side, _, du, dv, sw, sh) in sides(w, h, d) {
+            for y in 0..sh {
+                for x in 0..sw {
+                    let c = cloth(part, side, x, y, sw, sh)
+                    let at = usize.wrap(((v + dv + y) * SIDE + u + du + x) * 4)
+                    for k in 0usize..3 {
+                        px[at + k] = u8.wrap(c[k])
+                    }
+                    px[at + 3] = 255
+                }
+            }
+        }
+    }
+    try Image.from_pixels(64, 64, Kind.Rgba, px).save("{ROOT}/textures/item/figure.png")
+    try write_text("{ROOT}/models/item/figure_body.json", model(BODY.to_list()))
+    try write_text("{ROOT}/models/item/figure_head.json", model(HEAD.to_list()))
+    for name in ["figure_body", "figure_head"] {
+        try write_text("{ROOT}/items/{name}.json", "\{ \"model\": \{ \"type\": \"minecraft:model\", \"model\": \"nowhere:item/{name}\" \} \}\n")
+    }
+}

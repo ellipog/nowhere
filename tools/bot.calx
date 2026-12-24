@@ -238,6 +238,19 @@ impl Bot {
             }
         } else if id == 83 {
             self.offered(rest)
+        } else if id == 1 {
+            let (number, from) = varint(rest, 0) else return
+            let (kind, at) = varint(rest, from + 16) else return
+            let to = [0usize, 8, 16].map(|i| f64_be(rest, at + i))
+            self.says("sees {number} of kind {kind} at {to[0]:.1} {to[1]:.1} {to[2]:.1}")
+        } else if id == 79 {
+            let (count, first) = varint(rest, 0) else return
+            var at = first
+            for _ in 0..count {
+                let (number, after) = varint(rest, at) else return
+                self.says("doesn't see {number} any more")
+                at = after
+            }
         } else if id == 85 {
             self.loaded = false
             self.says(String("another world, or back from the dead"))

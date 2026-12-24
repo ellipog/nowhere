@@ -23,6 +23,8 @@ pub struct Config {
     pub exits_to_find: bool = true
     /// The lamps go out in all of the level, about once in this many minutes and for up to 75 seconds. 0 is never.
     pub lights_out_minutes: f64 = 40.0
+    /// Someone stands far off, about once in this many minutes, seen by one player and gone when they come near. 0 is never.
+    pub figure_minutes: f64 = 15.0
     /// The machines in there sell almond water, one bottle to a player every five minutes.
     pub almond_water: bool = true
     /// Minutes until you're back by yourself. 0 is never.

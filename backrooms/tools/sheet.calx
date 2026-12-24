@@ -4,6 +4,7 @@ module sheet
 import furnish.{Furniture}
 import level.{D, FLICKER, FLOOR_Y, HEAD, HIGH, LIT, Level, NO_LAMP, OFF, W, WALL, filled}
 import models.{WAYS}
+import std.fs.{read_text}
 
 /// The states the level is made of, each under its number.
 pub struct Palette {
@@ -42,6 +43,15 @@ fn lies(x: i32, z: i32) -> str {
     return WAYS[usize.wrap((x * 7 + z * 3) % 4)]
 }
 
+/// Where build.calx writes how bright each block is, a letter for each from 0 to f. The shaders draw the level's own light, and
+/// this is for what isn't theirs: players, and what lies on the floor.
+pub const LEVELS: str = "tools/levels.txt"
+
+fn levels() -> List<String> {
+    let ok(text) = read_text(LEVELS) else return []
+    return (text ?? "").lines()
+}
+
 /// The sheet's blocks, first without furniture and then with each set of it: a layer at a time from the carpet up, north to south
 /// and west to east. And what each number stands for.
 pub struct Sheet {
@@ -55,6 +65,7 @@ pub fn lay(l: Level, sets: List<Furniture>) -> Sheet {
     let tiles = palette.of(String("nowhere:ceiling"))
     var cells = filled(usize.wrap(W * D * LAYERS), air)
     let place = |x: i32, y: i32, z: i32| usize.wrap(((y - FLOOR_Y + 1) * D + z) * W + x)
+    let bright = levels()
     for z in 0..D {
         for x in 0..W {
             cells[place(x, FLOOR_Y - 1, z)] = palette.of(String("nowhere:carpet"))
@@ -66,14 +77,18 @@ pub fn lay(l: Level, sets: List<Furniture>) -> Sheet {
                 for y in 1..HIGH {
                     cells[place(x, FLOOR_Y + y, z)] = palette.of(String("nowhere:wall"))
                 }
-            } else if c == HEAD {
-                cells[place(x, FLOOR_Y + HIGH - 1, z)] = palette.of(String("nowhere:wall"))
-            } else if lamp == LIT or lamp == FLICKER {
-                // a stem can't shine, so what's in the room is lit from just under the lamp
-                cells[place(x, FLOOR_Y + HIGH - 1, z)] = palette.of(String("minecraft:light[level=15]"))
-            } else if l.missing(x, z) {
-                cells[place(x, FLOOR_Y, z)] = palette.sometimes("nowhere:fallen_tile[facing={lies(x, z)}]", WITH_HOLE, air)
-                cells[place(x, FLOOR_Y + 2, z)] = palette.sometimes("nowhere:cable[facing={lies(x, z)}]", WITH_HOLE, air)
+            } else {
+                let level = if usize.wrap(z) < bright.len() { i32.parse_radix(bright[usize.wrap(z)][usize.wrap(x)..usize.wrap(x) + 1], 16) ?? 0 } else { 12 }
+                let free = if level > 0 { palette.of("minecraft:light[level={level}]") } else { air }
+                for y in 0..HIGH {
+                    cells[place(x, FLOOR_Y + y, z)] = free
+                }
+                if c == HEAD {
+                    cells[place(x, FLOOR_Y + HIGH - 1, z)] = palette.of(String("nowhere:wall"))
+                } else if l.missing(x, z) {
+                    cells[place(x, FLOOR_Y, z)] = palette.sometimes("nowhere:fallen_tile[facing={lies(x, z)}]", WITH_HOLE, free)
+                    cells[place(x, FLOOR_Y + 2, z)] = palette.sometimes("nowhere:cable[facing={lies(x, z)}]", WITH_HOLE, free)
+                }
             }
             cells[place(x, FLOOR_Y + HIGH, z)] = if lamp != NO_LAMP {
                 assert(lamp == LIT or lamp == FLICKER or lamp == OFF)
@@ -88,7 +103,8 @@ pub fn lay(l: Level, sets: List<Furniture>) -> Sheet {
         }
     }
     for c in l.chairs {
-        cells[place(c.x, FLOOR_Y, c.z)] = palette.sometimes("nowhere:{if c.tipped { "tipped_chair" } else { "chair" }}[facing={c.facing}]", WITH_CHAIR, air)
+        let free = cells[place(c.x, FLOOR_Y, c.z)]
+        cells[place(c.x, FLOOR_Y, c.z)] = palette.sometimes("nowhere:{if c.tipped { "tipped_chair" } else { "chair" }}[facing={c.facing}]", WITH_CHAIR, free)
     }
     let bare = cells.copy()
     for set in sets {

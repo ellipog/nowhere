@@ -42,6 +42,6 @@ void main() {
     }
     // the levels stand for the light that was worked out for the level, see tools/sheet.calx and alive.glsl
     float much = float(level.x) / 15.0;
-    vec3 light = 1.6 * much * much * vec3(1.0, 0.93, 0.66);
+    vec3 light = 2.6 * much * much * vec3(1.0, 0.93, 0.66);
     fragColor = vec4(pow(1.0 - exp(-light * 1.45), vec3(1.0 / 2.2)), 1.0);
 }

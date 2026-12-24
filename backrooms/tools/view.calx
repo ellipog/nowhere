@@ -18,6 +18,7 @@
 //   dark=1    with the lamps this far out, from 0 to 1
 //   area=2    as if the place were of this kind: 1 dead lamps, 2 water, 3 tiles, 4 a ward
 //   program=5   every computer runs this one of tools/programs.calx. With `all` it's each of them, on the first computer
+//   figure=5.5,9.5,90   someone stands at that x and z, with their body facing that way and their head to the camera
 //   timing    says how long the graphics card takes, with what's behind the walls drawn too
 //   count     says how many faces each kind of block has around there
 
@@ -39,6 +40,7 @@ import place.{enter}
 import programs.{programs}
 import shaders.{game, shader}
 import sheet.{LAYERS, lay}
+import stands.{Stands}
 import world.{World}
 
 const ACROSS: i32 = 1600
@@ -207,8 +209,15 @@ fn light_map(dark: f64, dead: bool) -> List<u8> {
     return lit
 }
 
-/// Puts the camera somewhere, so many seconds after the camcorder went on. Returns the bytes of the game's `Globals`.
-fn aim(g: Gl, program: u32, v: View, seconds: f64, zoom: f64, block: (i32, i32, i32)) -> List<u8> {
+/// What the game tells its shaders of where the camera is.
+struct Aim {
+    globals: List<u8>
+    lens: List<u8>
+    turned: List<u8>
+}
+
+/// Puts the camera somewhere, so many seconds after the camcorder went on.
+fn aim(g: Gl, program: u32, v: View, seconds: f64, zoom: f64, block: (i32, i32, i32)) -> Aim {
     let (bx, by, bz) = block
     let eye = v.y + 1.62
     var globals: List<u8> = []
@@ -244,7 +253,7 @@ fn aim(g: Gl, program: u32, v: View, seconds: f64, zoom: f64, block: (i32, i32, 
         float(mut fog, n)
     }
     _ = g.uniforms(program, "Fog", 3, fog)
-    return globals
+    return Aim { globals: globals, lens: lens, turned: turned }
 }
 
 fn main() ! Error {
@@ -258,6 +267,7 @@ fn main() ! Error {
     var (film, walk, turn_by, lights) = (0.0, 0.0, 0.0, 1.0e9)
     var area = String()
     var runs = String()
+    var stood: List<f64> = []
     for a in args() {
         if a == "cam" {
             cam = true
@@ -282,6 +292,8 @@ fn main() ! Error {
             dark = f64.parse(s) ?? dark
         } else if let ("area", s) = a.split_once("=") {
             area = s.copy()
+        } else if let ("figure", s) = a.split_once("=") {
+            stood = s.split(",").map(|n| f64.parse(n) ?? 0.0)
         } else if let ("program", s) = a.split_once("=") {
             runs = s.copy()
         } else {
@@ -365,6 +377,14 @@ fn main() ! Error {
     g.picture(program, "Sampler0", 0, ATLAS, ATLAS, atlas)
     let dead = area == "1"
     g.picture(program, "Sampler2", 1, 16, 16, light_map(dark, dead))
+
+    var someone: Stands? = none
+    if stood.len() == 3 {
+        let there = states[world.at(i32.saturate(stood[0].floor()), FLOOR_Y + 1, i32.saturate(stood[1].floor()))].copy()
+        let lit = if let (_, n) = there.split_once("level=") { i32.parse(n[..n.len() - 1]) ?? 0 } else { 0 }
+        someone = some(try Stands.open(g, jar, lit, area, light_map(dark, dead)))
+        g.use_again(program)
+    }
 
     let by_name = given.len() > 0 and given[0] == "near"
     var sheet_: List<List<u8>> = []
@@ -451,7 +471,8 @@ fn main() ! Error {
         }
         g.order(order)
 
-        let globals = aim(g, program, v, seconds, zoom, (bx, by, bz))
+        let aimed = aim(g, program, v, seconds, zoom, (bx, by, bz))
+        let globals = aimed.globals.copy()
         // the nearest first, as the game does, so what's behind them costs nothing
         sections.sort_by(|a, b| ((a.0 - bx).abs() + (a.2 - bz).abs()).cmp((b.0 - bx).abs() + (b.2 - bz).abs()))
 
@@ -497,7 +518,13 @@ fn main() ! Error {
                 g.use_again(program)
                 let theirs = aim(g, program, there, seconds + t, zoom, (bx, by, bz))
                 draw(g, ready)
-                c.film(g, theirs)
+                if let s = mut someone {
+                    let at = (stood[0] - there.x, there.y - (there.y + 1.62), stood[1] - there.z)
+                    try s.stand(g, at, stood[2], atan2(at.0, -at.2) * 180.0 / PI)
+                    s.draw(g, theirs.globals, theirs.lens, theirs.turned)
+                    g.use_again(program)
+                }
+                c.film(g, theirs.globals)
                 let all = g.pixels()
                 var frame: List<u8> = []
                 frame.reserve(usize.wrap(wide * DOWN) * 3)
@@ -513,6 +540,12 @@ fn main() ! Error {
             continue
         }
         draw(g, ready)
+        if let s = mut someone {
+            let at = (stood[0] - v.x, -1.62, stood[1] - v.z)
+            try s.stand(g, at, stood[2], atan2(at.0, -at.2) * 180.0 / PI)
+            s.draw(g, aimed.globals, aimed.lens, aimed.turned)
+            g.use_again(program)
+        }
         if let c = camera {
             c.forget(g)
             c.film(g, globals)

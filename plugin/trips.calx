@@ -6,6 +6,7 @@ import calcite.attrs.{Owner, on, save, session, task}
 import calcite.kit.{Event, Place, TaskOn, Text, from_bytes, str_field, to_bytes}
 import belongings.{give_back, put_away}
 import config.{Admin, Config}
+import figure.{forget, watch}
 import lamps.{see}
 import marks.{touches}
 import noises.{Ears, floor, listen}
@@ -255,6 +256,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             var ears = try Ears.of(ctx, p)
             try see(ctx, p, at, now, mut ears)
             try listen(ctx, p, at, now, mut ears)
+            try watch(ctx, p, at, cfg.figure_minutes, ears)
             try ears.put(ctx, p)
         }
         if not trip.quiet and not cfg.building and (try ctx.player_game_mode(p)) == GAME_MODE_SURVIVAL and not (try Admin.check(ctx, p)) {
@@ -287,6 +289,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             try darken(ctx, p, false)
         }
         try Ears.clear(ctx, p)
+        try forget(ctx, p)
     }
     if trip.quiet {
         try show_mode(ctx, p, try ctx.player_game_mode(p))
