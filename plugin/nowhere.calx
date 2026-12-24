@@ -3,6 +3,7 @@ import blocks.{Blocks}
 import calcite.attrs.{plugin}
 import commands.{MyWalls, Nowhere, Errand}
 import config.{Admin, Config}
+import copier.{Copying, Sweeps}
 import doors.{Creak, Doors, Hinges}
 import figure.{Figure, Left}
 import hands.{Hands, Poked, Swung, Touched}
@@ -59,6 +60,8 @@ pub struct NowherePlugin {
     said: Said
     paper: Paper
     held: Held
+    copying: Copying
+    sweeps: Sweeps
     doors: Doors
     hinges: Hinges
     creak: Creak

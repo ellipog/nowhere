@@ -35,6 +35,18 @@ void main() {
 #endif
         return;
     }
+    if (all(lessThan(abs(color.rgb * 255.0 - vec3(4.0, 5.0, 6.0)), vec3(0.4)))) {
+        // the lamp in a copier. All the way up in its red, so the camcorder has it glow
+#ifdef OIT_ALPHA_ONLY
+        executeAlphaOnlyPhase(gl_FragCoord.z, 1.0);
+#else
+        fragColor = vec4(1.0, 1.0, 0.93, 1.0);
+#ifdef OIT_ACCUMULATE
+        fragColor = sampleColorForAccumulation(fragColor);
+#endif
+#endif
+        return;
+    }
 #ifndef OIT_ALPHA_ONLY
     float grain = max(length(dFdx(eye)), length(dFdy(eye)));
     ivec2 corner;

@@ -5,6 +5,7 @@ import calcite.{AbiError, BlockPos, HAND_MAIN, Player, REGISTRY_ENTITY_TYPE, Reg
 import calcite.attrs.{Owner, on, session}
 import calcite.kit.{Event, to_bytes}
 import config.{Config}
+import copier.{copy}
 import doors.{push_shut, try_door}
 import held.{clicked}
 import lifts.{call, press}
@@ -152,6 +153,7 @@ fn answer(ctx: RegionCtx, p: Player, name: String, state: String, at: BlockPos, 
         }
         "copier" => {
             try play(ctx, p, "copy", x, y, z, 1.0, 1.0)
+            try copy(ctx, World { raw: (try ctx.player_location(p)).world }, at, state, now)
             return 120
         }
         "cooler" => {

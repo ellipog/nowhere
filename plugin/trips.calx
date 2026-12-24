@@ -6,6 +6,7 @@ import calcite.attrs.{Owner, on, save, session, task}
 import calcite.kit.{Event, Place, TaskOn, Text, from_bytes, str_field, to_bytes}
 import belongings.{give_back, put_away}
 import config.{Admin, Config}
+import copier.{tidy}
 import doors.{mend}
 import figure.{forget, watch}
 import held.{drop, still_there}
@@ -242,6 +243,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         let now = try ctx.server_tick()
         try still_there(ctx, p, at, now)
         try mend(ctx, world, at, now)
+        try tidy(ctx, world, at, now)
         if not (try ride_on(ctx, world, p, at, now)) {
             // up where only the lifts' cars are, and theirs is gone
             try move_in(ctx, p, inside.slip)
