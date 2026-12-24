@@ -55,7 +55,7 @@ Operators have `nowhere.admin`. The console can run `in`, `out`, `who`, `spots`,
 
 Marked blocks with the same spot lead to the same place in the level. That's the wall somebody named, or one of its own if nobody did.
 
-It needs a Calcite nightly with version 1.23 of the plugin API. Older ones can't move someone through a door without stopping them.
+It needs a Calcite nightly with version 1.24 of the plugin API. Older ones can't move someone through a door without stopping them.
 
 ## What's in there
 
