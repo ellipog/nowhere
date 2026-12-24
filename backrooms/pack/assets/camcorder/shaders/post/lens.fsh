@@ -59,8 +59,8 @@ void main() {
     float t = seconds();
     vec2 size = vec2(textureSize(InSampler, 0));
     if (nothing_yet(ivec2(size))) {
-        // the last picture stays, which goes dark if that takes long
-        fragColor = pack_light(light_at(KeptSampler, ivec2(gl_FragCoord.xy)) * 0.99);
+        // the last picture stays as it was
+        fragColor = texelFetch(KeptSampler, ivec2(gl_FragCoord.xy), 0);
         return;
     }
     float screen = size.x / size.y;

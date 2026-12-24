@@ -234,6 +234,9 @@ public final class Act {
         left = outYaw;
         mc.player.setYRot((float) outYaw);
         mc.player.setXRot((float) Math.max(-89, Math.min(89, outPitch)));
+        if (trace && mc.level != null) for (var e : mc.level.entitiesForRendering())
+            if (e instanceof net.minecraft.world.entity.LivingEntity l && l != mc.player && l.distanceTo(mc.player) < 120)
+                System.out.printf(java.util.Locale.ROOT, "[rig] figure %d at %.2f %.2f %.2f yaw %.1f head %.1f body %.1f%n", l.getId(), l.getX(), l.getY(), l.getZ(), l.getYRot(), l.yHeadRot, l.yBodyRot);
         if (trace) System.out.printf(java.util.Locale.ROOT, "[rig] at %.3f %.3f %.3f looks %.2f %.2f, wants %.1f %.1f%n", eye.x, eye.y, eye.z, outYaw, outPitch, toYaw, toPitch);
     }
 }

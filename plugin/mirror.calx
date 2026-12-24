@@ -2,12 +2,13 @@
 /// stands in there who looks like the one in front of it and does as they do.
 module mirror
 
-import calcite.{AbiError, BlockBox, Entity, Location, Player, REGISTRY_ENTITY_TYPE, RegionCtx, Uuid, Vec3, VirtualObject, World}
+import calcite.{AbiError, BlockBox, Entity, Location, Player, REGISTRY_ENTITY_TYPE, REGISTRY_ITEM, RegionCtx, Uuid, Vec3, VirtualObject, World}
 import calcite.attrs.{nbt}
 import calcite.kit.{from_bytes, to_bytes}
 import figure.{part as part_of}
 import sight.{ADD, DATA, REMOVE, TELEPORT, send, turned, varint}
 import std.bytes.{put_f32_be, put_f64_be}
+import std.math.{PI, atan2}
 import std.nbt.{Tag, parse_snbt}
 
 /// Someone behind the glass, or nobody while it's 0.
@@ -17,6 +18,42 @@ pub struct Image {
     /// Whether they crouch, and what they hold and wear.
     pub low: bool = false
     pub wears: String = ""
+    /// Which way its body is turned, as games work that out themselves, and where that was. Without `known` it's as its head is.
+    pub body: f64 = 0.0
+    pub x: f64 = 0.0
+    pub z: f64 = 0.0
+    pub known: bool = false
+    /// Whether its head stays as its body is for now, as a game has it begin like that, whenever it gets it.
+    pub held: bool = false
+}
+
+fn wrapped(degrees: f64) -> f64 {
+    return degrees - 360.0 * ((degrees + 180.0) / 360.0).floor()
+}
+
+impl Image {
+    /// A tick of `LivingEntity.tick` and `tickHeadTurn`: its body turns the way it goes, and never lets its head get further than 50 degrees.
+    fn turn(mut self, at: Location) {
+        let (dx, dz) = (at.x - self.x, at.z - self.z)
+        let yaw = f64(at.yaw)
+        if not self.known {
+            self.body = yaw
+        } else {
+            var to = self.body
+            if dx * dx + dz * dz > 0.0025 {
+                to = atan2(dz, dx) * 180.0 / PI - 90.0
+                // backwards
+                let off = (wrapped(yaw) - to).abs()
+                to -= if off > 95.0 and off < 265.0 { 180.0 } else { 0.0 }
+            }
+            self.body += wrapped(to - self.body) * 0.3
+            let off = wrapped(yaw - self.body)
+            self.body += if off > 50.0 { off - 50.0 } else if off < -50.0 { off + 50.0 } else { 0.0 }
+        }
+        self.known = true
+        self.x = at.x
+        self.z = at.z
+    }
 }
 
 fn part(of: Tag, name: str) -> Tag {
@@ -47,7 +84,8 @@ pub fn stand(ctx: RegionCtx, p: Player, at: Location, low: bool, slow: bool, han
     if image.entity != 0 {
         let entity = Entity { raw: image.entity }
         if let ok(_) = ctx.entity_snapshot(entity) {
-            try ctx.entity_teleport(entity, at)
+            image.turn(at)
+            try ctx.entity_teleport(entity, if image.held { Location { world: at.world, x: at.x, y: at.y, z: at.z, yaw: f32.nearest(image.body), pitch: at.pitch } } else { at })
             if low != image.low {
                 image.low = low
                 try ctx.entity_nbt_merge(entity, to_bytes(try made("\{pose:\"{pose}\"\}")))
@@ -55,11 +93,11 @@ pub fn stand(ctx: RegionCtx, p: Player, at: Location, low: bool, slow: bool, han
             if slow {
                 let now = try worn(ctx, p)
                 if now != image.wears {
-                    // what isn't said stays as it is, so there's air where there's nothing any more
+                    // what isn't said stays as it is, so there's something nobody sees where there's nothing any more
                     var gone: List<String> = []
                     for name in ["mainhand", "offhand", "head", "chest", "legs", "feet"] {
                         if image.wears.contains("{name}:\{") and not now.contains("{name}:\{") {
-                            gone.push("{name}:\{id:\"minecraft:air\",count:1\}")
+                            gone.push("{name}:\{id:\"minecraft:paper\",count:1,components:\{\"minecraft:item_model\":\"minecraft:air\"\}\}")
                         }
                     }
                     if not gone.is_empty() {
@@ -79,7 +117,10 @@ pub fn stand(ctx: RegionCtx, p: Player, at: Location, low: bool, slow: bool, han
     let who = try ctx.player_uuid(p)
     let id = "[I;{half(who.most >> 32)},{half(who.most)},{half(who.least >> 32)},{half(who.least)}]"
     let wears = try worn(ctx, p)
-    let spec = try made("\{profile:\{id:{id},name:\"{try ctx.player_name(p)}\"{looks}\},main_hand:\"{hand}\",pose:\"{pose}\",equipment:{wears},Rotation:[{at.yaw}f,{at.pitch}f],immovable:1b,hide_description:1b,HasVisualFire:1b,NoGravity:1b,Invulnerable:1b,Silent:1b\}")
+    // a game has it begin with its body as its head is, and the head gets where it should be a moment later
+    let yaw = if image.known { f32.nearest(image.body) } else { at.yaw }
+    image.turn(at)
+    let spec = try made("\{profile:\{id:{id},name:\"{try ctx.player_name(p)}\"{looks}\},main_hand:\"{hand}\",pose:\"{pose}\",equipment:{wears},Rotation:[{yaw}f,{at.pitch}f],immovable:1b,hide_description:1b,HasVisualFire:1b,NoGravity:1b,Invulnerable:1b,Silent:1b\}")
     let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:mannequin")
     image.entity = (try ctx.entity_spawn(World { raw: at.world }, kind, Vec3 { x: at.x, y: at.y, z: at.z }, to_bytes(spec))).raw
     image.low = low
@@ -153,11 +194,12 @@ pub fn go(ctx: RegionCtx, g: mut Guest) ! AbiError {
 
 // ---- for whoever looks in from outside
 
-/// Play's `move_entity_rot`, `rotate_head` and `update_attributes` in protocol 779, a mannequin among the kinds of entities, and how big
+/// Play's `move_entity_rot`, `rotate_head`, `update_attributes` and `set_equipment` in protocol 779, a mannequin among the kinds of entities, and how big
 /// something is among the attributes.
 const TURN: u32 = 58
 const HEAD: u32 = 86
 const ATTRIBUTES: u32 = 135
+const EQUIPMENT: u32 = 105
 const MANNEQUIN: usize = 86
 const SCALE: usize = 30
 /// Its number, which is far from any the server gives.
@@ -269,10 +311,31 @@ const AHEAD: usize = 6
 
 /// Shows someone a player's image out of sight, for go_ahead to have it in the car they're about to be in, as the server takes a moment for
 /// its own, and the game one for its skin. `which` counts them.
-pub fn stand_ahead(ctx: RegionCtx, to: Player, p: Player, which: usize, at: Location, low: bool) ! AbiError {
-    if which < AHEAD {
-        try add(ctx, to, p, 1 + which, (at.x, at.y, at.z), turned(f64(at.yaw)), turned(f64(at.pitch)), low)
+pub fn stand_ahead(ctx: RegionCtx, to: Player, p: Player, which: usize, at: Location, image: Image, low: bool) ! AbiError {
+    if which >= AHEAD {
+        return
     }
+    try add(ctx, to, p, 1 + which, (at.x, at.y, at.z), turned(if image.known { image.body } else { f64(at.yaw) }), turned(f64(at.pitch)), low)
+    // what it holds and wears, without what's special about any of that
+    let ok(wears) = parse_snbt(image.wears.copy()) else return
+    var on: List<(u8, usize)> = []
+    for (slot, name) in [(0u8, "mainhand"), (1, "offhand"), (2, "feet"), (3, "legs"), (4, "chest"), (5, "head")] {
+        let id = words(part(wears, name), "id")
+        if not id.is_empty() {
+            on.push((slot, usize.wrap((try ctx.id_resolve(REGISTRY_ITEM, id)).raw & 0xFFFFFFFF)))
+        }
+    }
+    if on.is_empty() {
+        return
+    }
+    var out: List<u8> = []
+    varint(mut out, NUMBER + 1 + which)
+    for (i, (slot, item)) in on.enumerate() {
+        out.extend([if i + 1 < on.len() { slot | 128 } else { slot }, 1])
+        varint(mut out, item)
+        out.extend([0u8, 0])
+    }
+    try send(ctx, to, EQUIPMENT, out)
 }
 
 /// Moves one of those to its place.
@@ -290,6 +353,10 @@ pub fn go_ahead(ctx: RegionCtx, to: Player, which: usize, at: Location) ! AbiErr
     // none of it is by how much, and it isn't on the ground
     out.extend([0u8, 0, 0, 0, 0])
     try send(ctx, to, TELEPORT, out)
+    var head: List<u8> = []
+    varint(mut head, NUMBER + 1 + which)
+    head.push(turned(f64(at.yaw)))
+    try send(ctx, to, HEAD, head)
 }
 
 /// And takes all of those away.

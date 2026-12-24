@@ -53,6 +53,12 @@ const NEARS: i32 = 8
 /// that open.
 const GETS_THERE: i64 = 30
 const LETS_OUT: i64 = 22
+/// How far under their car the images are that riders take along, and how far over it the new ones until those are as they should be. A game
+/// has something jump that goes further than 64 blocks, and slide if it's less. And how many ticks they stay there, which has to be long enough
+/// for a game to get the place.
+const BELOW: f64 = 6.0
+const FAR_UP: i32 = 80
+const SETTLED: i64 = 44
 
 /// Where a lift is: the block in the middle of the three on its left, and which way it faces from north around by the east.
 @nbt
@@ -171,6 +177,8 @@ pub struct Ride {
     pub comes: bool = false
     pub out: bool = false
     pub spot: Spot = Spot {}
+    /// Which way the body of their image was turned.
+    pub body: f64 = 0.0
 }
 
 // ---- where they are
@@ -390,8 +398,9 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
                         try put(ctx, world, s, l.spot, l.spot, s.right, 0.5, UP)
                     }
                 }
+                // they're shut before their round is over, as the shader has them open again at the start of the next
                 l.does = CLOSES
-                l.at += ROUND
+                l.at += EARLY + OPENED
             }
             CLOSES => {
                 try show(ctx, world, l.spot, "lift")
@@ -413,7 +422,7 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
                 try sound(ctx, world, "lift_way", x, high, z, 1.0)
                 l.does = RIDES
                 l.sent = false
-                l.at += ROUND
+                l.at = round_from(now, ROUND)
             }
             RIDES => {
                 if l.found {
@@ -460,19 +469,23 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
         for r in l.riders {
             try car_there(ctx, try ctx.player_by_uuid(r.who), l.to, "car", now, 20)
         }
+        let them = in_order(try l.spot.people(ctx, world, -1, 1, Landing.y() + UP))
         if not l.sent {
             l.sent = true
-            let them = try l.spot.people(ctx, world, -1, 1, Landing.y() + UP)
             for r in l.riders {
                 for (i, s) in them.enumerate() {
                     if s.seen {
-                        // under the car
                         var at = behind_glass(world, l.spot, s, 0)
-                        at.y -= 6.0
-                        try stand_ahead(ctx, try ctx.player_by_uuid(r.who), try ctx.player_by_uuid(s.who), i, at, s.low)
+                        at.y -= BELOW
+                        let image = if let o = l.riders.find(|o| o.who == s.who) { o.image.copy() } else { Image {} }
+                        try stand_ahead(ctx, try ctx.player_by_uuid(r.who), try ctx.player_by_uuid(s.who), i, at, image, s.low)
                     }
                 }
             }
+        }
+        // none right before they jump, or they'd still glide then, and that goes on for as far again
+        if l.at - now > 5 {
+            try keep_ahead(ctx, world, l.spot, BELOW, them, l.riders.map(|r| r.who))
         }
     }
     try walk(ctx, world, mut l, now)
@@ -491,6 +504,29 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
 /// What one sees out of a lift's car, by what that does.
 fn opening(s: Spot, does: i32) -> Opening {
     return Opening { x: s.x, z: s.z, way: 4 + s.faces, dx: 0, dz: 0, car: does }
+}
+
+/// Players in an order that's the same every time.
+fn in_order(them: own List<Someone>) -> List<Someone> {
+    var out: List<Someone> = []
+    for s in them {
+        let at = out.position(|o| (o.who.most, o.who.least) > (s.who.most, s.who.least)) ?? out.len()
+        out.insert(at, s)
+    }
+    return out
+}
+
+/// Keeps the images that players brought along to a lift going, so many blocks from where they'd be.
+fn keep_ahead(ctx: RegionCtx, world: World, spot: Spot, down: f64, them: List<Someone>, to: List<Uuid>) ! AbiError {
+    for (i, s) in them.enumerate() {
+        if s.seen {
+            var at = behind_glass(world, spot, s, 0)
+            at.y -= down
+            for who in to {
+                try go_ahead(ctx, try ctx.player_by_uuid(who), i, at)
+            }
+        }
+    }
 }
 
 /// Has everyone in a car see the rooms out of its doors, and what stands there, which they also have down there for when they've walked out.
@@ -553,18 +589,14 @@ fn car_there(ctx: RegionCtx, p: Player, spot: Spot, name: str, now: i64, ticks: 
 fn set_over(ctx: RegionCtx, world: World, l: Lift, now: i64) ! AbiError {
     let by = Vec3 { x: f64(l.to.x - l.spot.x), y: 0.0, z: f64(l.to.z - l.spot.z) }
     let (x, z) = l.to.outside(0.0, 1.0)
-    let them = try l.spot.people(ctx, world, -1, 1, Landing.y() + UP)
+    let them = in_order(try l.spot.people(ctx, world, -1, 1, Landing.y() + UP))
     for r in l.riders {
         try leave(ctx, r.image)
         let p = try ctx.player_by_uuid(r.who)
         try car_there(ctx, p, l.to, "car", now, 60)
-        for (i, s) in them.enumerate() {
-            if s.seen {
-                try go_ahead(ctx, p, i, behind_glass(world, l.to, s, 0))
-            }
-        }
+        try keep_ahead(ctx, world, l.to, 0.0, them, [r.who])
         try ctx.player_move_by(p, by)
-        try (Ride { rides: true, comes: true, spot: l.to }).put(ctx, p)
+        try (Ride { rides: true, comes: true, spot: l.to, body: r.image.body }).put(ctx, p)
         for name in ["lift_music", "lift_way"] {
             try hush(ctx, p, name)
         }
@@ -578,6 +610,9 @@ fn walk(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
         return
     }
     var aboard: List<Rider> = []
+    // those who came from another lift have brought an image along, and their own one here stands far off until it's as that is
+    let meets = l.does == NEARS and (l.riders.is_empty() or l.met != 0)
+    let settles = meets and (l.met == 0 or now < l.met + SETTLED)
     let below = l.does == OPEN or (l.does == OPENS and l.at - now < 26) or (l.does == ARRIVES and l.free)
     for s in try l.spot.people(ctx, world, -1, 1, Landing.y() + UP) {
         let was = l.riders.find(|r| r.who == s.who)
@@ -593,7 +628,13 @@ fn walk(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
             }
             try (Ride { out: true }).put(ctx, p)
         } else {
-            aboard.push(Rider { who: s.who, deep: s.deep, image: try mirrored(ctx, world, l.spot, s, 0, now, if let r = was { r.image.copy() } else { Image {} }) })
+            var image = if let r = was { r.image.copy() } else { Image {} }
+            if was == none and meets {
+                let at = behind_glass(world, l.spot, s, 0)
+                image = Image { body: (try Ride.of(ctx, try ctx.player_by_uuid(s.who))).body, x: at.x, z: at.z, known: true }
+            }
+            image.held = settles and (l.met == 0 or now < l.met + SETTLED - 6)
+            aboard.push(Rider { who: s.who, deep: s.deep, image: try mirrored(ctx, world, l.spot, s, if settles { FAR_UP } else { 0 }, now, image) })
         }
     }
     for r in l.riders {
@@ -635,11 +676,14 @@ fn walk(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
     if l.does == NEARS and l.riders.is_empty() and not aboard.is_empty() {
         l.met = now
     }
-    if l.met != 0 and now >= l.met + 4 {
-        // everyone's own image is there by now
-        l.met = 0
-        for a in aboard {
-            try none_ahead(ctx, try ctx.player_by_uuid(a.who))
+    if l.met != 0 {
+        if now < l.met + SETTLED + 3 {
+            try keep_ahead(ctx, world, l.spot, 0.0, in_order(try l.spot.people(ctx, world, -1, 1, Landing.y() + UP)), aboard.map(|a| a.who))
+        } else {
+            l.met = 0
+            for a in aboard {
+                try none_ahead(ctx, try ctx.player_by_uuid(a.who))
+            }
         }
     }
     if not aboard.is_empty() or now > l.since + GETS_THERE {
@@ -818,7 +862,7 @@ pub fn ride_on(ctx: RegionCtx, world: World, p: Player, at: Location, now: i64) 
                 // they sank a little, as long as their game had no floor there
                 try ctx.player_teleport(p, Location { world: world.raw, x: at.x, y: floor_, z: at.z, yaw: at.yaw, pitch: at.pitch })
             }
-            try (Ride { rides: true, spot: ride.spot }).put(ctx, p)
+            try (Ride { rides: true, spot: ride.spot, body: ride.body }).put(ctx, p)
             return true
         }
         if not lifts.all.is_empty() and now - lifts.seen > LOST {
