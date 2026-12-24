@@ -4,7 +4,7 @@
 /// with a click, go back by sneaking, and what they write in the chat is typed in.
 module terminal
 
-import calcite.{AbiError, BlockPos, GlobalCtx, LOG_LEVEL_WARN, Location, Player, RegionCtx, Uuid, VIRTUAL_KIND_FAKE_ENTITY, VirtualObject, World}
+import calcite.{AbiError, BlockPos, GlobalCtx, LOG_LEVEL_WARN, Location, Player, RegionCtx, Task, Uuid, VIRTUAL_KIND_FAKE_ENTITY, VirtualObject, World}
 import calcite.attrs.{Owner, message, nbt, on, save, session, task}
 import calcite.kit.{Delivery, Event, TaskOn, To, from_bytes, log, str_field, to_bytes}
 import config.{Config}
@@ -72,6 +72,8 @@ pub struct Screen {
     pub leaves: i64 = 0
     /// The camera that hands their own eyes back.
     pub camera: u64 = 0
+    /// What looks after it every tick.
+    pub task: u64 = 0
     /// Where they stand, and how they looked.
     pub from: Stand = Stand {}
     /// Which page it's on, what that says, and what one can pick there.
@@ -184,8 +186,9 @@ pub fn sit(ctx: RegionCtx, p: Player, x: i32, y: i32, z: i32, state: String, now
     s.words = try show(ctx, p, "text_display", before(g, 0.006), turn, words)
     // so there's something to click on wherever they look
     s.glass = try show(ctx, p, "interaction", (before(g, NEAR).0, before(g, NEAR).1 - 0.3, before(g, NEAR).2), Tag.List([Tag.Float(0.0f32), Tag.Float(0.0f32)]), with([("width", Tag.Float(0.5f32)), ("height", Tag.Float(0.6f32)), ("response", Tag.Byte(0i8))]))
+    // one that repeats only misses a turn when the server is busy, where one that starts itself again can get lost
+    s.task = (try Sits.after(ctx, TaskOn.Player(p), 2, 1, to_bytes((try ctx.player_uuid(p)).to_nbt()))).raw
     try s.put(ctx, p)
-    _ = try Sits.after(ctx, TaskOn.Player(p), 2, 0, to_bytes((try ctx.player_uuid(p)).to_nbt()))
 }
 
 fn show(ctx: RegionCtx, p: Player, kind: str, at: V, turn: own Tag, body: own Tag) -> u64 ! AbiError {
@@ -211,9 +214,10 @@ pub fn sits(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let now = try ctx.server_tick()
     if s.camera != 0 {
         let to = Location { world: (try ctx.player_location(p)).world, x: s.from.x, y: s.from.y, z: s.from.z, yaw: f32.nearest(s.from.yaw), pitch: f32.nearest(s.from.pitch) }
-        let camera = s.camera
+        let (camera, runs) = (s.camera, s.task)
         try Screen.clear(ctx, p)
         try home(ctx, p, camera, to)
+        try ctx.task_cancel(Task { raw: runs })
         return
     }
     if s.leaves != 0 {
@@ -236,7 +240,6 @@ pub fn sits(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         s.sneaks = sneaks
         try s.put(ctx, p)
     }
-    _ = try Sits.after(ctx, TaskOn.Player(p), 1, 0, captures)
 }
 
 /// It counts its memory, and then there's the first page.
@@ -271,6 +274,10 @@ pub fn stand_up(ctx: RegionCtx, p: Player) ! AbiError {
             take_away(ctx, raw)
         }
         try Screen.clear(ctx, p)
+        // it's gone with them if they left
+        if let err(_) = ctx.task_cancel(Task { raw: s.task }) {
+            return
+        }
     }
 }
 
