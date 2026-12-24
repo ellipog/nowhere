@@ -75,7 +75,7 @@ pub fn serve_let_in(ctx: GlobalCtx, s: LetIn) -> bool ! AbiError {
     if trip.pack == REFUSED or trip.going or (try in_there(ctx)).any(|i| i.player == p.raw) {
         return false
     }
-    if let err(_) = let_in(ctx, s.player, s.group, s.spot) {
+    if let err(_) = let_in(ctx, s.player, s.group, s.spot, 0) {
         return false
     }
     try (Errand { who: s.player, group: s.group.copy() }).send(ctx, To.Player(p), Delivery {})

@@ -1,0 +1,91 @@
+/// Settings a marked block has of its own, for whoever slips there. They go before those in the file for as long as someone is in there.
+module rules
+
+import calcite.attrs.{nbt}
+import config.{Config}
+
+@nbt
+pub struct Rule {
+    pub name: String = ""
+    pub value: String = ""
+}
+
+/// Those a block can have.
+pub const NAMES: [str; 9] = ["private", "group_seconds", "time_limit", "dying", "items", "back_through_the_wall", "other_peoples_walls", "exits_to_find", "building"]
+/// What to write for one to go by the file again.
+pub const DEFAULT: str = "default"
+
+/// The words a setting takes. None for a number.
+fn words_of(name: String) -> List<str> {
+    return match name {
+        "private" => ["nobody", "each", "group"],
+        "dying" => ["stay", "leave", "normal"],
+        "items" => ["keep", "wait"],
+        "group_seconds" | "time_limit" => [],
+        _ => ["true", "false"],
+    }
+}
+
+/// All the words there are for a value.
+pub fn words() -> List<String> {
+    var out: List<String> = [String(DEFAULT)]
+    for name in NAMES {
+        for word in words_of(String(name)) {
+            if not out.contains(String(word)) {
+                out.push(String(word))
+            }
+        }
+    }
+    return out
+}
+
+fn number(value: String) -> i32? {
+    let n = i32.parse(value) else return none
+    return if n >= 0 and n <= 100000 { some(n) } else { none }
+}
+
+/// What's wrong with a setting, if anything.
+pub fn problem(name: String, value: String) -> String? {
+    if not NAMES.any(|n| name == n) {
+        return some("A block can have {NAMES.map(|n| String(n)).join(", ")}.")
+    }
+    if value == DEFAULT {
+        return none
+    }
+    let allowed = words_of(name)
+    if allowed.is_empty() {
+        return if number(value) == none { some("{name} is a number from 0 to 100000, or {DEFAULT}.") } else { none }
+    }
+    return if allowed.any(|w| value == w) { none } else { some("{name} is {allowed.map(|w| String(w)).join(", ")} or {DEFAULT}.") }
+}
+
+/// The same with one of them changed, or gone.
+pub fn with(rules: List<Rule>, name: String, value: String) -> List<Rule> {
+    var out = rules.copy()
+    out.retain(|r| r.name != name)
+    if value != DEFAULT {
+        out.push(Rule { name: name.copy(), value: value.copy() })
+    }
+    return out
+}
+
+/// The settings of the file with these over them.
+pub fn over(cfg: own Config, rules: List<Rule>) -> Config {
+    var c = cfg
+    for r in rules {
+        let yes = r.value == "true"
+        match r.name {
+            "private" => c.private = r.value.copy(),
+            "group_seconds" => c.group_seconds = number(r.value) ?? c.group_seconds,
+            "time_limit" => c.time_limit = number(r.value) ?? c.time_limit,
+            "dying" => c.dying = r.value.copy(),
+            "items" => c.items = r.value.copy(),
+            "back_through_the_wall" => c.back_through_the_wall = yes,
+            "other_peoples_walls" => c.other_peoples_walls = yes,
+            "exits_to_find" => c.exits_to_find = yes,
+            "building" => c.building = yes,
+            _ => {},
+        }
+    }
+    return c
+}

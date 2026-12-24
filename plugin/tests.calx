@@ -4,7 +4,9 @@
 
 import level.{BLOCKS, FIRST, LANDINGS, STATES}
 import pieces.{ACROSS, DOWN, SIDE, kind_at, kind_of, piece_at, set_at}
+import config.{Config}
 import plan.{is_wall, leads, lift_in}
+import rules.{DEFAULT, NAMES, over, problem, with}
 import slips.{Landing, hidden_spot, landing, named, slip_at, way_out}
 import std.fs.{read_text}
 
@@ -187,6 +189,27 @@ fn the_readme_has_every_setting() ! Error {
         assert(readme.contains("| `{name}` | `{default}` |"), "{name} is {default} if nobody sets it, and README.md says something else")
     }
     assert(n > 15, "only {n} settings found")
+}
+
+@test
+fn a_block_goes_before_the_file() ! Error {
+    let readme = try file(String("README.md"))
+    let config = try file(String("plugin/config.calx"))
+    for name in NAMES {
+        assert(config.contains("    pub {name}: "), "there's no setting {name}")
+        assert(readme.contains("`{name}`"), "README.md doesn't have {name}")
+        assert(problem(String(name), String(DEFAULT)) == none)
+        assert(problem(String(name), String("sometimes")) != none, "{name} takes anything")
+    }
+    assert(problem(String("question"), String("true")) != none)
+    assert(problem(String("time_limit"), String("-1")) != none and problem(String("time_limit"), String("20")) == none)
+    var rules = with([], String("time_limit"), String("20"))
+    rules = with(rules, String("dying"), String("leave"))
+    rules = with(rules, String("exits_to_find"), String("false"))
+    rules = with(rules, String("time_limit"), String("5"))
+    let c = over(Config {}, rules)
+    assert(c.time_limit == 5 and c.dying == "leave" and not c.exits_to_find and c.back_through_the_wall)
+    assert(over(Config {}, with(rules, String("time_limit"), String(DEFAULT))).time_limit == 0)
 }
 
 fn main() {

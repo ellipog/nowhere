@@ -5,7 +5,8 @@ import calcite.attrs.{command}
 import calcite.kit.{CommandInput, Delivery, Part, Source, Text, To, arg_player, arg_spec, arg_text, arg_value, command_spec, is_command, need, parser_of, reply, string_parser, suggest}
 import figure.{Figure}
 import lamps.{lights_out}
-import marks.{looked_at, mark, marks_near, unmark}
+import marks.{AROUND, Mark, looked_at, mark, marks_near, set_rule, unmark}
+import rules.{NAMES, problem, words}
 import privates.{CLOSING, Owned, close, let_in}
 import place.{WORLD, in_there, peopled}
 import service.{is_name}
@@ -18,8 +19,6 @@ import trips.{Closed, Errand, REFUSED, TURNED_DOWN, Trip}
 const NODE: str = "nowhere.admin"
 /// Letters a spot's name can have.
 const LONGEST: usize = 32
-/// How far around someone `/nowhere marks` looks, in chunks.
-const AROUND: i32 = 4
 
 /// `/nowhere` and all that comes after it.
 pub struct Nowhere {}
@@ -41,6 +40,7 @@ impl Part for Nowhere {
         try add(ctx, "mark", ["spot", "at"], 0, "region")
         try add(ctx, "unmark", ["at"], 0, "region")
         try add(ctx, "marks", [], 0, "region")
+        try add(ctx, "set", ["setting", "value", "at"], 2, "region")
     }
 
     fn part_call(token: u64, kind: u32, target: u64, data: List<u8>) -> i32? {
@@ -69,7 +69,7 @@ fn add(ctx: GlobalCtx, word: str, args: List<str>, needed: i32, scope: str) ! Ab
             "seconds" => parser_of("i32"),
             _ => (string_parser("word"), LinkedMap<String, Tag>()),
         }
-        specs.push(arg_spec(name, parser, props, name == "spot" or name == "group"))
+        specs.push(arg_spec(name, parser, props, ["spot", "group", "setting", "value"].contains(name)))
     }
     _ = try ctx.command_register(command_spec([String("nowhere"), String(word)], specs, needed, String(NODE), scope))
 }
@@ -101,12 +101,18 @@ fn run(global: GlobalCtx, region: RegionCtx, cmd: CommandInput) -> Text ! Text {
         "spot" => try spot(region, cmd),
         "mark" => try marked(region, cmd),
         "unmark" => try unmarked(region, cmd),
+        "set" => try setting(region, cmd),
         _ => try list_marks(region, cmd),
     }
 }
 
 fn complete(ctx: GlobalCtx, arg: String, partial: String) ! AbiError {
-    var names = if arg == "group" { (try Owned.of(ctx)).all.map(|l| l.title()) } else { (try Spots.of(ctx)).all.map(|s| s.name.copy()) }
+    var names = match arg {
+        "group" => (try Owned.of(ctx)).all.map(|l| l.title()),
+        "setting" => NAMES.map(|n| String(n)).to_list(),
+        "value" => words(),
+        _ => (try Spots.of(ctx)).all.map(|s| s.name.copy()),
+    }
     names.retain(|n| not n.is_empty() and n.starts_with(partial))
     try suggest(ctx, names)
 }
@@ -174,7 +180,7 @@ fn bring(ctx: GlobalCtx, cmd: CommandInput, out: bool) -> Text ! Text {
     let p = try meant(cmd)
     let uuid = try ctx.player_uuid(p)
     let there = (try in_there(ctx)).any(|i| i.player == p.raw)
-    if out and not there {
+    if out and not there and not (try Trip.of(ctx, p)).going {
         fail Text.plain("They aren't in there.")
     }
     if there and not out {
@@ -193,7 +199,7 @@ fn bring(ctx: GlobalCtx, cmd: CommandInput, out: bool) -> Text ! Text {
         if (try Trip.of(ctx, p)).going {
             fail Text.plain("They're on their way already.")
         }
-        try let_in(ctx, uuid, group, to)
+        try let_in(ctx, uuid, group, to, 0)
     }
     try (Errand { who: uuid, out: out, to: if group.is_empty() { to.copy() } else { String() }, group: group, by: by }).send(ctx, To.Player(p), Delivery {})
     return Text.plain(if out { "Out." } else { "On the way." })
@@ -287,9 +293,36 @@ fn unmarked(ctx: RegionCtx, cmd: CommandInput) -> Text ! Text {
     return Text.plain("Unmarked {at(pos)}.")
 }
 
+/// Gives a marked block a setting of its own.
+fn setting(ctx: RegionCtx, cmd: CommandInput) -> Text ! Text {
+    let p = try runner(cmd)
+    let name = try need(try arg_text(cmd, "setting"), "setting")
+    let value = try need(try arg_text(cmd, "value"), "value")
+    if let why = problem(name, value) {
+        fail Text.plain(why)
+    }
+    let pos = try block_of(ctx, cmd, p)
+    let n = try set_rule(ctx, World { raw: (try ctx.player_location(p)).world }, pos, name, value)
+    if n == 0 {
+        fail Text.plain("It isn't marked.")
+    }
+    return Text.plain("{name} is {value} for {if n == 1 { String("that block") } else { "{n} blocks" }}.")
+}
+
+fn told(m: Mark) -> String {
+    var out = at(m.at)
+    if not m.to.is_empty() {
+        out.push_str(" to {m.to}")
+    }
+    for r in m.rules {
+        out.push_str(", {r.name} {r.value}")
+    }
+    return out
+}
+
 fn list_marks(ctx: RegionCtx, cmd: CommandInput) -> Text ! Text {
     let p = try runner(cmd)
-    let lines = (try marks_near(ctx, try ctx.player_location(p), AROUND)).map(|m| if m.to.is_empty() { at(m.at) } else { "{at(m.at)} to {m.to}" })
+    let lines = (try marks_near(ctx, try ctx.player_location(p), AROUND)).map(|m| told(m))
     return Text.plain(if lines.is_empty() { String("No marked blocks around here.") } else { lines.join("\n") })
 }
 

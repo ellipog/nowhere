@@ -49,6 +49,7 @@ The settings are in `plugins/nowhere/config.toml`:
 | `/nowhere who` | `nowhere.admin` | who's in there, where, and for how long |
 | `/nowhere mark [spot] [x y z]` | `nowhere.admin` | makes a block, or the one you look at, one that people slip through |
 | `/nowhere unmark [x y z]`, `/nowhere marks` | `nowhere.admin` | takes that away again, and lists the marked blocks around you |
+| `/nowhere set <setting> <value> [x y z]` | `nowhere.admin` | gives a marked block a [setting of its own](#marked-blocks) |
 | `/nowhere spot <name>` | `nowhere.admin` | names the wall you stand in front of in the level |
 | `/nowhere spots`, `/nowhere unspot <name>` | `nowhere.admin` | lists the names, and takes one away |
 | `/nowhere dark [seconds]` | `nowhere.admin` | puts the lamps out everywhere in there, or on again with 0 |
@@ -58,7 +59,23 @@ The settings are in `plugins/nowhere/config.toml`:
 
 Operators have `nowhere.admin`. The console can run `in`, `out`, `private`, `close`, `who`, `spots`, `unspot`, `dark`, `figure` and `wipe`.
 
+### Marked blocks
+
 Marked blocks with the same spot lead to the same place in the level. That's the wall somebody named, or one of its own if nobody did.
+
+A marked block can have settings of its own, which go before those in the file for whoever slips there, until they're out: `private`, `group_seconds`, `time_limit`, `dying`, `items`, `back_through_the_wall`, `other_peoples_walls`, `exits_to_find` and `building`. All blocks around with the same spot get them too, and so does one that's marked later. `default` takes a setting away.
+
+So a pad in a lobby can send each group into a level of its own for 20 minutes, while the rest of the server shares one:
+
+```
+/nowhere mark pad1
+/nowhere set private group
+/nowhere set time_limit 20
+/nowhere set back_through_the_wall false
+/nowhere set dying normal
+```
+
+Give each pad its own spot, or groups on two pads close together become one. If nobody named that spot in the level, a private level begins somewhere new every time.
 
 It needs a Calcite nightly with version 1.24 of the plugin API. Older ones can't move someone through a door without stopping them.
 

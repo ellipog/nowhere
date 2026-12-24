@@ -17,6 +17,9 @@ import trips.{Errand, Trip}
 /// it's all done at once.
 const RESTS: i32 = 200
 
+/// How many can open at a time.
+const AT_ONCE: i32 = 4
+
 /// Opens those again that were there as the server stopped, for whoever comes back to them.
 @on("server_started")
 pub fn open_again(ctx: GlobalCtx, _e: Event) ! AbiError {
@@ -42,14 +45,17 @@ pub fn keep(ctx: GlobalCtx) ! AbiError {
     // told once all of it is written down, as another plugin can ask for something then
     var opened: List<tells.Opened> = []
     var closed: List<tells.Closed> = []
-    // one at a time, as each of those takes the server a moment
-    var opens = o.all.any(|l| l.state == OPENING and l.handle != 0)
+    // a few at a time open, and one is deleted, as each of those takes the server a moment
+    var opens = 0
+    for l in o.all {
+        opens += if l.state == OPENING and l.handle != 0 { 1 } else { 0 }
+    }
     var deletes = false
     for l in mut o.all {
         l.age = l.age.saturating_add(EVERY)
         if l.state == OPENING and l.handle == 0 {
-            if not opens {
-                opens = true
+            if opens < AT_ONCE {
+                opens += 1
                 l.handle = (try make(ctx, l.world())).raw
             }
         } else if l.state == OPENING {

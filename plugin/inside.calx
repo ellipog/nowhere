@@ -4,6 +4,7 @@ module inside
 import calcite.{AbiError, Player, RegionCtx, World}
 import calcite.attrs.{Owner, save}
 import calcite.kit.{Place}
+import rules.{Rule}
 import place.{is_level}
 
 /// Where someone in the level came from.
@@ -21,6 +22,8 @@ pub struct Inside {
     pub world: String = ""
     pub group: String = ""
     pub how: String = ""
+    /// The settings of the block they slipped on.
+    pub rules: List<Rule> = []
 }
 
 /// Whether a player is in the level.

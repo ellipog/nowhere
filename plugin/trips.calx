@@ -14,23 +14,24 @@ import held.{drop, still_there}
 import inside.{Inside, is_inside}
 import lamps.{see}
 import lifts.{ride_on}
-import marks.{touches}
+import marks.{Mark, touches}
 import noises.{Ears, floor, listen}
 import pack.{ID, darken, pop, push, show_mode}
 import privates.{OPEN, Owned, Wanted, belongs, own_of}
 import place.{WORLD, is_level, is_own}
 import puddles.{dry, wade}
+import rules.{Rule, over}
 import seed.{Seed}
 import sounds.{BEAT}
 import slips.{Landing, hidden_spot, named, slip_at}
-import spots.{comes_out}
+import spots.{Spots, comes_out}
 import tells
 import terminal.{stand_up}
 import things.{clear_away}
 
 /// Ticks a client gets to load the pack.
 const PATIENCE: i64 = 1200
-/// Ticks someone waits at most for the place they go back to.
+/// Ticks someone waits at most for the place they go to.
 const LINGERS: i64 = 60
 
 /// Where the wall someone came through leads, kept with the wall.
@@ -65,6 +66,8 @@ pub struct Trip {
     pub until: i64 = 0
     /// Whether the wall behind them has yet to come loose.
     pub wall: bool = false
+    /// Ticks they've waited for the place they come in at.
+    pub waited: i32 = 0
     /// Where they last stood free.
     pub free: Place = Place {}
     pub met: bool = false
@@ -91,10 +94,16 @@ pub fn carry_out(ctx: RegionCtx, errand: Errand) ! AbiError {
     if errand.out {
         if try is_inside(ctx, p) {
             try slip_out(ctx, p, none, "command")
+        } else {
+            // they aren't in yet, and what follows someone who's back does the rest
+            var trip = try Trip.of(ctx, p)
+            trip.going = false
+            trip.back = true
+            try trip.put(ctx, p)
         }
         return
     }
-    let err(why) = slip_in(ctx, p, errand.to, errand.group) else return
+    let err(why) = slip_in(ctx, p, errand.to, errand.group, []) else return
     if let by = errand.by {
         if let ok(asker) = ctx.player_by_uuid(by) {
             try tell(ctx, asker, why)
@@ -105,7 +114,8 @@ pub fn carry_out(ctx: RegionCtx, errand: Errand) ! AbiError {
 }
 
 /// Sends a player on their way in, to a spot with a name or to the one of where they are. With a group it's into that one's private level.
-pub fn slip_in(ctx: RegionCtx, p: Player, to: String, group: String) ! Text {
+/// `rules` are the settings of the block they touched.
+pub fn slip_in(ctx: RegionCtx, p: Player, to: String, group: String, rules: List<Rule>) ! Text {
     var trip = try Trip.of(ctx, p)
     if trip.going or try is_inside(ctx, p) {
         return
@@ -120,7 +130,7 @@ pub fn slip_in(ctx: RegionCtx, p: Player, to: String, group: String) ! Text {
     if from.world != world or far > 4.0 {
         from = Place { world: world.copy(), x: here.x, y: here.y, z: here.z, yaw: here.yaw, pitch: here.pitch }
     }
-    let cfg = try Config.get(ctx)
+    let cfg = over(try Config.get(ctx), rules)
     var slip = if to.is_empty() { slip_at((try Seed.of(ctx)).seed, world, from.x, from.z) } else { named(to) }
     let me = try ctx.player_uuid(p)
     var asks = String()
@@ -132,8 +142,8 @@ pub fn slip_in(ctx: RegionCtx, p: Player, to: String, group: String) ! Text {
         }
     }
     let private = not group.is_empty() or not asks.is_empty()
-    if private and to.is_empty() {
-        // where that level begins, once it's there
+    if private and (to.is_empty() or not (try Spots.of(ctx)).all.any(|s| s.name == to)) {
+        // where that level begins, once it's there. A name nobody gave a spot only tells groups apart
         slip = 0
     }
     if (try (tells.Slip { player: p.raw, group: group.copy() }).fire(ctx)).cancelled {
@@ -147,17 +157,18 @@ pub fn slip_in(ctx: RegionCtx, p: Player, to: String, group: String) ! Text {
         trip.pack = LOADING
     }
     trip.going = true
+    trip.waited = 0
     trip.until = (try ctx.server_tick()) + PATIENCE
     try trip.put(ctx, p)
-    try (Inside { inside: true, from: from, slip: slip, private: private, group: group.copy() }).put(ctx, p)
+    try (Inside { inside: true, from: from, slip: slip, private: private, group: group.copy(), rules: rules.copy() }).put(ctx, p)
     if not asks.is_empty() {
-        try (Wanted { who: me, group: asks }).send(ctx, To.Global, Delivery {})
+        try (Wanted { who: me, group: asks, seconds: cfg.group_seconds }).send(ctx, To.Global, Delivery {})
     }
 }
 
 /// Sends a player on their way in, where nobody waits for an answer.
-fn slipped(ctx: RegionCtx, p: Player, to: String) -> bool {
-    return match slip_in(ctx, p, to, String()) {
+fn slipped(ctx: RegionCtx, p: Player, to: String, rules: List<Rule>) -> bool {
+    return match slip_in(ctx, p, to, String(), rules) {
         ok => true,
         err(_) => false,
     }
@@ -205,26 +216,19 @@ fn go_out(ctx: RegionCtx, p: Player, leaving: Leaving) -> bool ! AbiError {
     return true
 }
 
-/// Whether the chunks around a place are loaded, which are asked for where they aren't. The server would stop and wait for them if somebody
-/// got there first.
+/// Whether the chunk at a place is loaded, which is asked for where it isn't. The server would stop and wait for it if somebody got there
+/// first. All plugins together can ask for 16 at a time, so nobody waits for long, and it's only this one.
 fn ready(ctx: RegionCtx, world: World, x: i32, z: i32) -> bool ! AbiError {
-    var all = true
-    for i in 0..9 {
-        let (cx, cz) = (x + (i % 3 - 1) * 16, z + (i / 3 - 1) * 16)
-        if let err(e) = ctx.terrain_block_get(world, BlockPos { x: cx, y: Landing.y(), z: cz }) {
-            if e.code != STATUS_PENDING {
-                continue
-            }
-            all = false
-            if let err(why) = ctx.terrain_request(world, cx, cz) {
-                // too many are asked for just now
-                if why.code != STATUS_BUDGET_EXCEEDED {
-                    fail why
-                }
-            }
+    let err(e) = ctx.terrain_block_get(world, BlockPos { x: x, y: Landing.y(), z: z }) else return true
+    if e.code != STATUS_PENDING {
+        return true
+    }
+    if let err(why) = ctx.terrain_request(world, x, z) {
+        if why.code != STATUS_BUDGET_EXCEEDED {
+            fail why
         }
     }
-    return all
+    return false
 }
 
 /// Puts a player where they come in. Not while the level is on its way, as a private one that was just asked for.
@@ -244,8 +248,11 @@ fn move_in(ctx: RegionCtx, p: Player, inside: mut Inside) ! AbiError {
     let ok(world) = ctx.world_by_name(name) else return
     let to = try comes_out(ctx, inside.slip)
     let (x, z) = (to.x + to.dx, to.z + to.dz)
-    if (try ctx.player_location(p)).world != world.raw {
-        if not (try ready(ctx, world, x, z)) {
+    if (try ctx.player_location(p)).world != world.raw and not (try ready(ctx, world, x, z)) {
+        var trip = try Trip.of(ctx, p)
+        trip.waited += BEAT
+        if i64(trip.waited) < LINGERS {
+            try trip.put(ctx, p)
             return
         }
     }
@@ -367,7 +374,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let world = World { raw: at.world }
     let name = try ctx.world_name(world)
     var inside = try Inside.of(ctx, p)
-    let cfg = try Config.get(ctx)
+    let cfg = over(try Config.get(ctx), inside.rules)
     var leaving = try Leaving.of(ctx, p)
     if leaving.until != 0 {
         if not leaving.sent {
@@ -492,13 +499,14 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         trip.free = Place { world: name.copy(), x: at.x, y: at.y, z: at.z, yaw: at.yaw, pitch: at.pitch }
     }
     let spot = cfg.hidden_spots > 0 and hidden_spot((try Seed.of(ctx)).seed, name, feet.x, feet.z, cfg.hidden_spots)
-    let touched: String? = if cfg.never_from.contains(name) { none } else { try touches(ctx, at) }
+    let touched: Mark? = if cfg.never_from.contains(name) { none } else { try touches(ctx, at) }
     let here = touched != none or (spot and not cfg.never_from.contains(name))
     let slips = here and not trip.back
     trip.back = trip.back and here
     try trip.put(ctx, p)
     if slips or (cfg.at_random_hours > 0.0 and not cfg.never_from.contains(name) and f64.nearest((try ctx.random_u64()) >> 11) / 9007199254740992.0 < f64(BEAT) / (cfg.at_random_hours * 72000.0)) {
-        _ = slipped(ctx, p, touched ?? String())
+        let by = touched ?? Mark {}
+        _ = slipped(ctx, p, by.to, by.rules)
     }
 }
 
@@ -535,7 +543,7 @@ pub fn hurt(ctx: RegionCtx, e: Event) ! AbiError {
     let source: u64? = e.get("source")
     let stuck = source == some((try ctx.id_resolve(REGISTRY_DAMAGE_TYPE, String("minecraft:in_wall"))).raw)
     let amount: f32? = e.get("amount")
-    let cfg = try Config.get(ctx)
+    let cfg = over(try Config.get(ctx), (try Inside.of(ctx, p)).rules)
     if try is_inside(ctx, p) {
         if stuck {
             try Event.cancel(ctx, true)
@@ -570,7 +578,7 @@ pub fn hurt(ctx: RegionCtx, e: Event) ! AbiError {
     if not stuck or not cfg.stuck_in_a_block or cfg.never_from.contains(try ctx.world_name(World { raw: (try ctx.player_location(p)).world })) {
         return
     }
-    if slipped(ctx, p, String()) {
+    if slipped(ctx, p, String(), []) {
         try Event.cancel(ctx, true)
     }
 }
@@ -588,9 +596,9 @@ pub fn stepped(ctx: RegionCtx, e: Event) ! AbiError {
     if not (try ctx.block_state_name(try ctx.block_get(world, pos))).starts_with("nowhere:loose_wall") {
         return
     }
-    let cfg = try Config.get(ctx)
     let me = try ctx.player_uuid(p)
     let inside = try Inside.of(ctx, p)
+    let cfg = over(try Config.get(ctx), inside.rules)
     var way = Way {}
     if is_own(name) {
         let at = try comes_out(ctx, inside.slip)
@@ -626,7 +634,7 @@ pub fn placed(ctx: RegionCtx, e: Event) ! AbiError {
 /// Leaves the level as it is, for all but its admins.
 fn keep_out(ctx: RegionCtx, e: Event) ! AbiError {
     let p = e.player("player") else return
-    if (try is_inside(ctx, p)) and not (try Config.get(ctx)).building and not (try Admin.check(ctx, p)) {
+    if (try is_inside(ctx, p)) and not (over(try Config.get(ctx), (try Inside.of(ctx, p)).rules)).building and not (try Admin.check(ctx, p)) {
         try Event.cancel(ctx, true)
     }
 }

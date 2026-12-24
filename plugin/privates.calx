@@ -8,7 +8,6 @@ module privates
 import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, Uuid}
 import calcite.attrs.{Owner, message, nbt, save}
 import calcite.kit.{Text, TickCtx, log}
-import config.{Config}
 import place.{MOST, own_name}
 import seed.{Seed}
 import slips.{named}
@@ -112,19 +111,20 @@ pub fn belongs<C: TickCtx>(ctx: C, who: Uuid, world: String) -> bool ! AbiError 
 pub struct Wanted {
     pub who: Uuid = Uuid {}
     pub group: String = ""
+    /// How long others can follow the first of them for.
+    pub seconds: i32 = 0
 }
 
 pub fn wanted(ctx: GlobalCtx, w: Wanted) ! AbiError {
-    if let err(why) = let_in(ctx, w.who, w.group, String()) {
+    if let err(why) = let_in(ctx, w.who, w.group, String(), w.seconds) {
         try log(ctx, LOG_LEVEL_WARN, why.markup)
     }
 }
 
 /// Lets somebody into the private level a group has, and out of any other. It's made if it isn't there, and then it begins at a spot, or
 /// anywhere without one.
-pub fn let_in(ctx: GlobalCtx, who: Uuid, group: String, spot: String) ! Text {
+pub fn let_in(ctx: GlobalCtx, who: Uuid, group: String, spot: String, seconds: i32) ! Text {
     var o = try Owned.of(ctx)
-    let seconds = (try Config.get(ctx)).group_seconds
     for l in mut o.all {
         l.members.retain(|m| m.who != who)
     }
