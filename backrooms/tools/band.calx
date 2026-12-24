@@ -1,0 +1,147 @@
+/// A band that plays a slow waltz in some room of the hotel, a long time ago. sounds.sh puts a wall in between.
+module band
+
+import std.math.{PI, exp, pow, sin}
+import std.random.{Random}
+import waves.{RATE, Sound, hiss, save, silence}
+
+/// Seconds a beat takes.
+const BEAT: f64 = 0.70
+
+/// What's sung over each three beats: how many beats, and how high, with 69 the A over the middle C. 0 is a rest.
+const TUNE: [(f64, f64); 43] = [
+    (2.0, 69.0), (1.0, 72.0),
+    (2.0, 77.0), (1.0, 76.0),
+    (2.0, 74.0), (1.0, 70.0),
+    (3.0, 67.0),
+    (1.0, 69.0), (1.0, 72.0), (1.0, 77.0),
+    (2.0, 78.0), (1.0, 74.0),
+    (2.0, 79.0), (1.0, 77.0),
+    (3.0, 76.0),
+    (1.0, 74.0), (1.0, 77.0), (1.0, 82.0),
+    (2.0, 82.0), (1.0, 80.0),
+    (2.0, 81.0), (1.0, 77.0),
+    (1.0, 72.0), (1.0, 75.0), (1.0, 74.0),
+    (2.0, 71.0), (1.0, 74.0),
+    (1.0, 70.0), (1.0, 67.0), (1.0, 64.0),
+    (3.0, 65.0),
+    (3.0, 0.0),
+    // and the first of it once more, higher and slower
+    (2.0, 81.0), (1.0, 84.0),
+    (2.0, 89.0), (1.0, 88.0),
+    (2.0, 86.0), (1.0, 82.0),
+    (1.0, 79.0), (1.0, 76.0), (1.0, 72.0),
+    (3.0, 77.0),
+    (3.0, 0.0),
+]
+
+/// The bass of each bar, and the chord over it.
+const CHORDS: [(f64, [f64; 3]); 22] = [
+    (41.0, [57.0, 60.0, 65.0]),
+    (45.0, [57.0, 60.0, 65.0]),
+    (43.0, [58.0, 62.0, 65.0]),
+    (48.0, [58.0, 60.0, 64.0]),
+    (41.0, [57.0, 60.0, 65.0]),
+    (50.0, [57.0, 60.0, 66.0]),
+    (43.0, [58.0, 62.0, 67.0]),
+    (48.0, [58.0, 60.0, 64.0]),
+    (46.0, [58.0, 62.0, 65.0]),
+    (46.0, [58.0, 61.0, 65.0]),
+    (48.0, [57.0, 60.0, 65.0]),
+    (50.0, [57.0, 60.0, 66.0]),
+    (43.0, [59.0, 62.0, 65.0]),
+    (48.0, [58.0, 60.0, 64.0]),
+    (41.0, [57.0, 60.0, 65.0]),
+    (48.0, [57.0, 60.0, 62.0]),
+    (41.0, [57.0, 60.0, 65.0]),
+    (45.0, [57.0, 60.0, 65.0]),
+    (43.0, [58.0, 62.0, 65.0]),
+    (48.0, [58.0, 60.0, 64.0]),
+    (41.0, [57.0, 60.0, 65.0]),
+    (41.0, [57.0, 62.0, 65.0]),
+]
+
+fn pitch(key: f64) -> f64 {
+    return 440.0 * pow(2.0, (key - 69.0) / 12.0)
+}
+
+/// Somebody on a string or a reed: it swells, and trembles once it's there.
+fn bowed(w: mut Sound, at: f64, long: f64, key: f64, loud: f64, off: f64) {
+    let first = usize.wrap(i32.saturate(at * RATE))
+    var turn = off
+    for i in 0..i32.saturate((long + 0.25) * RATE) {
+        let k = first + usize.wrap(i)
+        if k >= w.len() {
+            break
+        }
+        let t = f64(i) / RATE
+        turn += pitch(key) * (1.0 + off * 0.004 + 0.006 * ((t - 0.15) * 4.0).max(0.0).min(1.0) * sin(2.0 * PI * 5.4 * t + off)) / RATE
+        var v = 0.0
+        for n in 1..8 {
+            v += sin(2.0 * PI * turn * f64(n)) / f64(n) * (if n % 2 == 0 { 0.6 } else { 1.0 })
+        }
+        w[k] += loud * v * (t * 9.0).min(1.0) * ((long + 0.2 - t) * 6.0).max(0.0).min(1.0)
+    }
+}
+
+/// A string that's plucked or struck.
+fn struck(w: mut Sound, at: f64, key: f64, loud: f64, long: f64) {
+    let first = usize.wrap(i32.saturate(at * RATE))
+    let high = pitch(key)
+    for i in 0..i32.saturate(long * 5.0 * RATE) {
+        let k = first + usize.wrap(i)
+        if k >= w.len() {
+            break
+        }
+        let t = f64(i) / RATE
+        var v = 0.0
+        for n in 1..6 {
+            v += sin(2.0 * PI * high * f64(n) * t) * exp(-t * f64(n) / long) / f64(n)
+        }
+        w[k] += loud * v * (t * 400.0).min(1.0)
+    }
+}
+
+pub fn band() ! Error {
+    var r = Random.new(1931)
+    var dry = silence(f64.nearest(CHORDS.len()) * 3.0 * BEAT + 2.0)
+    for (bar, (bass, chord)) in CHORDS.enumerate() {
+        let at = 3.0 * BEAT * f64.nearest(bar)
+        struck(mut dry, at + 0.01 * r.float(), bass, 0.62, 0.55)
+        for beat in [1.0, 2.0] {
+            // the band leans on the second beat, as they do in Vienna
+            let on = at + BEAT * beat - (if beat == 1.0 { 0.05 } else { 0.0 }) + 0.015 * r.float()
+            for key in chord {
+                struck(mut dry, on + 0.006 * r.float(), key, 0.17, 0.22)
+            }
+        }
+        for key in chord {
+            bowed(mut dry, at, 3.0 * BEAT - 0.1, key, 0.030, 0.3 + r.float())
+        }
+    }
+    var beat = 0.0
+    for (long, key) in TUNE {
+        if key > 0.0 {
+            for off in [0.13, 0.71, 1.37] {
+                bowed(mut dry, beat * BEAT + 0.03 * r.float(), long * BEAT - 0.06, key, 0.085, off)
+            }
+        }
+        beat += long
+    }
+    // the record isn't quite round
+    var out = silence(f64.nearest(dry.len()) / RATE - 0.1)
+    for i in 0usize..out.len() {
+        let t = f64.nearest(i) / RATE
+        let from = (t + 0.0016 * sin(2.0 * PI * 0.55 * t) + 0.0011 * sin(2.0 * PI * 0.19 * t) + 0.004) * RATE
+        let k = usize.wrap(i32.saturate(from))
+        let part = from - from.floor()
+        if k + 1 < dry.len() {
+            out[i] = dry[k] * (1.0 - part) + dry[k + 1] * part
+        }
+    }
+    for _ in 0..420 {
+        let (at, loud) = (r.float() * 46.0, 0.10 + 0.25 * r.float() * r.float())
+        hiss(mut out, mut r, at, loud, 0.0012, 500.0, 6000.0)
+    }
+    try save(String("band"), out)
+}

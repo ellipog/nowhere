@@ -3,6 +3,7 @@ import blocks.{Blocks}
 import calcite.attrs.{plugin}
 import commands.{MyWalls, Nowhere, Errand}
 import config.{Admin, Config}
+import hands.{Hands, Touched}
 import lamps.{Lamps, Watch}
 import marks.{Marks}
 import noises.{Ears}
@@ -37,6 +38,8 @@ pub struct NowherePlugin {
     joined: Joined
     answered: Answered
     beat: Beat
+    hands: Hands
+    touched: Touched
     hurt: Hurt
     stepped: Stepped
     broke: Broke

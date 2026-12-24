@@ -86,7 +86,7 @@ fn terminals() ! Error {
 // ---- the level, for the plugin
 
 /// What makes a sound, as noises.calx numbers them.
-const NOISY: [str; 6] = ["clock", "vending", "computer_on", "phone", "copier", "cooler"]
+const NOISY: [str; 9] = ["clock", "vending", "computer_on", "phone", "copier", "cooler", "tall_clock_top", "boiler", "room_door"]
 
 /// Which of them a block is, and which way it faces.
 fn noisy(state: String) -> (usize, usize)? {

@@ -1,0 +1,92 @@
+/// Sounds as lists of numbers, and what the ones nobody recorded are put together from.
+module waves
+
+import std.math.{PI, exp, sin}
+import std.random.{Random}
+import std.wave.{Wave}
+
+pub const RATE: f64 = 44100.0
+pub const OUT: str = "build/cut"
+
+pub type Sound = List<f64>
+/// How high, how loud and for how long.
+pub type Tone = (f64, f64, f64)
+
+pub fn silence(seconds: f64) -> Sound {
+    var out: Sound = []
+    for _ in 0..i32.saturate(seconds * RATE) {
+        out.push(0.0)
+    }
+    return out
+}
+
+pub fn index(seconds: f64) -> usize {
+    return usize.wrap(i32.saturate(seconds * RATE).max(0))
+}
+
+/// Something that's hit: every tone in it dies out by itself.
+pub fn hit(w: mut Sound, at: f64, loud: f64, tones: List<Tone>) {
+    for (high, much, long) in tones {
+        let first = index(at)
+        for i in 0..i32.saturate(long * 7.0 * RATE) {
+            let k = first + usize.wrap(i)
+            if k >= w.len() {
+                break
+            }
+            let t = f64(i) / RATE
+            // it takes a moment to get going
+            w[k] += loud * much * sin(2.0 * PI * high * t) * exp(-t / long) * (t * 3000.0).min(1.0)
+        }
+    }
+}
+
+/// Noise between two pitches, roughly, that dies out.
+pub fn hiss(w: mut Sound, r: mut Random, at: f64, loud: f64, long: f64, low: f64, high: f64) {
+    var (a, b) = (0.0, 0.0)
+    let (ka, kb) = (1.0 - exp(-2.0 * PI * high / RATE), 1.0 - exp(-2.0 * PI * low / RATE))
+    let first = index(at)
+    for i in 0..i32.saturate(long * 7.0 * RATE) {
+        let k = first + usize.wrap(i)
+        if k >= w.len() {
+            break
+        }
+        a += ka * (r.float() * 2.0 - 1.0 - a)
+        b += kb * (a - b)
+        w[k] += loud * (a - b) * exp(-f64(i) / RATE / long)
+    }
+}
+
+/// A bubble that closes: a tone that climbs.
+pub fn bubble(w: mut Sound, at: f64, loud: f64, from: f64, to: f64, long: f64) {
+    let first = index(at)
+    var turn = 0.0
+    for i in 0..i32.saturate(long * 6.0 * RATE) {
+        let k = first + usize.wrap(i)
+        if k >= w.len() {
+            break
+        }
+        let t = f64(i) / RATE
+        turn += (to + (from - to) * exp(-t / long * 1.2)) / RATE
+        w[k] += loud * sin(2.0 * PI * turn) * exp(-t / long) * (t * 900.0).min(1.0)
+    }
+}
+
+/// What a motor or a coil on the mains sounds like. `pitch` and `loud` change with time.
+pub fn hum<P: Fn(f64) -> f64, L: Fn(f64) -> f64>(w: mut Sound, parts: List<(f64, f64)>, pitch: P, loud: L) {
+    for (high, much) in parts {
+        var turn = 0.0
+        for i in 0usize..w.len() {
+            let t = f64.nearest(i) / RATE
+            turn += high * pitch(t) / RATE
+            w[i] += much * loud(t) * sin(2.0 * PI * turn)
+        }
+    }
+}
+
+pub fn save(name: String, s: Sound) ! Error {
+    var most = 1.0e-9
+    for v in s {
+        most = most.max(v.abs())
+    }
+    try Wave.from_f32(1, 44100, s.map(|v| f32.nearest(v / most * 0.89))).save("{OUT}/{name}.wav")
+}

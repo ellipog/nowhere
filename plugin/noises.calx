@@ -5,8 +5,8 @@ import calcite.{AbiError, Location, Player, RegionCtx}
 import calcite.attrs.{Owner, nbt, session}
 import level.{BOTTOM, BUZZING, NOISY, NOISY_FIRST}
 import pack.{hush}
-import pieces.{ACROSS, DEAD_LAMPS, DOWN, SIDE, TILES, WATER, kind_at, piece_at, set_at}
-import sounds.{BEAT, chance, play}
+import pieces.{ACROSS, CELLAR, DEAD_LAMPS, DOWN, HOTEL, SIDE, TILES, WARD, WATER, kind_at, piece_at, set_at}
+import sounds.{BEAT, chance, play, play_named}
 import steps.{Steps}
 import std.math.{PI, cos, sin}
 
@@ -20,10 +20,17 @@ const COMPUTER: i32 = 2
 const PHONE: i32 = 3
 const COPIER: i32 = 4
 const COOLER: i32 = 5
-const LAMP: i32 = 6
+const TALL_CLOCK: i32 = 6
+const BOILER: i32 = 7
+const ROOM_DOOR: i32 = 8
+const LAMP: i32 = 100
 
 /// Which way each side faces, from north around by the east.
-const AHEAD: [(f64, f64); 4] = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)]
+pub const AHEAD: [(f64, f64); 4] = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)]
+
+/// Seconds between two times the tall clocks strike, and between two strokes.
+const STRIKES: i64 = 780
+const STROKE: i64 = 2
 
 /// A sound that goes on where it is, and until when.
 @nbt
@@ -31,6 +38,17 @@ pub struct Running {
     pub x: i32 = 0
     pub z: i32 = 0
     pub until: i64 = 0
+}
+
+/// A sound that has yet to come.
+@nbt
+pub struct Due {
+    pub name: String = ""
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+    pub loud: f64 = 1.0
+    pub at: i64 = 0
 }
 
 @session(per: Owner.Player)
@@ -43,6 +61,9 @@ pub struct Ears {
     /// The second a clock last ticked in.
     pub second: i64 = 0
     pub running: List<Running> = []
+    pub due: List<Due> = []
+    /// Ticks to when the band plays again.
+    pub band: i32 = 400
     /// A telephone that rings: how often it still does, the ticks to the next, and where it is.
     pub rings: i32 = 0
     pub ring_in: i32 = 0
@@ -57,6 +78,13 @@ pub struct Ears {
     pub was_x: f64 = 0.0
     pub was_z: f64 = 0.0
     pub waded: f64 = 0.0
+}
+
+impl Ears {
+    /// Has them hear something later on.
+    pub fn after(mut self, name: str, x: f64, y: f64, z: f64, loud: f64, at: i64) {
+        self.due.push(Due { name: String(name), x: x, y: y, z: z, loud: loud, at: at })
+    }
 }
 
 /// Something in the level that makes a sound.
@@ -98,7 +126,7 @@ fn sources(at: Location, reach: f64) -> List<Source> {
             let (kind, lx, ly, lz, faces) = NOISY[k]
             let (dx, dz) = AHEAD[faces]
             // a clock is in the block of wall it hangs on
-            let out_by = if i32(kind) == CLOCK { 0.6 } else { 0.0 }
+            let out_by = if i32(kind) == CLOCK or i32(kind) == ROOM_DOOR { 0.6 } else { 0.0 }
             near(mut out, at, reach, Source { kind: i32(kind), x: left + f64(lx) + 0.5 + dx * out_by, y: f64(BOTTOM + 1 + ly) + 0.5, z: top + f64(lz) + 0.5 + dz * out_by, dx: dx, dz: dz, away: 0.0 })
         }
     }
@@ -163,13 +191,32 @@ pub fn listen(ctx: RegionCtx, p: Player, at: Location, now: i64, ears: mut Ears)
     try machines(ctx, p, around, now, mut ears)
     if now / 20 != ears.second {
         ears.second = now / 20
-        try clocks(ctx, p, at, around, ears.dark)
+        try clocks(ctx, p, at, around, ears.dark, ears.second)
+    }
+    for d in ears.due {
+        if d.at <= now {
+            try play_named(ctx, p, d.name, d.x, d.y, d.z, d.loud, 0.96 + 0.08 * try chance(ctx))
+        }
+    }
+    ears.due.retain(|d| d.at > now)
+    if kind == HOTEL {
+        ears.band -= BEAT
+        if ears.band <= 0 {
+            // in some room of it, for three quarters of a minute
+            ears.band = 2400 + i32.saturate(4800.0 * try chance(ctx))
+            let turn = 2.0 * PI * try chance(ctx)
+            try play(ctx, p, "band", at.x + 22.0 * cos(turn), at.y + 1.0, at.z + 22.0 * sin(turn), 1.0, 1.0)
+        }
     }
     try ringing(ctx, p, at, mut ears)
     ears.act -= BEAT
     if ears.act <= 0 {
         ears.act = 900 + i32.saturate(2600.0 * try chance(ctx))
-        try something(ctx, p, at, mut ears)
+        if (try chance(ctx)) < 0.55 {
+            try of_the_area(ctx, p, at, kind, now, mut ears)
+        } else {
+            try something(ctx, p, at, mut ears)
+        }
     }
     try ears.steps.walk(ctx, p, at)
 }
@@ -182,10 +229,11 @@ fn machines(ctx: RegionCtx, p: Player, around: List<Source>, now: i64, ears: mut
             LAMP => ("buzz", 13.0, 0.55, 240i64),
             VENDING => ("cold", 9.0, 0.8, 200),
             COMPUTER => ("fan", 5.0, 0.5, 200),
+            BOILER => ("fire", 11.0, 1.0, 200),
             _ => continue,
         }
         // the machines are on the same wires as the lamps, and the computers aren't
-        if s.away > reach or (ears.dark and s.kind != COMPUTER) {
+        if s.away > reach or (ears.dark and s.kind != COMPUTER and s.kind != BOILER) {
             continue
         }
         let (x, z) = (floor(s.x), floor(s.z))
@@ -197,9 +245,48 @@ fn machines(ctx: RegionCtx, p: Player, around: List<Source>, now: i64, ears: mut
     }
 }
 
+/// What's only heard in some areas, not far from someone.
+fn of_the_area(ctx: RegionCtx, p: Player, at: Location, kind: i32, now: i64, ears: mut Ears) ! AbiError {
+    let turn = 2.0 * PI * try chance(ctx)
+    if kind == WARD {
+        try play(ctx, p, "beats", at.x + 24.0 * cos(turn), at.y + 1.0, at.z + 24.0 * sin(turn), 0.7, 1.0)
+    } else if kind == CELLAR {
+        let far = 8.0 + 9.0 * try chance(ctx)
+        let steam = (try chance(ctx)) < 0.3
+        try play(ctx, p, if steam { "steam" } else { "pipe" }, at.x + far * cos(turn), at.y + 2.6, at.z + far * sin(turn), 1.0, 0.9 + 0.2 * try chance(ctx))
+    } else if kind == HOTEL {
+        // somebody in one of the rooms, behind them
+        var doors: List<Source> = []
+        for s in sources(at, 14.0) {
+            if s.kind == ROOM_DOOR and s.away > 2.5 and looks_at(at, s.x, s.y, s.z) < 0.4 {
+                doors.push(s)
+            }
+        }
+        if doors.is_empty() {
+            return
+        }
+        let door = doors[usize.wrap((try ctx.random_u64()) % u64(doors.len()))]
+        try play(ctx, p, "inside", door.x, door.y + 0.6, door.z, 1.0, 0.92 + 0.12 * try chance(ctx))
+        if (try chance(ctx)) < 0.35 {
+            ears.after("inside", door.x, door.y + 0.6, door.z, 1.0, now + 70)
+        }
+    } else {
+        try something(ctx, p, at, mut ears)
+    }
+}
+
 /// A clock ticks as its hand jumps. It's faint until someone looks at it.
-fn clocks(ctx: RegionCtx, p: Player, at: Location, around: List<Source>, dark: bool) ! AbiError {
+fn clocks(ctx: RegionCtx, p: Player, at: Location, around: List<Source>, dark: bool, second: i64) ! AbiError {
     for s in around {
+        if s.kind == TALL_CLOCK {
+            // to one side and to the other, for as long as anyone's near
+            try play(ctx, p, if second % 2 == 0 { "tock1" } else { "tock2" }, s.x, s.y - 0.6, s.z, if dark { 1.0 } else { 0.7 }, 1.0)
+            let into = second % STRIKES
+            if into % STROKE == 0 and into / STROKE < 1 + second / STRIKES % 12 {
+                try play(ctx, p, "gong", s.x, s.y, s.z, 1.0, 1.0)
+            }
+            continue
+        }
         // not through the wall it hangs on
         if s.kind != CLOCK or s.away > 10.0 or (at.x - s.x) * s.dx + (at.z - s.z) * s.dz < -0.2 {
             continue

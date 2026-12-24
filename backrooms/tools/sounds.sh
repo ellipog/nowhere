@@ -107,4 +107,30 @@ mix "$work/b1.wav" -4 "$work/out.wav" -9 5 out
 ff -ss 0.48 -t 4.3 -i "$src/574100_97550.mp3" -af "aformat=channel_layouts=mono,highpass=f=70,lowpass=f=8000" -ar 44100 "$work/tubes.wav"
 ff -i "$work/tubes.wav" -i "$work/on.wav" -filter_complex "[0]volume=$(sum "-3 - ($(peak "$work/tubes.wav"))")dB[a];[1]volume=$(sum "-8 - ($(peak "$work/on.wav"))")dB[b];[a][b]amix=inputs=2:normalize=0:duration=longest" "$work/lit.wav"
 mix "$work/b2.wav" -11 "$work/lit.wav" -4 5.5 on
+# ---- what someone puts a hand on
+small="aecho=0.8:0.5:29|47|83:0.20|0.14|0.09"
+near "$work/tone.wav" 0 3.3 "highpass=f=260,lowpass=f=4200" -9 0.2 tone
+near "$work/line.wav" 0 8.4 "highpass=f=280,lowpass=f=3800" -7 0.2 line
+near "$work/bell.wav" 0 3.1 "highpass=f=400,$small" -6 0.8 bell
+near "$work/can.wav" 0 3.2 "highpass=f=45,$small" -4 0.5 can
+near "$work/locked.wav" 0 1.3 "highpass=f=70,$small" -4 0.4 locked
+near "$work/inside.wav" 0 1.6 "highpass=f=60,lowpass=f=950,$small" -5 0.4 inside
+near "$work/valve.wav" 0 2.0 "highpass=f=350,lowpass=f=7500,$small" -10 0.2 valve
+near "$work/drum.wav" 0 1.7 "highpass=f=45,$small" -4 0.6 drum
+near "$work/click.wav" 0 0.25 "highpass=f=150" -9 0.1 click
+near "$work/tap.wav" 0 3.5 "highpass=f=160,$small" -11 0.3 tap
+
+# ---- the tall clock, the boiler and the pipes
+near "$work/tock1.wav" 0 0.33 "highpass=f=70,$small" -6 0.12 tock1
+near "$work/tock2.wav" 0 0.33 "highpass=f=70,$small" -6 0.12 tock2
+near "$work/gong.wav" 0 6.4 "highpass=f=90,$small" -5 2.0 gong
+near "$work/steam.wav" 0 3.2 "highpass=f=900" -12 0.3 steam
+going "$work/fire.wav" 0 "highpass=f=32,lowpass=f=6500" -25 16000 fire
+far "$work/pipe1.wav" 0 3.5 "highpass=f=90,lowpass=f=3200" pipe1
+far "$work/pipe2.wav" 0 3.5 "highpass=f=80,lowpass=f=2400" pipe2
+
+# ---- somewhere in the ward and in the hotel, with walls in between
+far "$work/beats.wav" 0 12.8 "highpass=f=200,lowpass=f=1500" beats
+ff -i "$work/band.wav" -af "highpass=f=85,lowpass=f=640,lowpass=f=1100,apad=pad_dur=1.6,$echoes" -ar 44100 "$work/wall.wav"
+ff -i "$work/wall.wav" -af "volume=$(sum "-4 - ($(peak "$work/wall.wav"))")dB,afade=t=in:d=3,afade=t=out:st=43:d=4.5" -t 47.5 -ac 1 $loop -ar 16000 "$room/band.ogg"
 ls -la "$room"

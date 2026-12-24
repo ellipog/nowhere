@@ -7,6 +7,7 @@
 //
 //   title NAME actionbar "walk 2"         walks that far the way it faces, or backwards where it's under 0
 //   title NAME actionbar "look 90 10"     turns to face that way, and so far down
+//   title NAME actionbar "use 8 64 3"     clicks a block with its main hand
 //   title NAME actionbar "/nowhere in"    runs a command
 //
 // Of what it hears it says how far away it is, how loud, and what the game's time was.
@@ -96,6 +97,8 @@ struct Bot {
     placed: bool = false
     loaded: bool = false
     ticks: i32 = 0
+    /// How many blocks it clicked.
+    uses: i32 = 0
 }
 
 impl Bot {
@@ -254,6 +257,21 @@ impl Bot {
                     put_f32_be(mut out, f32.nearest(f64.parse(words[2]) ?? 0.0))
                     out.push(1)
                     self.send(32, out)
+                } else if words.len() == 4 and words[0] == "use" {
+                    let at = words[1..].map(|t| i64.parse(t) ?? 0)
+                    let packed = u64.wrap(at[0] & 0x3FFFFFF) << 38 | u64.wrap(at[2] & 0x3FFFFFF) << 12 | u64.wrap(at[1] & 0xFFF)
+                    var out: List<u8> = [0]
+                    for shift in [56u32, 48, 40, 32, 24, 16, 8, 0] {
+                        out.push(u8.wrap(packed >> shift))
+                    }
+                    // from the south, in the middle, not from inside it nor at the border
+                    out.push(3)
+                    for _ in 0..3 {
+                        put_f32_be(mut out, 0.5f32)
+                    }
+                    self.uses += 1
+                    out.extend([0u8, 0, u8.wrap(self.uses)])
+                    self.send(66, out)
                 } else if told.starts_with("/") {
                     var out: List<u8> = []
                     put_text(mut out, told[1..])

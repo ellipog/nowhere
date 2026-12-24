@@ -41,6 +41,29 @@
             { "name": "nowhere:step6", "attenuation_distance": 24 }
         ]
     },
+    "tock1": { "sounds": [{ "name": "nowhere:tock1", "attenuation_distance": 13 }] },
+    "tock2": { "sounds": [{ "name": "nowhere:tock2", "attenuation_distance": 13 }] },
+    "gong": { "sounds": [{ "name": "nowhere:gong", "attenuation_distance": 40 }] },
+    "fire": { "sounds": [{ "name": "nowhere:fire", "attenuation_distance": 11 }] },
+    "pipe": {
+        "sounds": [
+            { "name": "nowhere:pipe1", "volume": 0.7, "attenuation_distance": 30 },
+            { "name": "nowhere:pipe2", "volume": 0.7, "attenuation_distance": 30 }
+        ]
+    },
+    "steam": { "sounds": [{ "name": "nowhere:steam", "attenuation_distance": 20 }] },
+    "band": { "sounds": [{ "name": "nowhere:band", "volume": 0.8, "attenuation_distance": 48, "stream": true }] },
+    "beats": { "sounds": [{ "name": "nowhere:beats", "volume": 0.6, "attenuation_distance": 48, "stream": true }] },
+    "tone": { "sounds": [{ "name": "nowhere:tone", "attenuation_distance": 5 }] },
+    "line": { "sounds": [{ "name": "nowhere:line", "attenuation_distance": 5 }] },
+    "bell": { "sounds": [{ "name": "nowhere:bell", "attenuation_distance": 32 }] },
+    "can": { "sounds": [{ "name": "nowhere:can", "attenuation_distance": 20 }] },
+    "locked": { "sounds": [{ "name": "nowhere:locked", "attenuation_distance": 16 }] },
+    "inside": { "sounds": [{ "name": "nowhere:inside", "attenuation_distance": 18 }] },
+    "valve": { "sounds": [{ "name": "nowhere:valve", "attenuation_distance": 20 }] },
+    "drum": { "sounds": [{ "name": "nowhere:drum", "attenuation_distance": 24 }] },
+    "click": { "sounds": [{ "name": "nowhere:click", "attenuation_distance": 8 }] },
+    "tap": { "sounds": [{ "name": "nowhere:tap", "attenuation_distance": 12 }] },
     "out": { "sounds": [{ "name": "nowhere:out", "attenuation_distance": 64 }] },
     "on": { "sounds": [{ "name": "nowhere:on", "attenuation_distance": 64 }] },
     "far": {

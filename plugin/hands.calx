@@ -1,0 +1,152 @@
+/// What things in the level do when somebody puts a hand on them.
+module hands
+
+import calcite.{AbiError, BlockPos, HAND_MAIN, Player, REGISTRY_ENTITY_TYPE, RegionCtx, Vec3, World}
+import calcite.attrs.{Owner, on, session}
+import calcite.kit.{Event, to_bytes}
+import config.{Config}
+import noises.{AHEAD, Ears}
+import pack.{hush}
+import sounds.{chance, play}
+import std.nbt.{parse_snbt}
+import trips.{is_inside}
+
+/// Ticks until a machine has something for the same player again.
+const SOLD_OUT: i64 = 6000
+const ALMOND_WATER: str = #"{id:"minecraft:potion",count:1,components:{"minecraft:custom_name":{text:"Almond water",italic:0b},"minecraft:potion_contents":{custom_color:15656398,custom_effects:[{id:"minecraft:regeneration",duration:200,amplifier:0b}]}}}"#
+
+@session(per: Owner.Player)
+pub struct Hands {
+    /// Until when they're busy with what they touched last.
+    pub busy: i64 = 0
+    /// Until when the machines have nothing for them.
+    pub sold_out: i64 = 0
+}
+
+@on("player_interact_block")
+pub fn touched(ctx: RegionCtx, e: Event) ! AbiError {
+    let p = e.player("player") else return
+    let hand: u32? = e.get("hand")
+    let pos: BlockPos? = e.get("pos")
+    if hand != some(HAND_MAIN) or not (try is_inside(ctx, p)) {
+        return
+    }
+    let at = pos ?? BlockPos {}
+    let now = try ctx.server_tick()
+    var hands = try Hands.of(ctx, p)
+    if now < hands.busy {
+        return
+    }
+    let world = World { raw: (try ctx.player_location(p)).world }
+    let state = try ctx.block_state_name(try ctx.block_get(world, at))
+    let name = state[(state.find(":") ?? 0) + 1..state.find("[") ?? state.len()]
+    var ears = try Ears.of(ctx, p)
+    let busy = try answer(ctx, p, name, state, at, now, mut hands, mut ears)
+    if busy == 0 {
+        return
+    }
+    hands.busy = now + busy
+    try hands.put(ctx, p)
+    try ears.put(ctx, p)
+}
+
+/// Does what a thing does, and says for how many ticks it does. 0 is nothing.
+fn answer(ctx: RegionCtx, p: Player, name: String, state: String, at: BlockPos, now: i64, hands: mut Hands, ears: mut Ears) -> i64 ! AbiError {
+    let (x, y, z) = (f64(at.x) + 0.5, f64(at.y) + 0.5, f64(at.z) + 0.5)
+    let luck = try chance(ctx)
+    match name {
+        "phone" => {
+            let rang = ears.rings > 0 and (ears.ring_x - x).abs() < 2.0 and (ears.ring_z - z).abs() < 2.0
+            if rang {
+                ears.rings = 0
+                try hush(ctx, p, "ring")
+            }
+            // somebody is on the line when it rang, and now and then when it didn't
+            let there = rang or luck < 0.12
+            try play(ctx, p, if there { "line" } else { "tone" }, x, y, z, 1.0, 1.0)
+            return if there { 170 } else { 70 }
+        }
+        "counter" => {
+            try play(ctx, p, "bell", x, y + 0.5, z, 1.0, 1.0)
+            // and somebody comes
+            if luck < 0.4 and ears.steps.gap <= 0.0 {
+                ears.steps.start(try ctx.player_location(p), try chance(ctx))
+                ears.steps.wait = 100 + i32.saturate(120.0 * try chance(ctx))
+            }
+            return 14
+        }
+        "vending" | "vending_top" => {
+            let has = now >= hands.sold_out and (try Config.get(ctx)).almond_water
+            try play(ctx, p, if has { "can" } else { "click" }, x, 64.4, z, 1.0, 1.0)
+            if not has {
+                return 8
+            }
+            hands.sold_out = now + SOLD_OUT
+            let (dx, dz) = ahead(state)
+            try sell(ctx, World { raw: (try ctx.player_location(p)).world }, x + 0.7 * dx, z + 0.7 * dz, dx, dz)
+            return 60
+        }
+        "computer" | "computer_on" | "tv" | "switch" | "fuse_box" => {
+            try play(ctx, p, "click", x, y, z, 0.8, if name.starts_with("computer") { 1.25 } else { 1.0 })
+            return 6
+        }
+        "copier" => {
+            try play(ctx, p, "copy", x, y, z, 1.0, 1.0)
+            return 120
+        }
+        "cooler" => {
+            try play(ctx, p, "glug", x, y, z, 1.0, 0.95 + 0.1 * luck)
+            return 40
+        }
+        "sink" | "shower" => {
+            try play(ctx, p, "tap", x, y, z, 1.0, 1.0)
+            return 66
+        }
+        "door" | "door_top" | "room_door" => {
+            try play(ctx, p, "locked", x, y, z, 1.0, 0.94 + 0.12 * luck)
+            if name == "room_door" and luck < 0.3 {
+                ears.after("inside", x, y, z, 1.0, now + 40 + i64.saturate(60.0 * try chance(ctx)))
+            }
+            return 24
+        }
+        "rungs" => {
+            // it's the hatch that's locked
+            try play(ctx, p, "locked", x, 67.0, z, 1.0, 0.78)
+            return 24
+        }
+        "valve" => {
+            try play(ctx, p, "valve", x, y, z, 1.0, 0.95 + 0.1 * luck)
+            let far = 4.0 + 6.0 * try chance(ctx)
+            ears.after(if luck < 0.5 { "steam" } else { "pipe" }, x + far * (2.0 * luck - 1.0), 66.5, z + far * (1.0 - 2.0 * try chance(ctx)), 1.0, now + 46)
+            return 44
+        }
+        "barrel" => {
+            try play(ctx, p, "drum", x, y, z, 1.0, 0.9 + 0.2 * luck)
+            return 8
+        }
+        "boiler" | "boiler_top" => {
+            try play(ctx, p, "drum", x, y, z, 0.7, 0.72)
+            return 8
+        }
+        _ => {
+            return 0
+        }
+    }
+}
+
+/// Which way a block faces, by its state.
+fn ahead(state: String) -> (f64, f64) {
+    for (i, way) in ["north", "east", "south", "west"].enumerate() {
+        if state.contains("facing={way}") {
+            return AHEAD[i]
+        }
+    }
+    return (0.0, 0.0)
+}
+
+/// Has a bottle roll out of a machine.
+fn sell(ctx: RegionCtx, world: World, x: f64, z: f64, dx: f64, dz: f64) ! AbiError {
+    let ok(body) = parse_snbt("\{Item:{ALMOND_WATER},PickupDelay:30s,Motion:[{dx * 0.06}d,0.02d,{dz * 0.06}d]\}") else return
+    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, String("minecraft:item"))
+    _ = try ctx.entity_spawn(world, kind, Vec3 { x: x, y: 64.35, z: z }, to_bytes(body))
+}

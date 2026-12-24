@@ -8,6 +8,10 @@ pub const BEAT: i32 = 5
 
 /// Plays one of the pack's sounds to someone.
 pub fn play(ctx: RegionCtx, p: Player, name: str, x: f64, y: f64, z: f64, loud: f64, high: f64) ! AbiError {
+    try play_named(ctx, p, String(name), x, y, z, loud, high)
+}
+
+pub fn play_named(ctx: RegionCtx, p: Player, name: String, x: f64, y: f64, z: f64, loud: f64, high: f64) ! AbiError {
     try ctx.player_sound(p, "nowhere:{name}", SOUND_CATEGORY_AMBIENT, Vec3 { x: x, y: y, z: z }, f32.nearest(loud), f32.nearest(high))
 }
 
