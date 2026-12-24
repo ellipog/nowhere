@@ -20,6 +20,8 @@ import inside.{is_inside}
 
 /// Ticks until a machine has something for the same player again.
 const SOLD_OUT: i64 = 6000
+/// What stands on desks, which one sees a monitor over.
+const ON_DESKS: [str; 5] = ["computer", "computer_on", "papers", "phone", "plant"]
 const ALMOND_WATER: str = #"{id:"minecraft:potion",count:1,components:{"minecraft:custom_name":{text:"Almond water",italic:0b},"minecraft:potion_contents":{custom_color:15656398,custom_effects:[{id:"minecraft:regeneration",duration:200,amplifier:0b}]}}}"#
 
 @session(per: Owner.Player)
@@ -43,11 +45,12 @@ pub fn touched(ctx: RegionCtx, e: Event) ! AbiError {
         return
     }
     let clicked_at = pos ?? BlockPos {}
-    try touch(ctx, p, (try monitor(ctx, p)) ?? clicked_at, now)
+    try touch(ctx, p, (try monitor(ctx, p, pos)) ?? clicked_at, now)
 }
 
-/// The computer whose monitor a player looks at. What the server has there is a lot lower than that, so a click goes over it.
-fn monitor(ctx: RegionCtx, p: Player) -> BlockPos? ! AbiError {
+/// The computer whose monitor a player looks at, before the block their click went to if it did to one. What the server has there is a lot
+/// lower than that, so a click goes over it.
+fn monitor(ctx: RegionCtx, p: Player, until: BlockPos?) -> BlockPos? ! AbiError {
     let at = try ctx.player_location(p)
     let world = World { raw: at.world }
     let (yaw, pitch) = (f64(at.yaw) * PI / 180.0, f64(at.pitch) * PI / 180.0)
@@ -59,11 +62,15 @@ fn monitor(ctx: RegionCtx, p: Player) -> BlockPos? ! AbiError {
         let (x, y, z) = (at.x + dx * far, at.y + EYES + dy * far, at.z + dz * far)
         let here = BlockPos { x: floor(x), y: floor(y), z: floor(z) }
         if here != last {
+            if some(last) == until {
+                return none
+            }
             last = here
             let ok(state) = ctx.block_get(world, here) else return none
             let name = try ctx.block_state_name(state)
             is_one = name.starts_with("nowhere:computer")
-            if name.starts_with("nowhere:wall") or name.starts_with("nowhere:panel") {
+            if name.starts_with("nowhere:") and not ON_DESKS.any(|n| name["nowhere:".len()..name.find("[") ?? name.len()] == n) {
+                // a wall, or a door with another room behind it
                 return none
             }
         }
@@ -265,7 +272,7 @@ pub fn swung(ctx: RegionCtx, e: Event) ! AbiError {
     if (try pressed(ctx, p, now)) or (try clicked(ctx, p, now)) or not (try is_inside(ctx, p)) {
         return
     }
-    if let at = try monitor(ctx, p) {
+    if let at = try monitor(ctx, p, none) {
         try touch(ctx, p, at, now)
     }
 }

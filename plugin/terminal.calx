@@ -227,7 +227,14 @@ pub fn sits(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         let at = try ctx.player_location(p)
         let (dx, dy, dz) = (at.x - s.from.x, at.y - s.from.y, at.z - s.from.z)
         let sneaks = (try ctx.entity_snapshot(try ctx.player_entity(p))).flags & 2 != 0
-        if dx * dx + dy * dy + dz * dz > 0.25 {
+        if dx * dx + dy * dy + dz * dz > 9.0 {
+            // someone took them somewhere else, so there's no way back to fly
+            for raw in [s.words, s.glass] {
+                take_away(ctx, raw)
+            }
+            s.from = Stand { x: at.x, y: at.y, z: at.z, yaw: f64(at.yaw), pitch: f64(at.pitch) }
+            s.leaves = now - FLIGHT
+        } else if dx * dx + dy * dy + dz * dz > 0.25 {
             // someone pushed them, or worse
             try get_up(ctx, p, mut s, now)
         } else if sneaks and not s.sneaks and now >= s.busy {

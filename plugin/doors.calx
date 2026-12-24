@@ -28,7 +28,7 @@ const LEAF_Y: f64 = 65.39
 /// Half as wide as the doorway is.
 const HALF: f64 = 0.41
 /// Ticks without anything looking after a door that's open, until it gets something new for that.
-const LOST: i64 = 40
+const LOST: i64 = 8
 
 /// One that's open.
 @nbt
@@ -308,6 +308,14 @@ fn pass(ctx: RegionCtx, world: World, d: Door) -> bool ! AbiError {
 /// Goes on with the doors near someone that were open as the server went down or as everyone left, and takes away what's left of those
 /// that nothing knows of.
 pub fn mend(ctx: RegionCtx, world: World, at: Location, now: i64) ! AbiError {
+    let (cx, cz) = (floor(at.x) >> 4, floor(at.z) >> 4)
+    for i in 0..9 {
+        let ok(chunk) = ctx.chunk_at(world, cx + i % 3 - 1, cz + i / 3 - 1) else continue
+        let doors = try Doors.of(ctx, chunk)
+        if not doors.all.is_empty() {
+            try go_on(ctx, chunk, doors.all[0], now)
+        }
+    }
     if now % 40 >= 5 {
         return
     }
@@ -325,14 +333,6 @@ pub fn mend(ctx: RegionCtx, world: World, at: Location, now: i64) ! AbiError {
         let state = try ctx.block_state_name(try ctx.block_get(world, BlockPos { x: x, y: 64, z: z }))
         if state.starts_with("nowhere:door_open") {
             try block(ctx, world, Door { x: x, z: z, faces: facing(state) }, "door")
-        }
-    }
-    let (cx, cz) = (floor(at.x) >> 4, floor(at.z) >> 4)
-    for i in 0..9 {
-        let ok(chunk) = ctx.chunk_at(world, cx + i % 3 - 1, cz + i / 3 - 1) else continue
-        let doors = try Doors.of(ctx, chunk)
-        if not doors.all.is_empty() {
-            try go_on(ctx, chunk, doors.all[0], now)
         }
     }
 }
