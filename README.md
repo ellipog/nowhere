@@ -38,6 +38,7 @@ The settings are in `plugins/nowhere/config.toml`:
 | `lifts` | `true` | people can call the lifts and ride them |
 | `doors` | `true` | some doors open, onto a place somewhere else in the level |
 | `ask_at_join` | `true` | ask for the resource pack at join, not at the first slip |
+| `sodium_hint` | `true` | tell players once that there's `/sodium` |
 | `question` | | what the question says |
 
 | Command | Who | |
@@ -56,6 +57,7 @@ The settings are in `plugins/nowhere/config.toml`:
 | `/nowhere figure [player]` | `nowhere.admin` | has the figure turn up for someone |
 | `/nowhere wipe` | `nowhere.admin` | empties the message board on the computers |
 | `/mywalls <true\|false>` | everyone | whether others can use the walls you came in through |
+| `/sodium <true\|false>` | everyone | draws the rooms right in a game with [Sodium](#sodium) |
 
 Operators have `nowhere.admin`. The console can run `in`, `out`, `private`, `close`, `who`, `spots`, `unspot`, `dark`, `figure` and `wipe`.
 
@@ -158,7 +160,9 @@ The level is offices for the most part. Some way in there are places with dead l
 - **Doors** are locked, but for one in four. Through one of those you see another part of the level, mostly of a different kind, and you can walk there. There's only a wall behind you then. A door shuts by itself after 13 seconds.
 - **Phones, machines, fuse boxes and valves** answer a click.
 
-The pack draws the level with its own terrain shaders. Mods that draw terrain themselves, such as Sodium, don't use those. The furniture and the rooms are still there with one, but the light, the reflections, and what's on screens and behind windows are not.
+### Sodium
+
+The pack draws the level with its own terrain shaders. Mods that draw terrain themselves, such as Sodium, don't use those, and everything looks like plain yellow rooms. A player who has one runs `/sodium true` once. The rooms, the light, the water and the reflections are right then. Furniture is simpler: clocks have no hands, windows no view, and there are small nicks in door frames.
 
 ## Building it
 

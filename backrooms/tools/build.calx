@@ -18,6 +18,7 @@ import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
 import marks.{mark}
 import patches.{TALL, WIDE, matter, patches}
+import plain.{make_plain}
 import pieces.{ACROSS, DOWN, SIDE}
 import programs.{AMBER, CAMERA, COLOR, DEFRAG, LAND, GREEN, HALL, HEART, LOGO, MAP, PAPER, PONG, Program, STARS, WHITE, programs}
 import sheet.{LAYERS, LEVELS, WITH_CHAIR, WITH_HOLE, cables, lay}
@@ -247,6 +248,7 @@ fn main() ! Error {
     if args().contains("models") {
         try plugin(l, sets)
         try looks()
+        try make_plain()
         return
     }
     let dir = "{ROOT}/pack/assets/backrooms/textures/block"
@@ -267,6 +269,7 @@ fn main() ! Error {
     try looks()
     var pixels = a.pixels.copy()
     try mark(mut pixels)
+    try make_plain()
     let im = Image.from_pixels(WIDE, TALL, Kind.Rgba, pixels)
     try im.save("{dir}/level.png")
     // or the game takes what's see-through for holes, and fills them in

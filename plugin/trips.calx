@@ -7,7 +7,7 @@ import calcite.kit.{Delivery, Event, Place, TaskOn, Text, To, from_bytes, log, s
 import belongings.{give_back, put_away}
 import config.{Admin, Config}
 import copier.{tidy}
-import cover.{uncover}
+import cover.{for_sodium, uncover}
 import doors.{mend}
 import figure.{forget, watch}
 import held.{drop, still_there}
@@ -484,6 +484,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         }
         let now = try ctx.server_tick()
         try still_there(ctx, p, at, now)
+        try for_sodium(ctx, p, at.x, at.z, now, inside.since, cfg.sodium_hint)
         try uncover(ctx, p, now, false)
         try clear_away(ctx, p, now, false)
         try wade(ctx, p, at, now)

@@ -1,10 +1,10 @@
 import belongings.{Kept}
 import blocks.{Blocks}
 import calcite.attrs.{plugin}
-import commands.{MyWalls, Nowhere}
+import commands.{MyWalls, Nowhere, WithSodium}
 import config.{Admin, Config}
 import copier.{Copying, Sweeps}
-import cover.{Cover}
+import cover.{Cover, Drawn}
 import things.{Things}
 import doors.{Creak, Doors, Hinges}
 import figure.{Figure, Left}
@@ -88,6 +88,8 @@ pub struct NowherePlugin {
     copying: Copying
     sweeps: Sweeps
     cover: Cover
+    drawn: Drawn
+    with_sodium: WithSodium
     wades: Wades
     wade_on: WadeOn
     dry_out: DryOut

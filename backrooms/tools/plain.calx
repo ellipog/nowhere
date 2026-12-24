@@ -1,0 +1,55 @@
+/// Makes the furniture right for a game that draws the terrain with its own shaders, such as one with Sodium.
+///
+/// Those light it as any block. So no side is darker for the way it faces, and there's no shade in corners that would only be dirt on
+/// something this small. What hangs on a wall is part of the wall's block, where it's dark, so that gets some light of its own. The pack's
+/// shaders don't look at any of it.
+module plain
+
+import std.fs.{read_text, walk, write_text}
+
+const HEAD: str = "\"parent\": \"minecraft:block/block\", "
+const EVEN: str = "\"ambientocclusion\": false, "
+/// All sides count as if they were on top, which is the brightest.
+const UP: str = ", \"shade_direction_override\": \"up\""
+
+/// What hangs on walls, and how lit it is.
+const ON_WALLS: [str; 34] = ["door_noted", "door_open", "bedhead", "board", "camera", "clock", "danger", "door", "door_top", "extinguisher", "eye_chart", "fan", "films", "fuse_box", "hooks", "hose_reel", "key_rack", "life_ring", "mirror", "no_diving", "painting", "radiator", "room_door", "rungs", "shower", "sink", "skeleton", "switch", "tv", "valve", "wash", "white_left", "white_right", "wall_socket"]
+const DIM: i32 = 13
+const LAMPS: [str; 4] = ["exit", "window", "sconce", "cage_lamp"]
+const BRIGHT: i32 = 15
+
+/// Whether a model is one of those called that, which can have numbers after it.
+fn is(name: String, called: str) -> bool {
+    if not name.starts_with(called) {
+        return false
+    }
+    return name[called.len()..].to_bytes().all(|c| c == 95 or (c >= 48 and c <= 57))
+}
+
+/// How lit a model is at least.
+fn light_of(name: String) -> i32 {
+    return if LAMPS.any(|b| is(name, b)) { BRIGHT } else if ON_WALLS.any(|b| is(name, b)) or name.starts_with("wall_socket") or name.starts_with("lift") { DIM } else { 0 }
+}
+
+pub fn make_plain() ! Error {
+    var n = 0
+    for file in try walk("pack/assets/backrooms/models/block") {
+        let text = (try read_text(file.path)) ?? ""
+        if not text.contains(HEAD) or text.contains(EVEN) {
+            continue
+        }
+        let path = file.path.replace("\\", "/")
+        let light = light_of(path[(path.find_last("/") ?? 0) + 1..].replace(".json", ""))
+        let more = if light > 0 { "{UP}, \"light_emission\": {light}" } else { String(UP) }
+        var out: List<String> = []
+        for line in text.split("\n") {
+            // after where it ends, and before how it's turned and its sides
+            let (first, rest) = line.split_once("\"to\": [") ?? (line.copy(), String())
+            let (to, last) = rest.split_once("]") ?? (String(), String())
+            out.push(if rest.is_empty() { line.replace(HEAD, "{HEAD}{EVEN}") } else { "{first}\"to\": [{to}]{more}{last}" })
+        }
+        try write_text(file.path.copy(), out.join("\n"))
+        n += 1
+    }
+    println("{n} models are plain too")
+}

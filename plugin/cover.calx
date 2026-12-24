@@ -7,10 +7,12 @@
 module cover
 
 import calcite.{AbiError, Player, RegionCtx}
-import calcite.attrs.{Owner, session}
+import calcite.attrs.{Owner, save, session}
+import calcite.kit.{to_bytes}
 import mirror.{put_text}
 import sight.{ADD, DATA, REMOVE, send, varint}
 import std.bytes.{put_f32_be, put_f64_be}
+import std.nbt.{parse_snbt}
 
 /// What the packets have in protocol 779: an item display, how far off one sees it and its item, with what kinds of values those are, a sheet
 /// of paper, and which of an item's parts is its model.
@@ -28,9 +30,37 @@ pub struct Cover {
     pub on: bool = false
     /// Until when they have it.
     pub until: i64 = 0
-    /// Where it is.
+    /// Where it is, and which of its two numbers it has.
     pub x: f64 = 0.0
     pub z: f64 = 0.0
+    pub second: bool = false
+    /// Whether the last one is still there as well.
+    pub both: bool = false
+}
+
+/// Whether someone's game draws the terrain by itself, as with Sodium, so the rooms are only right with this on all the time.
+@save(per: Owner.Player)
+pub struct Drawn {
+    pub yes: bool = false
+    /// Whether they've been told that they can say so.
+    pub told: bool = false
+}
+
+const HINT: str = #"{text:"Is it all plain yellow in here? That's a mod such as Sodium. ",color:"gray",extra:[{text:"Click here if so",color:"yellow",underlined:1b,click_event:{action:"run_command",command:"/sodium true"}}]}"#
+/// Ticks someone is in there for until they're told.
+const SETTLED: i32 = 200
+
+/// Has it on for someone who said that, wherever they go, and tells everyone else about it once.
+pub fn for_sodium(ctx: RegionCtx, p: Player, x: f64, z: f64, now: i64, since: i32, tells: bool) ! AbiError {
+    var d = try Drawn.of(ctx, p)
+    if d.yes {
+        try cover(ctx, p, x, z, now, 40)
+    } else if tells and not d.told and since >= SETTLED {
+        d.told = true
+        try d.put(ctx, p)
+        let ok(line) = parse_snbt(HINT) else return
+        try ctx.player_send(p, to_bytes(line), false)
+    }
 }
 
 /// How far from someone it still does.
@@ -40,28 +70,39 @@ const NEAR: f64 = 32.0
 /// doesn't have, and those of where they came from can be gone at once.
 pub fn cover(ctx: RegionCtx, p: Player, x: f64, z: f64, now: i64, ticks: i64) ! AbiError {
     var c = try Cover.of(ctx, p)
-    if c.on and ((c.x - x).abs() > NEAR or (c.z - z).abs() > NEAR) {
-        try take(ctx, p)
-        c.on = false
-    }
-    if not c.on {
-        try put(ctx, p, x, z)
-        c = Cover { on: true, x: x, z: z }
+    let far = c.on and ((c.x - x).abs() > NEAR or (c.z - z).abs() > NEAR)
+    if far or not c.on {
+        let was = c
+        c = Cover { on: true, x: x, z: z, second: far and not was.second, until: was.until, both: far }
+        try put(ctx, p, x, z, number_of(c))
+    } else if c.both {
+        // a game shows a new one from its next tick on, so the last one went on until now
+        try take(ctx, p, other_of(c))
+        c.both = false
     }
     c.until = c.until.max(now + ticks)
     try c.put(ctx, p)
 }
 
-fn take(ctx: RegionCtx, p: Player) ! AbiError {
+fn number_of(c: Cover) -> usize {
+    return NUMBER + (if c.second { 1 } else { 0 })
+}
+
+fn other_of(c: Cover) -> usize {
+    return NUMBER + (if c.second { 0 } else { 1 })
+}
+
+fn take(ctx: RegionCtx, p: Player, number: usize) ! AbiError {
     var out: List<u8> = [1]
-    varint(mut out, NUMBER)
+    varint(mut out, number)
     try send(ctx, p, REMOVE, out)
 }
 
-fn put(ctx: RegionCtx, p: Player, x: f64, z: f64) ! AbiError {
+fn put(ctx: RegionCtx, p: Player, x: f64, z: f64, number: usize) ! AbiError {
     var out: List<u8> = []
-    varint(mut out, NUMBER)
-    out.extend(NUMBER_ID)
+    varint(mut out, number)
+    out.extend(NUMBER_ID[0usize..15])
+    out.push(u8.wrap(16 + number - NUMBER))
     varint(mut out, DISPLAY)
     // below the world, where the game draws everything there is, whether it has the blocks there or not
     for v in [x, -8.0, z] {
@@ -71,7 +112,7 @@ fn put(ctx: RegionCtx, p: Player, x: f64, z: f64) ! AbiError {
     try send(ctx, p, ADD, out)
 
     var data: List<u8> = []
-    varint(mut data, NUMBER)
+    varint(mut data, number)
     data.extend(RANGE)
     put_f32_be(mut data, 100.0f32)
     data.extend(ITEM)
@@ -90,6 +131,9 @@ pub fn uncover(ctx: RegionCtx, p: Player, now: i64, anyway: bool) ! AbiError {
     if not c.on or (now < c.until and not anyway) {
         return
     }
-    try take(ctx, p)
+    try take(ctx, p, number_of(c))
+    if c.both {
+        try take(ctx, p, other_of(c))
+    }
     try Cover.clear(ctx, p)
 }

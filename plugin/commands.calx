@@ -3,6 +3,7 @@ module commands
 import calcite.{AbiError, BlockPos, GlobalCtx, Player, RegionCtx, Uuid, World}
 import calcite.attrs.{command}
 import calcite.kit.{CommandInput, Delivery, Part, Source, Text, To, arg_player, arg_spec, arg_text, arg_value, command_spec, is_command, need, parser_of, reply, string_parser, suggest}
+import cover.{Drawn}
 import figure.{Figure}
 import lamps.{lights_out}
 import marks.{AROUND, Mark, looked_at, mark, marks_near, set_rule, unmark}
@@ -340,4 +341,12 @@ pub fn my_walls(ctx: GlobalCtx, src: Source, open: bool) -> Text ! Text {
     }
     try closed.put(ctx)
     return Text.plain(if open { "Others can go through your walls." } else { "Only you can go through your walls." })
+}
+
+/// Has the rooms drawn right for someone whose game draws the terrain by itself.
+@command("sodium")
+pub fn with_sodium(ctx: GlobalCtx, src: Source, on: bool) -> Text ! Text {
+    let p = src.player() else fail Text.plain("Only players have a game.")
+    try (Drawn { yes: on, told: true }).put(ctx, p)
+    return Text.plain(if on { "The Backrooms are drawn for Sodium." } else { "The Backrooms are drawn as usual." })
 }
