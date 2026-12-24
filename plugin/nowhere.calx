@@ -1,7 +1,7 @@
 import belongings.{Kept}
 import blocks.{Blocks}
 import calcite.attrs.{plugin}
-import commands.{MyWalls, Nowhere, Errand}
+import commands.{MyWalls, Nowhere}
 import config.{Admin, Config}
 import copier.{Copying, Sweeps}
 import cover.{Cover}
@@ -21,7 +21,12 @@ import puddles.{DryOut, WadeOn, Waded, Wades}
 import spots.{Spots}
 import terminal.{Board, Breaker, GotUp, Rung, Said, Screen, Scrolled, Sits, Typed}
 import inside.{Inside}
-import trips.{Answered, Beat, Broke, ChooseSeed, Closed, Hurt, Joined, Placed, Seed, Stepped, Trip, Way}
+import keeper.{Keep, OpenAgain}
+import privates.{Owned, Wanted}
+import seed.{ChooseSeed, Seed}
+import service.{Levels}
+import tells
+import trips.{Answered, Beat, Broke, Closed, Errand, Hurt, Joined, Leaving, Placed, Stepped, Taken, Trip, Way}
 
 @plugin(id: "nowhere", name: "Nowhere", version: "0.1.0")
 pub struct NowherePlugin {
@@ -32,6 +37,16 @@ pub struct NowherePlugin {
     opening: Opening
     open_level: OpenLevel
     opened: Opened
+    owned: Owned
+    wanted: Wanted
+    open_again: OpenAgain
+    keep: Keep
+    levels: Levels
+    tells_slip: tells.Slip
+    tells_entered: tells.Entered
+    tells_left: tells.Left
+    tells_opened: tells.Opened
+    tells_closed: tells.Closed
     publish: Publish
     published: Published
     seed: Seed
@@ -43,6 +58,7 @@ pub struct NowherePlugin {
     spots: Spots
     closed: Closed
     trip: Trip
+    leaving: Leaving
     ears: Ears
     lamps: Lamps
     watch: Watch
@@ -85,6 +101,7 @@ pub struct NowherePlugin {
     got_up: GotUp
     hurt: Hurt
     stepped: Stepped
+    taken: Taken
     broke: Broke
     placed: Placed
     nowhere: Nowhere

@@ -1,24 +1,96 @@
 /// The level's own dimension.
 module place
 
-import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, PlayerInfo, REGISTRY_BIOME, WORLDGEN_STAGE_BIOMES, WORLDGEN_STAGE_STRUCTURE_STARTS, WORLDGEN_STAGE_TERRAIN, WORLD_OPEN_STATE_FAILED, WORLD_OPEN_STATE_READY, World, WorldgenCtx}
-import calcite.attrs.{Owner, every, on, override, session}
-import calcite.kit.{Event, log, to_bytes}
+import calcite.{AbiError, CALL_KIND_PROVIDER, GlobalCtx, LOG_LEVEL_WARN, PROVIDER_MODE_REPLACE, PlayerInfo, REGISTRY_BIOME, RegionCtx, WORLDGEN_STAGE_BIOMES, WORLDGEN_STAGE_STRUCTURE_STARTS, WORLDGEN_STAGE_TERRAIN, WORLD_OPEN_STATE_FAILED, WORLD_OPEN_STATE_READY, World, WorldgenCtx}
+import calcite.attrs.{Owner, every, nbt, on, session}
+import calcite.kit.{Event, Part, log, output, to_bytes}
 import level.{BOTTOM, D, FURNITURE_FIRST, LAYERS, LEVEL, STATES, W, WHEN, WITH_CHAIR, WITH_HOLE}
 import pieces.{ACROSS, DOWN, SIDE, chair_at, hole_at, piece_at, set_at}
 import plan.{UP, cars_in}
 import slips.{Landing, way_out}
 import std.nbt.{Tag}
 
+/// The level everyone shares.
 pub const WORLD: str = "nowhere:backrooms"
+/// What the names of private ones begin with, before a number. Calcite has to know every name when the plugin loads, so there's a last one.
+const OWN: str = "nowhere:private_"
+pub const MOST: i32 = 64
 
-/// Everyone in the level.
+pub fn own_name(n: i32) -> String {
+    return "{OWN}{n}"
+}
+
+/// Whether a world is one only some can be in.
+pub fn is_own(world: String) -> bool {
+    return world.starts_with(OWN)
+}
+
+/// Whether a world is a level, the shared one or a private one.
+pub fn is_level(world: String) -> bool {
+    return world == WORLD or is_own(world)
+}
+
+/// A block of a level, for a task to find again.
+@nbt
+pub struct Where {
+    pub world: String = ""
+    pub x: i32 = 0
+    pub z: i32 = 0
+}
+
+impl Where {
+    pub fn of(ctx: RegionCtx, world: World, x: i32, z: i32) -> Where ! AbiError {
+        return Where { world: try ctx.world_name(world), x: x, z: z }
+    }
+}
+
+/// Everyone in a level.
 pub fn in_there(ctx: GlobalCtx) -> List<PlayerInfo> ! AbiError {
-    var all = try ctx.server_players()
-    // the level can still be on its way, just after the server started
-    let ok(world) = ctx.world_by_name(String(WORLD)) else return []
-    all.retain(|i| i.world == world.raw)
+    var out: List<PlayerInfo> = []
+    var levels: List<u64> = []
+    var others: List<u64> = []
+    for i in try ctx.server_players() {
+        if not levels.contains(i.world) and not others.contains(i.world) {
+            if is_level(try ctx.world_name(World { raw: i.world })) {
+                levels.push(i.world)
+            } else {
+                others.push(i.world)
+            }
+        }
+        if levels.contains(i.world) {
+            out.push(i.copy())
+        }
+    }
+    return out
+}
+
+/// Everyone in the same level as somebody, them too.
+pub fn along_with(ctx: GlobalCtx, who: u64) -> List<PlayerInfo> ! AbiError {
+    var all = try in_there(ctx)
+    let one = all.find(|i| i.player == who) else return []
+    let world = one.world
+    all.retain(|i| i.world == world)
     return all
+}
+
+/// The levels somebody is in.
+pub fn peopled(ctx: GlobalCtx) -> List<World> ! AbiError {
+    var out: List<World> = []
+    for i in try in_there(ctx) {
+        if not out.any(|w| w.raw == i.world) {
+            out.push(World { raw: i.world })
+        }
+    }
+    return out
+}
+
+/// Has the server make a level, or open the one it has by that name.
+pub fn make(ctx: GlobalCtx, name: String) -> World ! AbiError {
+    var settings = LinkedMap<String, Tag>()
+    settings.insert(String("dimension_type"), Tag.String(String("minecraft:the_nether")))
+    settings.insert(String("generator"), Tag.String(String("minecraft:nether")))
+    settings.insert(String("seed"), Tag.Long(0))
+    return try ctx.world_create(name.copy(), to_bytes(Tag.Compound(settings)))
 }
 
 /// The level on its way, or 0.
@@ -29,12 +101,7 @@ pub struct Opening {
 
 @on("server_started")
 pub fn open_level(ctx: GlobalCtx, _e: Event) ! AbiError {
-    var settings = LinkedMap<String, Tag>()
-    settings.insert(String("dimension_type"), Tag.String(String("minecraft:the_nether")))
-    settings.insert(String("generator"), Tag.String(String("minecraft:nether")))
-    settings.insert(String("seed"), Tag.Long(0))
-    let world = try ctx.world_create(String(WORLD), to_bytes(Tag.Compound(settings)))
-    try (Opening { world: world.raw }).put(ctx)
+    try (Opening { world: (try make(ctx, String(WORLD))).raw }).put(ctx)
 }
 
 @every(ticks: 5)
@@ -52,9 +119,38 @@ pub fn opened(ctx: GlobalCtx) ! AbiError {
     }
 }
 
-/// Fills in the level. It claims every stage of a chunk but the light, so nothing of vanilla's gets in, such as ores or structures.
-@override("worldgen", target: "nowhere:backrooms", replace: true, stages: 111)
-pub fn generator(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! AbiError {
+/// What fills in the levels. `@override` is for one world by its name.
+pub struct Generator {}
+
+impl Part for Generator {
+    fn part_load(ctx: GlobalCtx) ! AbiError {
+        // every stage of a chunk but the light, so nothing of vanilla's gets in, such as ores or structures
+        _ = try ctx.worldgen_claim(String(WORLD), PROVIDER_MODE_REPLACE, 0, 111)
+        for n in 1..MOST + 1 {
+            _ = try ctx.worldgen_claim(own_name(n), PROVIDER_MODE_REPLACE, 0, 111)
+        }
+    }
+
+    // nothing else in the plugin is a provider
+    fn part_call(token: u64, kind: u32, target: u64, data: List<u8>) -> i32? {
+        _ = (target, data.len())
+        if kind != CALL_KIND_PROVIDER {
+            return none
+        }
+        let ctx = WorldgenCtx { token: token }
+        let answer = match generate(ctx) {
+            ok(a) => a,
+            err(e) => return some(e.code),
+        }
+        return match output(ctx, answer) {
+            ok => some(0),
+            err(e) => some(e.code),
+        }
+    }
+}
+
+/// Fills in a chunk.
+fn generate(ctx: WorldgenCtx) -> List<u8> ! AbiError {
     let stage = try ctx.worldgen_stage()
     if stage.stage == WORLDGEN_STAGE_STRUCTURE_STARTS {
         return to_bytes(Tag.List([]))

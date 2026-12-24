@@ -1,0 +1,19 @@
+/// The number this server picks its places with.
+module seed
+
+import calcite.{AbiError, GlobalCtx}
+import calcite.attrs.{Owner, on, save}
+import calcite.kit.{Event}
+
+/// The number every slip is picked with.
+@save(per: Owner.Global)
+pub struct Seed {
+    pub seed: u64 = 0
+}
+
+@on("server_started")
+pub fn choose_seed(ctx: GlobalCtx, _e: Event) ! AbiError {
+    if (try Seed.of(ctx)).seed == 0 {
+        try (Seed { seed: (try ctx.random_u64()) | 1 }).put(ctx)
+    }
+}

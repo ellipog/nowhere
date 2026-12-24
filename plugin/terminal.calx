@@ -4,7 +4,7 @@
 /// with a click, go back by sneaking, and what they write in the chat is typed in.
 module terminal
 
-import calcite.{AbiError, BlockPos, GlobalCtx, LOG_LEVEL_WARN, Location, Player, RegionCtx, Task, Uuid, VIRTUAL_KIND_FAKE_ENTITY, VirtualObject, World}
+import calcite.{AbiError, BlockPos, GlobalCtx, LOG_LEVEL_WARN, Location, Player, PlayerInfo, RegionCtx, Task, Uuid, VIRTUAL_KIND_FAKE_ENTITY, VirtualObject, World}
 import calcite.attrs.{Owner, message, nbt, on, save, session, task}
 import calcite.kit.{Delivery, Event, TaskOn, To, from_bytes, log, str_field, to_bytes}
 import config.{Config}
@@ -13,7 +13,7 @@ import lamps.{lights_out}
 import noises.{EYES, Ears, floor, ring_near}
 import picks.{pick as model_at, seed_at}
 import pieces.{SIDE, pick as by_place}
-import place.{WORLD, in_there}
+import place.{along_with}
 import plan.{is_wall}
 import screens.{SCREENS}
 import sight.{Sight, begin, end, go_to, home}
@@ -101,12 +101,12 @@ pub struct Note {
     pub said: String = ""
 }
 
-@save(per: Owner.Global)
+@save(per: Owner.World)
 pub struct Board {
     pub notes: List<Note> = []
 }
 
-@session(per: Owner.Global)
+@session(per: Owner.World)
 pub struct Breaker {
     /// When the lamps can be put out again.
     pub next: i64 = 0
@@ -190,7 +190,7 @@ pub fn sit(ctx: RegionCtx, p: Player, x: i32, y: i32, z: i32, state: String, now
 }
 
 fn show(ctx: RegionCtx, p: Player, kind: str, at: V, turn: own Tag, body: own Tag) -> u64 ! AbiError {
-    let made = try ctx.virtual_create(VIRTUAL_KIND_FAKE_ENTITY, to_bytes(with([("world", Tag.String(String(WORLD))), ("type", Tag.String("minecraft:{kind}")), ("pos", Tag.List([Tag.Double(at.0), Tag.Double(at.1), Tag.Double(at.2)])), ("rotation", turn), ("nbt", body)])))
+    let made = try ctx.virtual_create(VIRTUAL_KIND_FAKE_ENTITY, to_bytes(with([("world", Tag.String(try ctx.world_name(World { raw: (try ctx.player_location(p)).world }))), ("type", Tag.String("minecraft:{kind}")), ("pos", Tag.List([Tag.Double(at.0), Tag.Double(at.1), Tag.Double(at.2)])), ("rotation", turn), ("nbt", body)])))
     try ctx.virtual_show(made, p)
     return made.raw
 }
@@ -662,11 +662,16 @@ fn ask(ctx: RegionCtx, p: Player, page: str, rest: String) ! AbiError {
 
 pub fn asked(ctx: GlobalCtx, a: Said) ! AbiError {
     var out = a.copy()
+    let them = try along_with(ctx, a.who)
+    if them.is_empty() {
+        return
+    }
+    let world = World { raw: them[0].world }
     match a.page {
-        "WHO" => out.answer = try who_is_on(ctx),
-        "BOARD" => out.answer = try board(ctx, Player { raw: a.who }, a.rest),
+        "WHO" => out.answer = try who_is_on(ctx, them),
+        "BOARD" => out.answer = try board(ctx, world, Player { raw: a.who }, a.rest),
         "LAMPS" => {
-            let (says, can) = try lamps(ctx, a.rest)
+            let (says, can) = try lamps(ctx, world, a.rest)
             out.answer = says
             if can {
                 out.picks.push(String("OPEN THE BREAKER"))
@@ -674,13 +679,13 @@ pub fn asked(ctx: GlobalCtx, a: Said) ! AbiError {
         }
         "PHONES" => {
             out.picks.push(String("the nearest one"))
-            for i in try in_there(ctx) {
+            for i in them {
                 if i.player != a.who and out.picks.len() < 40 {
                     out.picks.push(try ctx.player_name(Player { raw: i.player }))
                 }
             }
         }
-        _ => out.answer = try dial(ctx, a.rest),
+        _ => out.answer = try dial(ctx, them, a.rest),
     }
     try out.send(ctx, To.Player(Player { raw: a.who }), Delivery {})
 }
@@ -764,11 +769,11 @@ fn exits(ctx: RegionCtx, at: Location) -> String ! AbiError {
     return "One wall was never finished. It has no skirting.\n\nAbout {far.max(10)} paces, {way}."
 }
 
-// ---- what's the same for everyone
+// ---- what's the same for everyone in there
 
-fn who_is_on(ctx: GlobalCtx) -> String ! AbiError {
+fn who_is_on(ctx: GlobalCtx, them: List<PlayerInfo>) -> String ! AbiError {
     var lines: List<String> = []
-    for i in try in_there(ctx) {
+    for i in them {
         let p = Player { raw: i.player }
         let since = (try Inside.of(ctx, p)).since / 1200
         lines.push("{try ctx.player_name(p)}, {since} min")
@@ -782,8 +787,8 @@ fn who_is_on(ctx: GlobalCtx) -> String ! AbiError {
     return lines.join("\n")
 }
 
-fn board(ctx: GlobalCtx, p: Player, said: String) -> String ! AbiError {
-    var all = try Board.of(ctx)
+fn board(ctx: GlobalCtx, world: World, p: Player, said: String) -> String ! AbiError {
+    var all = try Board.of(ctx, world)
     if not said.is_empty() {
         let name = try ctx.player_name(p)
         let short = said[..said.len().min(LONGEST)]
@@ -791,7 +796,7 @@ fn board(ctx: GlobalCtx, p: Player, said: String) -> String ! AbiError {
         if all.notes.len() > KEPT {
             _ = all.notes.remove(0)
         }
-        try all.put(ctx)
+        try all.put(ctx, world)
         try log(ctx, LOG_LEVEL_WARN, "{name} wrote on the board: {short}")
     }
     if all.notes.is_empty() {
@@ -802,9 +807,9 @@ fn board(ctx: GlobalCtx, p: Player, said: String) -> String ! AbiError {
 }
 
 /// What it says about the lamps, and whether there's something to do about them.
-fn lamps(ctx: GlobalCtx, how: String) -> (String, bool) ! AbiError {
+fn lamps(ctx: GlobalCtx, world: World, how: String) -> (String, bool) ! AbiError {
     let now = try ctx.server_tick()
-    var breaker = try Breaker.of(ctx)
+    var breaker = try Breaker.of(ctx, world)
     if now < breaker.next {
         return (String("Breaker 1 of 1 has tripped.\nLeave it to cool."), false)
     }
@@ -815,13 +820,13 @@ fn lamps(ctx: GlobalCtx, how: String) -> (String, bool) ! AbiError {
         return (String("Breaker 1 of 1 is closed.\n\nIt's for this floor, and all the others."), true)
     }
     breaker.next = now + BREAKER
-    try breaker.put(ctx)
-    try lights_out(ctx, 600)
+    try breaker.put(ctx, world)
+    try lights_out(ctx, world, 600)
     return (String("Breaker 1 of 1 is open."), false)
 }
 
-fn dial(ctx: GlobalCtx, name: String) -> String ! AbiError {
-    for i in try in_there(ctx) {
+fn dial(ctx: GlobalCtx, them: List<PlayerInfo>, name: String) -> String ! AbiError {
+    for i in them {
         let p = Player { raw: i.player }
         if (try ctx.player_name(p)).to_upper_root() == name.to_upper_root() {
             try (Rung { who: p.raw }).send(ctx, To.Player(p), Delivery {})

@@ -1,0 +1,162 @@
+/// Private levels, which one player or a group has to themselves.
+///
+/// Each is a world with a number, out of as many as Calcite was told of when the plugin loaded. A free one is made when somebody needs it,
+/// and keeper.calx deletes it once they've all left, so the next to get that number find it new. Only the global part of the server writes
+/// the list. The rest reads it.
+module privates
+
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, Uuid}
+import calcite.attrs.{Owner, message, nbt, save}
+import calcite.kit.{Text, TickCtx, log}
+import config.{Config}
+import place.{MOST, own_name}
+import seed.{Seed}
+import slips.{named}
+
+/// How often keeper.calx looks at them, in ticks.
+pub const EVERY: i32 = 5
+/// Ticks somebody who was let in has to set off.
+pub const SETS_OFF: i32 = 200
+
+/// How far along one is.
+pub const OPENING: i32 = 0
+pub const OPEN: i32 = 1
+pub const CLOSING: i32 = 2
+/// It couldn't be deleted. Its number stays taken, and it's tried again when the server starts.
+pub const STUCK: i32 = 3
+pub const GONE: i32 = 4
+
+@nbt
+pub struct Member {
+    pub who: Uuid = Uuid {}
+    /// Ticks they have left to set off.
+    pub left: i32 = 0
+}
+
+@nbt
+pub struct Own {
+    /// Which world it is.
+    pub n: i32 = 0
+    /// What it goes by. One made for whoever slipped has a space in it, so nobody can name it.
+    pub group: String = ""
+    /// Where they come in.
+    pub slip: u64 = 0
+    pub members: List<Member> = []
+    pub state: i32 = 0
+    /// Its world, or 0 until the server was asked for that.
+    pub handle: u64 = 0
+    /// Ticks since it was made, and ticks nobody has been on the server who could go back to it.
+    pub age: i32 = 0
+    pub empty: i32 = 0
+    /// Whether other plugins have been told of it.
+    pub told: bool = false
+}
+
+@save(per: Owner.Global)
+pub struct Owned {
+    pub all: List<Own> = []
+    /// The number of the last one made. The one after it is next, so a number rests before it comes again.
+    pub last: i32 = 0
+    /// How many were ever made. Each begins at a spot by that, as the server's own random numbers are the same again after a restart.
+    pub made: i64 = 0
+}
+
+impl Own {
+    pub fn world(self) -> String {
+        return own_name(self.n)
+    }
+
+    pub fn has(self, who: Uuid) -> bool {
+        return self.members.any(|m| m.who == who)
+    }
+
+    /// Whether somebody can still join it. One of those who slipped at the same place takes others for so many seconds.
+    pub fn takes(self, group: String, seconds: i32) -> bool {
+        return self.group == group and self.state < CLOSING and (not group.starts_with("slip ") or self.age < seconds * 20)
+    }
+
+    /// What it goes by for people, or nothing.
+    pub fn title(self) -> String {
+        return if self.group.contains(" ") { String() } else { self.group.copy() }
+    }
+}
+
+impl Owned {
+    /// A number nobody uses, if there is one.
+    pub fn free(self) -> i32? {
+        for k in 0..MOST {
+            let n = (self.last + k) % MOST + 1
+            if not self.all.any(|l| l.n == n) {
+                return some(n)
+            }
+        }
+        return none
+    }
+}
+
+/// The private level somebody belongs to.
+pub fn own_of<C: TickCtx>(ctx: C, who: Uuid) -> Own? ! AbiError {
+    return (try Owned.of(ctx)).all.find(|l| l.state < CLOSING and l.has(who))
+}
+
+/// Whether somebody belongs in a private level.
+pub fn belongs<C: TickCtx>(ctx: C, who: Uuid, world: String) -> bool ! AbiError {
+    let private = (try own_of(ctx, who)) else return false
+    return private.world() == world
+}
+
+// ---- getting into one
+
+/// Asks for somebody to be let into a private level, which is made if it isn't there.
+@message(global: "wanted")
+pub struct Wanted {
+    pub who: Uuid = Uuid {}
+    pub group: String = ""
+}
+
+pub fn wanted(ctx: GlobalCtx, w: Wanted) ! AbiError {
+    if let err(why) = let_in(ctx, w.who, w.group, String()) {
+        try log(ctx, LOG_LEVEL_WARN, why.markup)
+    }
+}
+
+/// Lets somebody into the private level a group has, and out of any other. It's made if it isn't there, and then it begins at a spot, or
+/// anywhere without one.
+pub fn let_in(ctx: GlobalCtx, who: Uuid, group: String, spot: String) ! Text {
+    var o = try Owned.of(ctx)
+    let seconds = (try Config.get(ctx)).group_seconds
+    for l in mut o.all {
+        l.members.retain(|m| m.who != who)
+    }
+    let member = Member { who: who, left: SETS_OFF }
+    var there = false
+    for l in mut o.all {
+        if not there and l.takes(group, seconds) {
+            l.members.push(member)
+            there = true
+        }
+    }
+    if not there {
+        let n = o.free() else fail Text.plain("All {MOST} private levels are taken.")
+        o.made += 1
+        let slip = if spot.is_empty() { named("{(try Seed.of(ctx)).seed} {o.made}") } else { named(spot) }
+        o.last = n
+        // keeper.calx has it made, as that can't be done while another plugin asks for this
+        o.all.push(Own { n: n, group: group.copy(), slip: slip, members: [member], state: OPENING })
+    }
+    try o.put(ctx)
+}
+
+/// Has everyone taken out of a group's level, which is deleted then. False if it has none.
+pub fn close(ctx: GlobalCtx, group: String) -> bool ! AbiError {
+    var o = try Owned.of(ctx)
+    var there = false
+    for l in mut o.all {
+        if l.group == group and l.state < CLOSING {
+            l.members = []
+            there = true
+        }
+    }
+    try o.put(ctx)
+    return there
+}

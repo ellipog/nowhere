@@ -167,9 +167,9 @@ pub struct Guest {
 }
 
 /// Has them stand at a place behind the glass, for those who can see it.
-pub fn visit(ctx: RegionCtx, x: f64, y: f64, z: f64, yaw: f64, who: List<Player>, g: mut Guest) ! AbiError {
-    g.body = (try part_of(ctx, "figure_body", x, y, z, yaw, "fixed", 0.0)).raw
-    g.head = (try part_of(ctx, "figure_head", x, y, z, 0.0, "vertical", 0.0)).raw
+pub fn visit(ctx: RegionCtx, world: World, x: f64, y: f64, z: f64, yaw: f64, who: List<Player>, g: mut Guest) ! AbiError {
+    g.body = (try part_of(ctx, world, "figure_body", x, y, z, yaw, "fixed", 0.0)).raw
+    g.head = (try part_of(ctx, world, "figure_head", x, y, z, 0.0, "vertical", 0.0)).raw
     g.seen = 0
     for p in who {
         for raw in [g.body, g.head] {

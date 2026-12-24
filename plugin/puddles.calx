@@ -8,7 +8,7 @@ import calcite.kit.{Event, TaskOn, from_bytes, to_bytes}
 import mirror.{Image, leave, stand}
 import noises.{floor}
 import pieces.{CELLAR, TILES, WARD, WATER, kind_at}
-import place.{WORLD}
+import place.{is_level}
 import sounds.{BEAT}
 
 /// How high up their feet are, so all of them is right under the carpet, where a game looks for them as they're to be seen there. pieces.glsl
@@ -70,7 +70,7 @@ pub fn wade_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let at = try ctx.player_location(p)
     let now = try ctx.server_tick()
     let s = try ctx.entity_snapshot(try ctx.player_entity(p))
-    if (try ctx.world_name(World { raw: at.world })) != WORLD or not shows(at) {
+    if not is_level(try ctx.world_name(World { raw: at.world })) or not shows(at) {
         try dry(ctx, p)
         return
     }
@@ -104,7 +104,7 @@ pub fn dry_out(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(image) = ctx.entity_snapshot(Entity { raw: l.entity }) else return
     if let ok(p) = ctx.player_by_uuid(l.who) {
         if let ok(at) = ctx.player_location(p) {
-            if (try ctx.world_name(World { raw: at.world })) == WORLD and (at.x - image.x).abs() < 6.0 and (at.z - image.z).abs() < 6.0 {
+            if is_level(try ctx.world_name(World { raw: at.world })) and (at.x - image.x).abs() < 6.0 and (at.z - image.z).abs() < 6.0 {
                 return
             }
         }

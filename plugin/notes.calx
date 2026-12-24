@@ -1,13 +1,13 @@
 /// Reading what lies about in there. What's written comes from papers.calx, and held.calx has it in someone's hand.
 module notes
 
-import calcite.{AbiError, GlobalCtx, Player, RegionCtx}
+import calcite.{AbiError, GlobalCtx, Player, RegionCtx, World}
 import calcite.attrs.{message}
 import calcite.kit.{Delivery, To}
 import held.{hold, rustle}
 import papers.{Other, Reader, on}
 import pieces.{kind_at, pick as by_place}
-import place.{in_there}
+import place.{along_with}
 import terminal.{Board, Note}
 import inside.{Inside, is_inside}
 
@@ -41,13 +41,18 @@ pub fn looked_up(ctx: GlobalCtx, asked: Paper) ! AbiError {
     var paper = asked.copy()
     paper.name = try ctx.player_name(p)
     paper.minutes = (try Inside.of(ctx, p)).since / 1200
-    for i in try in_there(ctx) {
+    let them = try along_with(ctx, asked.who)
+    if them.is_empty() {
+        return
+    }
+    let world = World { raw: them[0].world }
+    for i in them {
         if i.player != asked.who and paper.names.len() < 12 {
             paper.names.push(try ctx.player_name(Player { raw: i.player }))
             paper.kinds.push(kind_at(i32.saturate(i.x.floor()), i32.saturate(i.z.floor())))
         }
     }
-    let all = (try Board.of(ctx)).notes
+    let all = (try Board.of(ctx, world)).notes
     paper.mail = all[all.len().max(4) - 4..]
     try paper.send(ctx, To.Player(p), Delivery {})
 }

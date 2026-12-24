@@ -1,0 +1,111 @@
+/// What other plugins can ask for: private levels for the players they name. The README has the declarations they copy.
+module service
+
+import calcite.{AbiError, GlobalCtx, STATUS_BAD_ARGUMENT, Uuid}
+import calcite.attrs.{export_fn, export_service, nbt, service_fn}
+import calcite.kit.{Delivery, To}
+
+import privates.{CLOSING, OPEN, Owned, close, let_in}
+import place.{in_there}
+import slips.{Landing}
+import spots.{comes_out}
+import trips.{Errand, REFUSED, Trip}
+
+/// Sends a player into a group's private level, which is made if it isn't there. False if they're in a level already or turned the pack down,
+/// or if all the levels are taken.
+@service_fn(service: "levels", version: "1.0.0", index: 0, answer: "bool")
+pub struct LetIn {
+    pub player: Uuid = Uuid {}
+    pub group: String = ""
+    /// A spot somebody named, for a new level to begin at.
+    pub spot: String = ""
+}
+
+/// Takes a player out of whichever level they're in. False if they aren't in one.
+@service_fn(service: "levels", version: "1.0.0", index: 1, answer: "bool")
+pub struct Take {
+    pub player: Uuid = Uuid {}
+}
+
+/// Takes everyone out of a group's level, and deletes it. False if there's none.
+@service_fn(service: "levels", version: "1.0.0", index: 2, answer: "bool")
+pub struct Close {
+    pub group: String = ""
+}
+
+/// Looks for a group's level.
+@service_fn(service: "levels", version: "1.0.0", index: 3, answer: "Level")
+pub struct Find {
+    pub group: String = ""
+}
+
+@nbt
+pub struct Level {
+    /// Empty if the group has none.
+    pub world: String = ""
+    /// Whether it's ready.
+    pub open: bool = false
+    /// Where they come in.
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub z: i32 = 0
+    pub players: List<Uuid> = []
+}
+
+@export_service("levels", version: "1.0.0")
+pub struct Levels {
+    let_in: ServeLetIn
+    take: ServeTake
+    close: ServeClose
+    find: ServeFind
+}
+
+/// Whether a group can be called that: a word, as in the command.
+pub fn is_name(group: String) -> bool {
+    return not group.is_empty() and group.len() <= 32 and not group.contains(" ")
+}
+
+@export_fn
+pub fn serve_let_in(ctx: GlobalCtx, s: LetIn) -> bool ! AbiError {
+    if not is_name(s.group) {
+        fail AbiError { code: STATUS_BAD_ARGUMENT }
+    }
+    let p = try ctx.player_by_uuid(s.player)
+    let trip = try Trip.of(ctx, p)
+    if trip.pack == REFUSED or trip.going or (try in_there(ctx)).any(|i| i.player == p.raw) {
+        return false
+    }
+    if let err(_) = let_in(ctx, s.player, s.group, s.spot) {
+        return false
+    }
+    try (Errand { who: s.player, group: s.group.copy() }).send(ctx, To.Player(p), Delivery {})
+    return true
+}
+
+@export_fn
+pub fn serve_take(ctx: GlobalCtx, t: Take) -> bool ! AbiError {
+    let p = try ctx.player_by_uuid(t.player)
+    if not (try in_there(ctx)).any(|i| i.player == p.raw) {
+        return false
+    }
+    try (Errand { who: t.player, out: true }).send(ctx, To.Player(p), Delivery {})
+    return true
+}
+
+@export_fn
+pub fn serve_close(ctx: GlobalCtx, c: Close) -> bool ! AbiError {
+    return try close(ctx, c.group)
+}
+
+@export_fn
+pub fn serve_find(ctx: GlobalCtx, f: Find) -> Level ! AbiError {
+    let private = (try Owned.of(ctx)).all.find(|l| l.group == f.group and l.state < CLOSING) else return Level {}
+    let at = try comes_out(ctx, private.slip)
+    var out = Level { world: private.world(), open: private.state == OPEN, x: at.x + at.dx, y: Landing.y(), z: at.z + at.dz }
+    for i in try in_there(ctx) {
+        if i.world == private.handle {
+            out.players.push(Uuid { most: i.uuid_most, least: i.uuid_least })
+        }
+    }
+    return out
+}

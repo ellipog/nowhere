@@ -3,9 +3,8 @@
 /// It's done with an entity only their client has, as the game follows one of those smoothly and Calcite's own camera jumps.
 module sight
 
-import calcite.{AbiError, Location, PROTOCOL_STATE_PLAY, Player, RegionCtx, VIRTUAL_KIND_CAMERA, VirtualObject}
+import calcite.{AbiError, Location, PROTOCOL_STATE_PLAY, Player, RegionCtx, VIRTUAL_KIND_CAMERA, VirtualObject, World}
 import calcite.kit.{to_bytes}
-import place.{WORLD}
 import std.bytes.{put_f32_be, put_f64_be}
 import std.math.{PI, asin, atan2}
 import std.nbt.{Tag}
@@ -99,7 +98,7 @@ pub fn go_to(ctx: RegionCtx, p: Player, to: Sight) ! AbiError {
 /// is given to take away.
 pub fn end(ctx: RegionCtx, p: Player, at: Sight) -> u64 ! AbiError {
     var spec = Tag.Compound(LinkedMap())
-    _ = spec.insert(String("world"), Tag.String(String(WORLD)))
+    _ = spec.insert(String("world"), Tag.String(try ctx.world_name(World { raw: (try ctx.player_location(p)).world })))
     _ = spec.insert(String("pos"), Tag.List([Tag.Double(at.x), Tag.Double(at.y), Tag.Double(at.z)]))
     _ = spec.insert(String("rotation"), Tag.List([Tag.Float(f32.nearest(at.yaw)), Tag.Float(f32.nearest(at.pitch))]))
     let camera = try ctx.virtual_create(VIRTUAL_KIND_CAMERA, to_bytes(spec))

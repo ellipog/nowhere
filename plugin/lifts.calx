@@ -13,7 +13,7 @@ import mirror.{Guest, Image, Looks, go, go_ahead, leave, look_away, look_in, non
 import noises.{AHEAD, EYES, Ears, floor, quiet}
 import pack.{hush}
 import pieces.{CELLAR, HOTEL, SIDE, TILES, WARD, kind_at}
-import place.{WORLD}
+import place.{Where}
 import plan.{UP, car_part, lift_in}
 import sight.{turned}
 import slips.{Landing}
@@ -203,7 +203,7 @@ fn story(x: i32, z: i32) -> i32 {
 }
 
 /// Another lift on a floor, or on any for -1. It's one of the nearest that are far enough away to be somewhere else.
-fn another(ctx: RegionCtx, from: Spot, on: i32) -> Spot? ! AbiError {
+fn another(ctx: RegionCtx, world: World, from: Spot, on: i32) -> Spot? ! AbiError {
     let (px, pz) = (from.x.floor_div(SIDE), from.z.floor_div(SIDE))
     var found: List<Spot> = []
     let least = 5 + i32.saturate(6.0 * try chance(ctx))
@@ -224,7 +224,7 @@ fn another(ctx: RegionCtx, from: Spot, on: i32) -> Spot? ! AbiError {
     }
     while not found.is_empty() {
         let s = found.swap_remove(usize.wrap((try ctx.random_u64()) % u64(found.len())))
-        if not (try busy(ctx, from, s)) {
+        if not (try busy(ctx, world, from, s)) {
             return some(s)
         }
     }
@@ -232,8 +232,7 @@ fn another(ctx: RegionCtx, from: Spot, on: i32) -> Spot? ! AbiError {
 }
 
 /// Whether a lift does something already.
-fn busy(ctx: RegionCtx, from: Spot, s: Spot) -> bool ! AbiError {
-    let world = try ctx.world_by_name(String(WORLD))
+fn busy(ctx: RegionCtx, world: World, from: Spot, s: Spot) -> bool ! AbiError {
     // where nothing is loaded nothing goes on
     let ok(chunk) = ctx.chunk_at(world, s.x >> 4, s.z >> 4) else return false
     return s == from or (try Lifts.of(ctx, chunk)).all.any(|l| l.spot == s)
@@ -263,7 +262,7 @@ pub fn call(ctx: RegionCtx, world: World, p: Player, x: i32, z: i32, now: i64) -
     }
     try sound(ctx, world, "lift_comes", bx, 65.1, bz, 1.0)
     lifts.all.push(Lift { spot: spot, does: CALLED, at: round_from(now, 6) })
-    try go_on(ctx, chunk, mut lifts, now)
+    try go_on(ctx, world, chunk, mut lifts, now)
     return true
 }
 
@@ -301,7 +300,7 @@ pub fn press(ctx: RegionCtx, world: World, p: Player, now: i64) -> bool ! AbiErr
             // the alarm rings in there, and nobody comes
             try sound(ctx, world, "bell", bx, at.y + 2.0, bz, 1.0)
         } else if l.does == OPENS or l.does == OPEN or l.does == CLOSES or l.does == RIDES {
-            if let to = try another(ctx, l.spot, 4 - row) {
+            if let to = try another(ctx, world, l.spot, 4 - row) {
                 l.to = to
                 l.found = true
                 try ctx.terrain_request(world, to.x, to.z)
@@ -323,10 +322,10 @@ fn sound(ctx: RegionCtx, world: World, name: str, x: f64, y: f64, z: f64, loud: 
 
 /// Keeps a chunk's lifts, and has something look after them if nothing does. It's a task that repeats. One that starts itself again every
 /// tick got lost now and then, and left people in a car that didn't go anywhere.
-fn go_on(ctx: RegionCtx, chunk: Chunk, lifts: mut Lifts, now: i64) ! AbiError {
+fn go_on(ctx: RegionCtx, world: World, chunk: Chunk, lifts: mut Lifts, now: i64) ! AbiError {
     if not lifts.all.is_empty() and (lifts.task == 0 or now - lifts.seen > LOST) {
         stop(ctx, lifts.task)
-        lifts.task = (try Turn.after(ctx, TaskOn.Chunk(chunk), 1, u32.wrap(STEP), to_bytes(lifts.all[0].spot.to_nbt()))).raw
+        lifts.task = (try Turn.after(ctx, TaskOn.Chunk(chunk), 1, u32.wrap(STEP), to_bytes((try Where.of(ctx, world, lifts.all[0].spot.x, lifts.all[0].spot.z)).to_nbt()))).raw
         lifts.seen = now
     }
     try lifts.put(ctx, chunk)
@@ -345,8 +344,8 @@ fn stop(ctx: RegionCtx, raw: u64) {
 /// Looks at the lifts of a chunk that do something, until they're done. It's given a place in the chunk.
 @task
 pub fn turn(ctx: RegionCtx, captures: List<u8>) ! AbiError {
-    let ok(spot) = Spot.from_nbt(try from_bytes(captures)) else return
-    let world = try ctx.world_by_name(String(WORLD))
+    let ok(spot) = Where.from_nbt(try from_bytes(captures)) else return
+    let world = try ctx.world_by_name(spot.world)
     let now = try ctx.server_tick()
     let chunk = try ctx.chunk_at(world, spot.x >> 4, spot.z >> 4)
     var lifts = try Lifts.of(ctx, chunk)
@@ -413,7 +412,7 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
                 try pane(ctx, world, l.spot, 0)
                 if not l.found {
                     // it goes where it wants to
-                    if let to = try another(ctx, l.spot, -1) {
+                    if let to = try another(ctx, world, l.spot, -1) {
                         l.to = to
                         l.found = true
                         try ctx.terrain_request(world, to.x, to.z)
@@ -723,7 +722,7 @@ fn somebody(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
     }
     let (x, z) = l.spot.outside(side, 2.0 * DEEP - 0.40)
     let (dx, dz) = l.spot.ahead()
-    try visit(ctx, x, f64(Landing.y() + UP), z, atan2(-dx, dz) * 180.0 / PI, who, mut l.guest)
+    try visit(ctx, world, x, f64(Landing.y() + UP), z, atan2(-dx, dz) * 180.0 / PI, who, mut l.guest)
 }
 
 /// They're gone once someone has seen them and looks away, or has looked for long enough.
@@ -855,7 +854,7 @@ pub fn ride_on(ctx: RegionCtx, world: World, p: Player, at: Location, now: i64) 
             if not lifts.all.any(|l| l.spot == ride.spot) {
                 try shut(ctx, world, ride.spot)
                 lifts.all.push(Lift { spot: ride.spot, does: NEARS, at: round_from(now, ROUND + i64.saturate(120.0 * try chance(ctx))), since: now })
-                try go_on(ctx, chunk, mut lifts, now)
+                try go_on(ctx, world, chunk, mut lifts, now)
             }
             let floor_ = f64(Landing.y() + UP)
             if at.y < floor_ {
@@ -866,7 +865,7 @@ pub fn ride_on(ctx: RegionCtx, world: World, p: Player, at: Location, now: i64) 
             return true
         }
         if not lifts.all.is_empty() and now - lifts.seen > LOST {
-            try go_on(ctx, chunk, mut lifts, now)
+            try go_on(ctx, world, chunk, mut lifts, now)
         }
         return lifts.all.any(|l| l.spot.x == ride.spot.x and l.spot.z == ride.spot.z)
     }
@@ -886,7 +885,7 @@ pub fn ride_on(ctx: RegionCtx, world: World, p: Player, at: Location, now: i64) 
         let ok(chunk) = ctx.chunk_at(world, s.x >> 4, s.z >> 4) else continue
         var lifts = try Lifts.of(ctx, chunk)
         if not lifts.all.is_empty() and now - lifts.seen > LOST {
-            try go_on(ctx, chunk, mut lifts, now)
+            try go_on(ctx, world, chunk, mut lifts, now)
         }
         if lifts.all.any(|l| l.spot.x == s.x and l.spot.z == s.z) {
             continue

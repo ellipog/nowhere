@@ -1,0 +1,147 @@
+/// Makes the private levels, and deletes each once everyone has left it.
+module keeper
+
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, Player, PlayerInfo, STATUS_CONFLICT, STATUS_PENDING, Uuid, WORLD_OPEN_STATE_FAILED, WORLD_OPEN_STATE_READY, World}
+import calcite.attrs.{every, on}
+import calcite.kit.{Delivery, Event, To, log}
+import config.{Config}
+import privates.{CLOSING, EVERY, GONE, Member, OPEN, OPENING, Own, Owned, STUCK}
+import place.{make}
+import slips.{Landing}
+import spots.{comes_out}
+import tells
+import terminal.{Board}
+import trips.{Errand, Trip}
+
+/// Ticks one is left alone for when everyone is out of it. By then the server has put its chunks away, which holds up everything else if
+/// it's all done at once.
+const RESTS: i32 = 200
+
+/// Opens those again that were there as the server stopped, for whoever comes back to them.
+@on("server_started")
+pub fn open_again(ctx: GlobalCtx, _e: Event) ! AbiError {
+    var o = try Owned.of(ctx)
+    if o.all.is_empty() {
+        return
+    }
+    for l in mut o.all {
+        l.handle = 0
+        l.state = OPENING
+    }
+    try o.put(ctx)
+}
+
+@every(ticks: 5)
+pub fn keep(ctx: GlobalCtx) ! AbiError {
+    var o = try Owned.of(ctx)
+    if o.all.is_empty() {
+        return
+    }
+    let online = try ctx.server_players()
+    let stays = (try Config.get(ctx)).private_minutes.max(0).min(100000) * 1200
+    // told once all of it is written down, as another plugin can ask for something then
+    var opened: List<tells.Opened> = []
+    var closed: List<tells.Closed> = []
+    // one at a time, as each of those takes the server a moment
+    var opens = o.all.any(|l| l.state == OPENING and l.handle != 0)
+    var deletes = false
+    for l in mut o.all {
+        l.age = l.age.saturating_add(EVERY)
+        if l.state == OPENING and l.handle == 0 {
+            if not opens {
+                opens = true
+                l.handle = (try make(ctx, l.world())).raw
+            }
+        } else if l.state == OPENING {
+            let state = match ctx.world_open_state(World { raw: l.handle }) {
+                ok(s) => s,
+                err(_) => WORLD_OPEN_STATE_FAILED,
+            }
+            if state == WORLD_OPEN_STATE_READY {
+                l.state = OPEN
+                l.handle = (try ctx.world_by_name(l.world())).raw
+                if not l.told {
+                    l.told = true
+                    let at = try comes_out(ctx, l.slip)
+                    opened.push(tells.Opened { world: l.world(), group: l.title(), x: at.x + at.dx, y: Landing.y(), z: at.z + at.dz })
+                }
+            } else if state == WORLD_OPEN_STATE_FAILED {
+                try log(ctx, LOG_LEVEL_WARN, "{l.world()} didn't open.")
+                l.state = GONE
+            }
+        } else if l.state == OPEN {
+            if not (try used(ctx, mut l, online, stays)) {
+                l.state = CLOSING
+                l.empty = 0
+            }
+        }
+        if l.state == CLOSING and not deletes {
+            deletes = try clear_out(ctx, mut l, online)
+            if l.state == GONE {
+                closed.push(tells.Closed { world: l.world(), group: l.title() })
+            }
+        }
+    }
+    o.all.retain(|l| l.state != GONE)
+    try o.put(ctx)
+    for t in opened {
+        _ = try t.fire(ctx)
+    }
+    for t in closed {
+        _ = try t.fire(ctx)
+    }
+}
+
+/// Whether anyone is in one, on their way, or gone for a while. Whoever left isn't one of them any more.
+fn used(ctx: GlobalCtx, l: mut Own, online: List<PlayerInfo>, stays: i32) -> bool ! AbiError {
+    var here = false
+    var left: List<Member> = []
+    for m in l.members {
+        let i = online.find(|i| i.uuid_most == m.who.most and i.uuid_least == m.who.least) else {
+            left.push(m)
+            continue
+        }
+        let there = i.world == l.handle
+        if there or m.left > 0 or (try Trip.of(ctx, Player { raw: i.player })).going {
+            left.push(Member { who: m.who, left: if there { 0 } else { m.left - EVERY } })
+            here = true
+        }
+    }
+    l.members = left
+    l.empty = if here { 0 } else { l.empty + EVERY }
+    return here or (not l.members.is_empty() and l.empty <= stays)
+}
+
+/// Takes out whoever is still in one, and deletes it when nobody is. Whether the server is at that now.
+fn clear_out(ctx: GlobalCtx, l: mut Own, online: List<PlayerInfo>) -> bool ! AbiError {
+    var empty = true
+    for i in online {
+        if i.world == l.handle {
+            empty = false
+            try (Errand { who: Uuid { most: i.uuid_most, least: i.uuid_least }, out: true }).send(ctx, To.Player(Player { raw: i.player }), Delivery {})
+        }
+    }
+    l.empty = if empty { l.empty + EVERY } else { 0 }
+    if l.empty < RESTS {
+        return false
+    }
+    // what the plugin keeps for a world stays when that goes
+    match Board.clear(ctx, World { raw: l.handle }) {
+        ok => {},
+        // there was nothing
+        err(_) => {},
+    }
+    match ctx.world_delete(World { raw: l.handle }) {
+        ok => {
+            l.state = GONE
+            return false
+        }
+        err(e) => {
+            if e.code != STATUS_PENDING and e.code != STATUS_CONFLICT {
+                try log(ctx, LOG_LEVEL_WARN, "{l.world()} couldn't be deleted: {e.name()}")
+                l.state = STUCK
+            }
+            return e.code == STATUS_PENDING
+        }
+    }
+}

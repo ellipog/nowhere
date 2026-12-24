@@ -2,7 +2,7 @@
   <img alt="Nowhere" src="assets/logo/nowhere-banner.jpg" width="100%">
 </p>
 
-A plugin for [Calcite](https://calcitemc.com) Minecraft servers. It adds strange places players can slip into. The only one so far is the Backrooms: one endless level in its own dimension, shared by everyone on the server.
+A plugin for [Calcite](https://calcitemc.com) Minecraft servers. It adds strange places players can slip into. The only one so far is the Backrooms: one endless level in its own dimension, which everyone on the server shares unless you give groups [their own](#private-levels).
 
 It works with Minecraft 26.4.1 and nothing to install for players. The Backrooms need a resource pack, which the server sends. A player who turns it down can't slip.
 
@@ -23,6 +23,9 @@ The settings are in `plugins/nowhere/config.toml`:
 | `back_through_the_wall` | `true` | the wall you came in through takes you back |
 | `other_peoples_walls` | `true` | so do other people's, to where they came from |
 | `exits_to_find` | `true` | some walls without skirting are ways out |
+| `private` | `"nobody"` | who gets a [private level](#private-levels) when they slip: `"nobody"`, `"each"` or `"group"` |
+| `group_seconds` | `15` | with `"group"`, how long others can follow the first one for |
+| `private_minutes` | `5` | how long a private level is kept for when everyone in it has quit |
 | `time_limit` | `0` | minutes until you're back by yourself |
 | `dying` | `"stay"` | `"stay"` puts you back where you came in, `"leave"` takes you out, `"normal"` is a death |
 | `items` | `"keep"` | `"wait"` has you come in with nothing on you, and gives it all back when you're out |
@@ -41,21 +44,92 @@ The settings are in `plugins/nowhere/config.toml`:
 | --- | --- | --- |
 | `/nowhere in [player] [spot]` | `nowhere.admin` | sends someone in |
 | `/nowhere out [player]` | `nowhere.admin` | takes them out |
+| `/nowhere private <group> [player] [spot]` | `nowhere.admin` | sends someone into a group's [private level](#private-levels) |
+| `/nowhere close <group>` | `nowhere.admin` | takes everyone out of it and deletes it |
 | `/nowhere who` | `nowhere.admin` | who's in there, where, and for how long |
 | `/nowhere mark [spot] [x y z]` | `nowhere.admin` | makes a block, or the one you look at, one that people slip through |
 | `/nowhere unmark [x y z]`, `/nowhere marks` | `nowhere.admin` | takes that away again, and lists the marked blocks around you |
 | `/nowhere spot <name>` | `nowhere.admin` | names the wall you stand in front of in the level |
 | `/nowhere spots`, `/nowhere unspot <name>` | `nowhere.admin` | lists the names, and takes one away |
-| `/nowhere dark [seconds]` | `nowhere.admin` | puts the lamps out in all of the level, or on again with 0 |
+| `/nowhere dark [seconds]` | `nowhere.admin` | puts the lamps out everywhere in there, or on again with 0 |
 | `/nowhere figure [player]` | `nowhere.admin` | has the figure turn up for someone |
 | `/nowhere wipe` | `nowhere.admin` | empties the message board on the computers |
 | `/mywalls <true\|false>` | everyone | whether others can use the walls you came in through |
 
-Operators have `nowhere.admin`. The console can run `in`, `out`, `who`, `spots`, `unspot`, `dark`, `figure` and `wipe`.
+Operators have `nowhere.admin`. The console can run `in`, `out`, `private`, `close`, `who`, `spots`, `unspot`, `dark`, `figure` and `wipe`.
 
 Marked blocks with the same spot lead to the same place in the level. That's the wall somebody named, or one of its own if nobody did.
 
 It needs a Calcite nightly with version 1.24 of the plugin API. Older ones can't move someone through a door without stopping them.
+
+## Private levels
+
+One player or a group can have a level to themselves, for an extraction game for example. Nobody else gets in. Once they've all left, it's deleted with everything in it, and the next ones get a new one that begins somewhere else.
+
+With `private = "each"` everyone who slips gets their own. With `"group"` those who slip at the same place within `group_seconds` of the first share one, so a group can walk onto a marked block together.
+
+Or leave the setting at `"nobody"` and send people in with a command. It takes any word for the group, and makes the level if that group has none:
+
+```
+/nowhere private red Ada
+/nowhere private red Bo
+execute as @a[team=red] run nowhere private red @s
+```
+
+- Someone who leaves can't go back unless they're sent in again. Someone who quits can, as long as the level is there: for as long as others are in it, and `private_minutes` after that. After a restart they have as long.
+- Players with `nowhere.admin` can teleport into any of them.
+- The board, the telephones and the lamps are each level's own.
+- There can be 64 at a time. Past that nobody gets a new one until another is deleted, which is about ten seconds after the last one left.
+
+### From another plugin
+
+The service `levels` does the same for other plugins, and there are events for who comes and goes. Declare what you use, as [Calcite's docs](https://calcitemc.com/docs/services) describe:
+
+```calx
+@service_fn(service: "levels", version: "1.0.0", index: 0, answer: "bool")
+pub struct LetIn {
+    pub player: Uuid = Uuid {}
+    pub group: String = ""
+    pub spot: String = ""
+}
+
+@service_fn(service: "levels", version: "1.0.0", index: 1, answer: "bool")
+pub struct Take {
+    pub player: Uuid = Uuid {}
+}
+
+@service_fn(service: "levels", version: "1.0.0", index: 2, answer: "bool")
+pub struct Close {
+    pub group: String = ""
+}
+
+@service_fn(service: "levels", version: "1.0.0", index: 3, answer: "Level")
+pub struct Find {
+    pub group: String = ""
+}
+
+@nbt
+pub struct Level {
+    pub world: String = ""
+    pub open: bool = false
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub z: i32 = 0
+    pub players: List<Uuid> = []
+}
+```
+
+Call them with a `GlobalCtx`. They answer `false` when there was nothing to do, or when someone can't be let in. `Find` gives the world, and where in it they start.
+
+| Event | Fields | |
+| --- | --- | --- |
+| `nowhere:slip` | `player`, `group` | someone is about to slip, and cancelling it keeps them where they are |
+| `nowhere:entered` | `player`, `world`, `group` | they're in a level |
+| `nowhere:left` | `player`, `world`, `group`, `how` | they're out of it, by `"exit"`, `"wall"`, `"death"`, `"time"`, `"command"`, `"closed"`, or `""` for anything else |
+| `nowhere:opened` | `world`, `group`, `x`, `y`, `z` | a private level is there and still empty, so it can be filled |
+| `nowhere:closed` | `world`, `group` | it's deleted |
+
+`group` is empty in the shared level and in those the setting makes. The first three come with a `RegionCtx`, the others with a `GlobalCtx`.
 
 ## What's in there
 

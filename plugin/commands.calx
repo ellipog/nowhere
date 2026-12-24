@@ -1,17 +1,19 @@
 module commands
 
-import calcite.{AbiError, BlockPos, GlobalCtx, LOG_LEVEL_WARN, Player, RegionCtx, Uuid, World}
-import calcite.attrs.{command, message}
-import calcite.kit.{CommandInput, Delivery, Part, Source, Text, TickCtx, To, arg_player, arg_spec, arg_text, arg_value, command_spec, is_command, log, need, parser_of, reply, string_parser, suggest, tell}
+import calcite.{AbiError, BlockPos, GlobalCtx, Player, RegionCtx, Uuid, World}
+import calcite.attrs.{command}
+import calcite.kit.{CommandInput, Delivery, Part, Source, Text, To, arg_player, arg_spec, arg_text, arg_value, command_spec, is_command, need, parser_of, reply, string_parser, suggest}
 import figure.{Figure}
 import lamps.{lights_out}
 import marks.{looked_at, mark, marks_near, unmark}
-import place.{in_there}
+import privates.{CLOSING, Owned, close, let_in}
+import place.{WORLD, in_there, peopled}
+import service.{is_name}
 import spots.{Spots, forget_spot, name_spot}
 import std.nbt.{Tag}
 import terminal.{Board}
 import inside.{Inside, is_inside}
-import trips.{Closed, REFUSED, TURNED_DOWN, Trip, slip_in, slip_out}
+import trips.{Closed, Errand, REFUSED, TURNED_DOWN, Trip}
 
 const NODE: str = "nowhere.admin"
 /// Letters a spot's name can have.
@@ -27,6 +29,8 @@ impl Part for Nowhere {
         // the console can run those that say who they're for
         try add(ctx, "in", ["who", "spot"], 0, "global")
         try add(ctx, "out", ["who"], 0, "global")
+        try add(ctx, "private", ["group", "who", "spot"], 1, "global")
+        try add(ctx, "close", ["group"], 1, "global")
         try add(ctx, "who", [], 0, "global")
         try add(ctx, "spots", [], 0, "global")
         try add(ctx, "unspot", ["spot"], 1, "global")
@@ -65,15 +69,15 @@ fn add(ctx: GlobalCtx, word: str, args: List<str>, needed: i32, scope: str) ! Ab
             "seconds" => parser_of("i32"),
             _ => (string_parser("word"), LinkedMap<String, Tag>()),
         }
-        specs.push(arg_spec(name, parser, props, name == "spot"))
+        specs.push(arg_spec(name, parser, props, name == "spot" or name == "group"))
     }
     _ = try ctx.command_register(command_spec([String("nowhere"), String(word)], specs, needed, String(NODE), scope))
 }
 
 fn answer(token: u64, cmd: CommandInput) ! AbiError {
     let ctx = GlobalCtx { token: token }
-    if let (_, partial) = cmd.suggest {
-        try complete(ctx, partial)
+    if let (arg, partial) = cmd.suggest {
+        try complete(ctx, arg, partial)
         return
     }
     match run(ctx, RegionCtx { token: token }, cmd) {
@@ -85,8 +89,9 @@ fn answer(token: u64, cmd: CommandInput) ! AbiError {
 /// Runs one of them, with the context it was registered for.
 fn run(global: GlobalCtx, region: RegionCtx, cmd: CommandInput) -> Text ! Text {
     return match cmd.path[1] {
-        "in" => try bring(global, cmd, false),
+        "in" | "private" => try bring(global, cmd, false),
         "out" => try bring(global, cmd, true),
+        "close" => try close_one(global, cmd),
         "who" => try who_is_in(global),
         "spots" => try all_spots(global),
         "unspot" => try unspot(global, cmd),
@@ -100,13 +105,9 @@ fn run(global: GlobalCtx, region: RegionCtx, cmd: CommandInput) -> Text ! Text {
     }
 }
 
-fn complete(ctx: GlobalCtx, partial: String) ! AbiError {
-    var names: List<String> = []
-    for s in (try Spots.of(ctx)).all {
-        if s.name.starts_with(partial) {
-            names.push(s.name.copy())
-        }
-    }
+fn complete(ctx: GlobalCtx, arg: String, partial: String) ! AbiError {
+    var names = if arg == "group" { (try Owned.of(ctx)).all.map(|l| l.title()) } else { (try Spots.of(ctx)).all.map(|s| s.name.copy()) }
+    names.retain(|n| not n.is_empty() and n.starts_with(partial))
     try suggest(ctx, names)
 }
 
@@ -130,11 +131,13 @@ fn spot_name(cmd: CommandInput, arg: str) -> String ! Text {
     return name
 }
 
-/// Puts the lamps out for so many seconds, or has them come on with 0.
+/// Puts the lamps out in all the levels for so many seconds, or has them come on with 0.
 fn dark(ctx: GlobalCtx, cmd: CommandInput) -> Text ! Text {
     let long: i32? = try arg_value(cmd, "seconds")
     let seconds = (long ?? 45).max(0).min(3600)
-    try lights_out(ctx, i64(seconds) * 20)
+    for world in try peopled(ctx) {
+        try lights_out(ctx, world, i64(seconds) * 20)
+    }
     return Text.plain(if seconds == 0 { "The lamps are on." } else { "The lamps are out for {seconds} seconds." })
 }
 
@@ -150,22 +153,21 @@ fn send_figure(ctx: GlobalCtx, cmd: CommandInput) -> Text ! Text {
     return Text.plain("It's behind {try ctx.player_name(p)}.")
 }
 
-/// Takes everything off the board the computers show.
+/// Takes everything off the board the computers show in the level everyone shares.
 fn wipe(ctx: GlobalCtx) -> Text ! Text {
-    try (Board {}).put(ctx)
+    try (Board {}).put(ctx, try ctx.world_by_name(String(WORLD)))
     return Text.plain("The board is empty.")
 }
 
 // ---- in and out
 
-/// Asks the region a player is in to send them in or take them out.
-@message(region: "carry_out")
-pub struct Errand {
-    pub who: Uuid = Uuid {}
-    pub out: bool = false
-    pub to: String = ""
-    /// Who asked for it, if it's a player.
-    pub by: Uuid? = none
+/// A private level's name out of a command. Empty where it has none.
+fn group_name(cmd: CommandInput) -> String ! Text {
+    let group = (try arg_text(cmd, "group")) else return String()
+    if not is_name(group) {
+        fail Text.plain("A name can have {LONGEST} letters.")
+    }
+    return group
 }
 
 fn bring(ctx: GlobalCtx, cmd: CommandInput, out: bool) -> Text ! Text {
@@ -185,37 +187,37 @@ fn bring(ctx: GlobalCtx, cmd: CommandInput, out: bool) -> Text ! Text {
     if let asker = cmd.sender.player() {
         by = some(try ctx.player_uuid(asker))
     }
-    try (Errand { who: uuid, out: out, to: try spot_name(cmd, "spot"), by: by }).send(ctx, To.Player(p), Delivery {})
+    let group = try group_name(cmd)
+    let to = try spot_name(cmd, "spot")
+    if not group.is_empty() {
+        if (try Trip.of(ctx, p)).going {
+            fail Text.plain("They're on their way already.")
+        }
+        try let_in(ctx, uuid, group, to)
+    }
+    try (Errand { who: uuid, out: out, to: if group.is_empty() { to.copy() } else { String() }, group: group, by: by }).send(ctx, To.Player(p), Delivery {})
     return Text.plain(if out { "Out." } else { "On the way." })
 }
 
-pub fn carry_out(ctx: RegionCtx, errand: Errand) ! AbiError {
-    let p = try ctx.player_by_uuid(errand.who)
-    if errand.out {
-        if try is_inside(ctx, p) {
-            try slip_out(ctx, p, none)
-        }
-        return
+fn close_one(ctx: GlobalCtx, cmd: CommandInput) -> Text ! Text {
+    let group = try group_name(cmd)
+    if not (try close(ctx, group)) {
+        fail Text.plain("There's no private level named {group}.")
     }
-    let err(why) = slip_in(ctx, p, errand.to) else return
-    if let by = errand.by {
-        if let ok(asker) = ctx.player_by_uuid(by) {
-            try tell(ctx, asker, why)
-            return
-        }
-    }
-    try log(ctx, LOG_LEVEL_WARN, "{try ctx.player_name(p)} didn't slip: {why.markup}")
+    return Text.plain("Closed {group}.")
 }
-
 
 fn who_is_in(ctx: GlobalCtx) -> Text ! Text {
     var lines: List<String> = []
+    var owned = (try Owned.of(ctx)).all
+    owned.retain(|l| l.state <= CLOSING)
     for i in try in_there(ctx) {
         let p = Player { raw: i.player }
         let inside = try Inside.of(ctx, p)
         let here = "{whole(i.x)} {whole(i.y)} {whole(i.z)}"
         let from = if inside.inside { ", from {whole(inside.from.x)} {whole(inside.from.y)} {whole(inside.from.z)} in {inside.from.world}" } else { "" }
-        lines.push("{try ctx.player_name(p)} at {here} for {minutes(inside.since)}{from}")
+        let private = if let l = owned.find(|l| l.handle == i.world) { if l.title().is_empty() { String(" in a private level") } else { " in {l.title()}" } } else { String() }
+        lines.push("{try ctx.player_name(p)}{private} at {here} for {minutes(inside.since)}{from}")
     }
     return Text.plain(if lines.is_empty() { String("Nobody's in there.") } else { lines.join("\n") })
 }

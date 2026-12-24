@@ -1,0 +1,47 @@
+/// What other plugins are told.
+module tells
+
+import calcite.attrs.{event}
+
+/// Someone is about to slip. Cancelling it keeps them where they are.
+@event("slip")
+pub struct Slip {
+    pub player: u64 = 0
+    /// The group whose private level it is, if it has a name.
+    pub group: String = ""
+}
+
+/// Someone is in a level.
+@event("entered")
+pub struct Entered {
+    pub player: u64 = 0
+    pub world: String = ""
+    pub group: String = ""
+}
+
+/// Someone who was in a level is out of it. `how` is "wall" for the one they came in through or someone else's, "exit" for a way out they
+/// found, "death", "time", "command", "closed" when their private level was, or "" for anything else.
+@event("left")
+pub struct Left {
+    pub player: u64 = 0
+    pub world: String = ""
+    pub group: String = ""
+    pub how: String = ""
+}
+
+/// A private level is there, and nobody is in it yet. They come in at `x` and `z`.
+@event("opened")
+pub struct Opened {
+    pub world: String = ""
+    pub group: String = ""
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub z: i32 = 0
+}
+
+/// A private level was deleted.
+@event("closed")
+pub struct Closed {
+    pub world: String = ""
+    pub group: String = ""
+}

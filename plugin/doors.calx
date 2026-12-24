@@ -13,7 +13,7 @@ import cover.{cover}
 import noises.{AHEAD, floor}
 import picks.{pick as choose, seed_at}
 import pieces.{SIDE}
-import place.{WORLD}
+import place.{Where}
 import plan.{door_at, facing, leads}
 import slips.{Landing}
 import std.math.{PI, atan2, cos, sin}
@@ -137,7 +137,7 @@ pub fn try_door(ctx: RegionCtx, world: World, x: i32, z: i32, state: String, now
     try sound(ctx, world, d, "minecraft:block.wooden_door.open", 0.72)
     doors.all.push(d)
     try doors.put(ctx, chunk)
-    try go_on(ctx, chunk, d, now)
+    try go_on(ctx, world, chunk, d, now)
     return true
 }
 
@@ -264,11 +264,11 @@ fn sound(ctx: RegionCtx, world: World, d: Door, name: str, pitch: f64) ! AbiErro
 
 // ---- while it's open
 
-fn go_on(ctx: RegionCtx, chunk: Chunk, d: Door, now: i64) ! AbiError {
+fn go_on(ctx: RegionCtx, world: World, chunk: Chunk, d: Door, now: i64) ! AbiError {
     var h = try Hinges.of(ctx, chunk)
     if h.task == 0 or now - h.seen > LOST {
         stop(ctx, h.task)
-        h.task = (try Creak.after(ctx, TaskOn.Chunk(chunk), 1, 1, to_bytes(d.to_nbt()))).raw
+        h.task = (try Creak.after(ctx, TaskOn.Chunk(chunk), 1, 1, to_bytes((try Where.of(ctx, world, d.x, d.z)).to_nbt()))).raw
         h.seen = now
         try h.put(ctx, chunk)
     }
@@ -287,8 +287,8 @@ fn stop(ctx: RegionCtx, raw: u64) {
 /// Looks after the open doors of a chunk, every tick until they're shut.
 @task
 pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
-    let ok(one) = Door.from_nbt(try from_bytes(captures)) else return
-    let world = try ctx.world_by_name(String(WORLD))
+    let ok(one) = Where.from_nbt(try from_bytes(captures)) else return
+    let world = try ctx.world_by_name(one.world)
     let now = try ctx.server_tick()
     let chunk = try ctx.chunk_at(world, one.x >> 4, one.z >> 4)
     var doors = try Doors.of(ctx, chunk)
@@ -410,7 +410,7 @@ pub fn mend(ctx: RegionCtx, world: World, at: Location, now: i64) ! AbiError {
         let ok(chunk) = ctx.chunk_at(world, cx + i % 3 - 1, cz + i / 3 - 1) else continue
         let doors = try Doors.of(ctx, chunk)
         if not doors.all.is_empty() {
-            try go_on(ctx, chunk, doors.all[0], now)
+            try go_on(ctx, world, chunk, doors.all[0], now)
         }
     }
     if now % 40 >= 5 {

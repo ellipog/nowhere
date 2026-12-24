@@ -4,7 +4,7 @@ module inside
 import calcite.{AbiError, Player, RegionCtx, World}
 import calcite.attrs.{Owner, save}
 import calcite.kit.{Place}
-import place.{WORLD}
+import place.{is_level}
 
 /// Where someone in the level came from.
 @save(per: Owner.Player)
@@ -15,10 +15,16 @@ pub struct Inside {
     pub slip: u64 = 0
     /// Ticks they've been in there.
     pub since: i32 = 0
+    /// Whether it's a private level. Without a slip they come in where that begins.
+    pub private: bool = false
+    /// The world, once they're in, and how they got out of it, for other plugins to be told.
+    pub world: String = ""
+    pub group: String = ""
+    pub how: String = ""
 }
 
 /// Whether a player is in the level.
 pub fn is_inside(ctx: RegionCtx, p: Player) -> bool ! AbiError {
     let at = try ctx.player_location(p)
-    return (try ctx.world_name(World { raw: at.world })) == WORLD
+    return is_level(try ctx.world_name(World { raw: at.world }))
 }

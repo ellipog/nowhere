@@ -5,7 +5,6 @@ import calcite.{AbiError, BlockBox, BlockPos, Entity, Location, REGISTRY_ENTITY_
 import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import noises.{floor}
-import place.{WORLD}
 import std.nbt.{parse_snbt}
 
 /// Ticks from the click until it sets off, until it's at the other end, and until it's back and goes out.
@@ -23,6 +22,7 @@ pub struct Job {
     pub y: i32 = 0
     pub z: i32 = 0
     pub from: i64 = 0
+    pub world: String = ""
 }
 
 /// Until when a copier in a chunk is at it.
@@ -49,7 +49,7 @@ pub fn copy(ctx: RegionCtx, world: World, at: BlockPos, state: String, now: i64)
     let ok(spec) = parse_snbt("\{Rotation:[{yaw}f,0f],transformation:\{translation:[{REACH}f,0f,0f],scale:[1f,1f,1f],right_rotation:[0f,0f,0f,1f],left_rotation:[0f,0f,0f,1f]\},item:\{id:\"minecraft:paper\",count:1,components:\{\"minecraft:item_model\":\"nowhere:copy_light\"\}\}\}") else fail AbiError { code: -1 }
     let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
     _ = try ctx.entity_spawn(world, kind, Vec3 { x: f64(at.x) + 0.5, y: f64(at.y) + HIGH, z: f64(at.z) + 0.5 }, to_bytes(spec))
-    let job = Job { x: at.x, y: at.y, z: at.z, from: now }
+    let job = Job { x: at.x, y: at.y, z: at.z, from: now, world: try ctx.world_name(world) }
     for ticks in [FROM, THERE, BACK] {
         _ = try Sweeps.after(ctx, TaskOn.Chunk(chunk), u32.wrap(ticks), 0, to_bytes(job.to_nbt()))
     }
@@ -59,7 +59,7 @@ pub fn copy(ctx: RegionCtx, world: World, at: BlockPos, state: String, now: i64)
 @task
 pub fn sweeps(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(job) = Job.from_nbt(try from_bytes(captures)) else return
-    let world = try ctx.world_by_name(String(WORLD))
+    let world = try ctx.world_by_name(job.world)
     let since = (try ctx.server_tick()) - job.from
     let around = Location { world: world.raw, x: f64(job.x) + 0.5, y: f64(job.y), z: f64(job.z) + 0.5 }
     for lamp in try lamps(ctx, world, around, 1) {

@@ -1,11 +1,10 @@
 /// A paper someone has picked up. It comes up in front of them, where they stand, and they put it down again with a click or by walking off.
 module held
 
-import calcite.{AbiError, Location, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, VIRTUAL_KIND_FAKE_ENTITY, VirtualObject, Vec3}
+import calcite.{AbiError, Location, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, VIRTUAL_KIND_FAKE_ENTITY, VirtualObject, Vec3, World}
 import calcite.attrs.{Owner, nbt, on, session, task}
 import calcite.kit.{Event, TaskOn, from_bytes, to_bytes}
 import papers.{LINES, MARKS, Page}
-import place.{WORLD}
 import std.math.{PI, cos, sin}
 import std.nbt.{Tag, parse_snbt}
 
@@ -118,7 +117,7 @@ pub fn hold(ctx: RegionCtx, p: Player, pages: List<Page>, now: i64, tilt: f64) !
     let item = with([("id", Tag.String("minecraft:paper")), ("count", Tag.Int(1)), ("components", with([("minecraft:item_model", Tag.String("nowhere:sheet"))]))])
     let ok(first) = parse_snbt(h.pages[0].copy()) else return
     for (kind, body) in [("item_display", with([("item", item), ("transformation", sheet), ("view_range", Tag.Float(1.0f32))])), ("text_display", with([("text", first), ("transformation", words), ("line_width", Tag.Int(1000)), ("background", Tag.Int(0)), ("alignment", Tag.String("left")), ("view_range", Tag.Float(1.0f32))]))] {
-        let made = try ctx.virtual_create(VIRTUAL_KIND_FAKE_ENTITY, to_bytes(with([("world", Tag.String(String(WORLD))), ("type", Tag.String("minecraft:{kind}")), ("pos", spot.copy()), ("rotation", turned.copy()), ("nbt", body.copy())])))
+        let made = try ctx.virtual_create(VIRTUAL_KIND_FAKE_ENTITY, to_bytes(with([("world", Tag.String(try ctx.world_name(World { raw: at.world }))), ("type", Tag.String("minecraft:{kind}")), ("pos", spot.copy()), ("rotation", turned.copy()), ("nbt", body.copy())])))
         try ctx.virtual_show(made, p)
         if kind == "item_display" {
             h.sheet = made.raw
