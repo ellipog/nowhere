@@ -589,7 +589,7 @@ fn skeleton() -> Thing {
     let f = t.facing("skeleton", 3.6, 0.4, 8.8)
     let c = t.crop("skeleton")
     let top = f.y_at(c.1)
-    t.turn("x", 1.2, (8.0, top, 16.2))
+    t.turn("x", -1.0, (8.0, top, 16.2))
     t.made((3.6, 0.4, 16.15), (12.4, top, 16.25), "folder", [("south", "skeleton", ALL)])
     for y in [0.5, top - 0.1] {
         t.rod((3.2, y, 16.3), (12.8, y, 16.3), 0.28, 8, "dark")

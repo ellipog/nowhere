@@ -348,7 +348,7 @@ fn rungs() -> Thing {
     t.solid((1.6, 31.2, 16.0), (14.4, 31.98, 28.4), "rust")
     t.soft((2.8, 30.7, 17.0), (13.2, 31.4, 27.4), 0.2, "green_steel", [])
     for x in [4.6, 11.4] {
-        t.round("x", (0.0, 30.8, 16.8), 0.4, x - 1.0, x + 1.0, 8, "dark")
+        t.round("x", (0.0, 30.8, 16.8), 0.4, x - 0.9, x + 0.9, 8, "dark")
     }
     // its handle, with a lock through it
     t.rod((7.0, 30.7, 25.4), (7.0, 29.8, 25.4), 0.2, 6, "chrome")

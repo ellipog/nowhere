@@ -6,6 +6,7 @@ import std.math.{PI, cos, sin}
 import dice.{dice}
 import furniture.{furniture_blocks, furniture_models, parted, rows_of, when_of, whole_of, wires}
 import level.{chance}
+import patches.{patches}
 import shapes.{box, cube, face, model, part, skirting, turned}
 
 /// A power socket on one side of a block of wall.
@@ -126,14 +127,20 @@ fn part_turned(from: (f64, f64, f64), to: (f64, f64, f64), turn: String, at: (f6
     return "\{\"from\": [{from.0}, {from.1}, {from.2}], \"to\": [{to.0}, {to.1}, {to.2}], \"rotation\": {turn}, \"faces\": \{{faces.join(", ")}\}\}"
 }
 
+/// So many pixels of a picture for something that sways: an eighth of a pixel off says so, see terrain.vsh.
+fn swaying(of: str, w: f64, h: f64, x: f64, y: f64) -> (f64, f64, f64, f64) {
+    let p = patches().find(|q| q.name == of) ?? panic("there's no picture of {of}")
+    let (u, v) = (f64(p.x) + (x * (f64(p.w) - w)).floor() + 0.125, f64(p.y) + (y * (f64(p.h) - h)).floor() + 0.125)
+    return (u, v, u + w, v + h)
+}
+
 /// Cables that hang out of the hole, one to three of them.
 fn cable(seed: i32) -> String {
-    // an eighth of a pixel off says that it sways, see terrain.vsh
-    let black = (1392.125, 1000.125, 1400.125, 1004.125)
     var d = dice(22, seed)
     var parts: List<String> = []
-    for _ in 0..1 + (seed + 1) % 3 {
+    for n in 0..1 + (seed + 1) % 3 {
         let thick = 0.12 + 0.07 * d.roll()
+        let sheath = ["dark", "white_plastic", "grey", "dark"][usize.wrap(i32.saturate(d.roll() * 4.0).min(3))]
         // the hole is over the west half
         var (x, y, z) = (1.6 + 4.8 * d.roll(), 29.0, 2.5 + 11.0 * d.roll())
         let (whole, bend) = (360.0 * d.roll(), 3.0 + 6.0 * d.roll())
@@ -142,11 +149,17 @@ fn cable(seed: i32) -> String {
         for i in 0..lengths {
             let long = if i == 0 { 12.0 } else { 2.0 + 2.6 * d.roll() }
             let lean = if i == 0 { 0.0 } else { bend * sin(f64(i) * 1.7 + 0.4) }
-            parts.push(box((x - thick, y - long, z - thick), (x + thick, y + 0.06, z + thick), black, "\{\"origin\": [{x}, {y}, {z}], \"x\": {lean}, \"y\": {whole}, \"z\": 0\}"))
+            parts.push(box((x - thick, y - long, z - thick), (x + thick, y + 0.06, z + thick), swaying(sheath, 4.0, (long * 9.0).floor(), d.roll(), d.roll()), "\{\"origin\": [{x}, {y}, {z}], \"x\": {lean}, \"y\": {whole}, \"z\": 0\}"))
             let (a, b) = (lean * PI / 180.0, whole * PI / 180.0)
             x -= long * sin(a) * sin(b)
             z -= long * sin(a) * cos(b)
             y -= long * cos(a)
+        }
+        // what's in it, where it was torn off
+        for (k, strand) in ["red", "brass", "yellow"].enumerate() {
+            let (long, t) = (0.5 + 0.9 * d.roll(), 0.045)
+            let way = "\{\"origin\": [{x}, {y}, {z}], \"x\": {14.0 + 24.0 * d.roll()}, \"y\": {120.0 * f64.nearest(k) + 40.0 * f64(n)}, \"z\": 0\}"
+            parts.push(box((x - t, y - long, z - t), (x + t, y + 0.1, z + t), swaying(strand, 2.0, 8.0, d.roll(), d.roll()), way))
         }
     }
     return model(parts)

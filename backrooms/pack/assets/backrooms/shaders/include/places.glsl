@@ -15,7 +15,7 @@ const vec4 CHROME = vec4(2960.0, 2116.0, 96.0, 96.0);
 const vec4 BRASS = vec4(1564.0, 3706.0, 72.0, 72.0);
 const vec4 NUMBER = vec4(2840.0, 2220.0, 60.0, 34.0);
 const vec4 XRAY = vec4(2356.0, 3588.0, 320.0, 173.0);
-const vec4 CLOCK = vec4(1677.0, 2692.0, 190.0, 190.0);
+const vec4 CLOCK = vec4(1665.0, 2692.0, 190.0, 190.0);
 
 bool within(vec2 texel, vec4 place) {
     return all(greaterThan(texel, place.xy - 2.0)) && all(lessThan(texel, place.xy + place.zw + 2.0));
