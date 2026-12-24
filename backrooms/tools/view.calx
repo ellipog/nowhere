@@ -32,13 +32,14 @@ import camcorder.{Camcorder}
 import gl.{Gl}
 import faces.{V, applied, shown, sides_of, split}
 import furnish.{furnish}
-import level.{D, FLOOR_Y, W, filled, make}
+import level.{FLOOR_Y, filled, make}
 import picks.{pick, seed_at}
-import pieces.{SIDE, chair_at, hole_at, piece_at, set_at}
+import pieces.{SIDE}
 import place.{enter}
 import programs.{programs}
 import shaders.{game, shader}
-import sheet.{LAYERS, Sheet, WITH_CHAIR, WITH_HOLE, lay}
+import sheet.{LAYERS, lay}
+import world.{World}
 
 const ACROSS: i32 = 1600
 const DOWN: i32 = 900
@@ -47,6 +48,8 @@ const REACH: i32 = 7
 /// The atlas, and where in it the game puts the biggest picture.
 const ATLAS: i32 = 4096
 const CORNER: i32 = 16
+/// How many pieces across to look for a thing in.
+const PIECES: i32 = 61
 /// How the game lays out the numbers a face is drawn from.
 const FACE: i32 = 2
 const SHAPE: i32 = 8
@@ -84,35 +87,6 @@ fn whole(v: f64) -> i32 {
     return i32.saturate((v + 0.5).floor())
 }
 
-struct World {
-    laid: Sheet
-}
-
-impl World {
-    /// Which of the sheet's states is at a place in the level, or none over and under it.
-    fn at(self, x: i32, y: i32, z: i32) -> usize {
-        let layer = y - FLOOR_Y + 1
-        if layer < 0 or layer >= LAYERS {
-            return 0
-        }
-        let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
-        let (column, row) = piece_at(px, pz)
-        let (sx, sz) = (column * SIDE + x - px * SIDE, row * SIDE + z - pz * SIDE)
-        let cell = self.laid.cells[set_at(px, pz) * usize.wrap(LAYERS * D * W) + usize.wrap((layer * D + sz) * W + sx)]
-        let (when, otherwise) = self.laid.palette.when[usize(cell)]
-        let there = (when != WITH_CHAIR or chair_at(x, z)) and (when != WITH_HOLE or hole_at(x, z))
-        return usize(if there { cell } else { otherwise })
-    }
-}
-
-impl World {
-    /// Whether one can see through a place at eye height.
-    fn free(self, x: f64, z: f64) -> bool {
-        let state = self.laid.palette.states[self.at(i32.saturate(x.floor()), FLOOR_Y + 1, i32.saturate(z.floor()))].copy()
-        return state == "minecraft:air" or state.starts_with("minecraft:light")
-    }
-}
-
 struct View {
     name: String
     x: f64
@@ -122,6 +96,19 @@ struct View {
     pitch: f64
 }
 
+/// The pieces in a square around the middle, each ring after the one inside it.
+fn out_to(i: i32) -> (i32, i32) {
+    var ring = 0
+    while (2 * ring + 1) * (2 * ring + 1) <= i {
+        ring += 1
+    }
+    if ring == 0 {
+        return (0, 0)
+    }
+    let (side, k) = ((i - (2 * ring - 1) * (2 * ring - 1)) / (2 * ring), (i - (2 * ring - 1) * (2 * ring - 1)) % (2 * ring))
+    return if side == 0 { (k - ring, -ring) } else if side == 1 { (ring, k - ring) } else if side == 2 { (ring - k, ring) } else { (-ring, ring - k) }
+}
+
 /// From in front of the first of each of these that one can see from a few steps away, as `name` or `name:2` for the next one.
 fn close_to(world: World, names: List<String>) -> List<View> {
     var out: List<View> = []
@@ -129,12 +116,16 @@ fn close_to(world: World, names: List<String>) -> List<View> {
     for given in names {
         let (name, skip) = if let (a, b) = given.split_once(":") { (a.copy(), i32.parse(b) ?? 1) } else { (given.copy(), 1) }
         var left = skip
-        for i in 0..240 * 240 * 3 {
-            let (x, y, z) = (i / 3 % 240, FLOOR_Y + i % 3, i / 720)
-            let state = world.laid.palette.states[world.at(x, y, z)].copy()
-            if left == 0 or not (state == "nowhere:{name}" or state.starts_with("nowhere:{name}[")) {
+        let looked_for = world.laid.palette.states.map(|s| s == "nowhere:{name}" or s.starts_with("nowhere:{name}["))
+        // the pieces from the middle of the level on
+        for i in 0..PIECES * PIECES * SIDE * SIDE * 3 {
+            let (px, pz) = out_to(i / (SIDE * SIDE * 3))
+            let (x, y, z) = (px * SIDE + i / 3 % SIDE, FLOOR_Y + i % 3, pz * SIDE + i / 3 / SIDE % SIDE)
+            let what = world.at(x, y, z)
+            if left == 0 or not looked_for[what] {
                 continue
             }
+            let state = world.laid.palette.states[what].copy()
             let faces = if state.contains("facing=north") { 180.0 } else if state.contains("facing=east") { 90.0 } else if state.contains("facing=west") { -90.0 } else { 0.0 }
             // what hangs is seen from the block in front of it
             for (off, far) in [(28.0, 2.6), (-28.0, 2.6), (35.0, 2.0), (-35.0, 2.0), (10.0, 1.7), (150.0, 2.4), (-150.0, 2.4)] {

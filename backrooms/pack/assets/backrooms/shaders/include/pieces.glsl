@@ -91,22 +91,26 @@ int kind_at(ivec2 cell) {
 
 const int FURNISHED[8] = int[8](0, 0, 0, 1, 1, 2, 2, 3);
 
-// Which set of furniture is in the piece a block is in, or 0 for none. Nobody put any among the tiles.
+// Which set of furniture is in the piece a block is in, or 0 for none. A ward has its own, and so have the tiles.
 int set_at(ivec2 cell) {
     ivec2 piece = (cell + SIDE * 2000000) / SIDE - 2000000;
     int set = FURNISHED[int(pick(piece, 61u) % 8u)];
-    return set > 0 && kind_at(piece * SIDE + SIDE / 2) == 3 ? 0 : set;
+    if (set == 0) {
+        return 0;
+    }
+    int area = kind_at(piece * SIDE + SIDE / 2);
+    return area == 3 ? (set < 3 ? 6 : 0) : area == 4 && set < 3 ? set + 3 : set;
 }
 
-// The sets of the piece a block is in and of any others that are up to 3 blocks from it. Each has the two bits that its place
-// out of three across and three down says, so what's in any of them finds its own.
+// The sets of the piece a block is in and of any others that are up to 3 blocks from it. Each has the three bits that its
+// place out of three across and three down says, so what's in any of them finds its own.
 int sets_around(ivec2 cell) {
     ivec2 first = (cell - 3 + SIDE * 2000000) / SIDE;
     ivec2 last = (cell + 3 + SIDE * 2000000) / SIDE;
     int all = 0;
     for (int z = first.y; z <= last.y; z++) {
         for (int x = first.x; x <= last.x; x++) {
-            all |= set_at((ivec2(x, z) - 2000000) * SIDE) << (x % 3 + z % 3 * 3) * 2;
+            all |= set_at((ivec2(x, z) - 2000000) * SIDE) << (x % 3 + z % 3 * 3) * 3;
         }
     }
     return all;
@@ -114,5 +118,5 @@ int sets_around(ivec2 cell) {
 
 int set_of(int sets, ivec2 cell) {
     ivec2 piece = (cell + SIDE * 2000000) / SIDE;
-    return sets >> (piece.x % 3 + piece.y % 3 * 3) * 2 & 3;
+    return sets >> (piece.x % 3 + piece.y % 3 * 3) * 3 & 7;
 }

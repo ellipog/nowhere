@@ -14,11 +14,12 @@
 #include <backrooms:glow.glsl>
 
 // Where the furniture's pictures are, the same as in tools/patches.calx: all below the last, what's below the third in the
-// left two thirds, and to the right first what shines and then what gives light.
+// left two thirds, and to the right first what's glossy and then what gives light. Some more that's glossy is at the bottom.
 const vec2 SHINY = vec2(2464.0, 2000.0);
 const float LIT = 2264.0;
 const float THINGS = 2432.0;
 const float MORE_THINGS = 2688.0;
+const vec2 SHINY_TOO = vec2(1648.0, 3584.0);
 
 // A lit lamp is the only thing whose red is all the way up, which is how the camcorder knows it.
 
@@ -124,8 +125,18 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     vec2 gy = vec2(dot(py, right), -py.y);
     float strip = floor(u);
     float plane = floor((abs(n.x) > 0.5 ? p.x + n.x * 3.0 : p.z + 31.0 + n.z * 3.0) + 0.5);
-    // Areas begin with a few strips of what they're made of here and there, and then all is
-    float when = over || under ? 0.45 + 0.1 * hash(vec2(lamp_of(cell)) + 77.0) : 0.25 + 0.5 * hash(vec2(strip, plane) + 77.0);
+    // Where an area begins, what it's made of comes out from under the paper and the carpet, which are torn there. `past` is how
+    // far beyond that edge it is, and under 0 on this side of it
+    float other = max(now.area.z, now.area.w);
+    float when = under ? 0.45 + 0.1 * hash(vec2(lamp_of(cell)) + 77.0) : 0.30 + 0.4 * hash(vec2(strip, plane) + 77.0);
+    if (other > 0.0 && other < 1.0 && (over || part == ivec2(0, 0))) {
+        vec2 at = over ? p.xz : vec2(u + plane * 3.7, p.y * 0.6);
+        vec3 rag = stain(atlas, corner, at / 5.0);
+        vec3 shred = stain(atlas, corner, at / 0.8);
+        when = over ? 0.5 + 0.75 * (rag.g - 0.5) + 0.05 * (shred.g - 0.5) : mix(0.5, when, 0.6) + 0.8 * (rag.r - 0.5) + 0.35 * (rag.b - 0.5) + 0.06 * (shred.g - 0.5);
+        when = clamp(when, 0.04, 0.96);
+    }
+    float past = other - when;
     bool tiled = now.area.z > when;
     bool ward = now.area.w > when;
 
@@ -152,6 +163,12 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
             look = papered(atlas, corner, u, p.y, gx, gy, plane, strip, left, now.area.y, n);
             shine = 0.02;
         }
+        if (other > 0.0) {
+            look.color *= past > 0.0 ? 1.0 - 0.6 * exp(-past * 28.0) : 1.0;
+            // glue that stayed on it, and the back of the paper where it tore
+            look.color = past > 0.0 ? mostly(look.color, vec3(0.80, 0.70, 0.46), exp(-past * 7.0) * 0.8) : mix(look.color, vec3(0.62, 0.57, 0.42), smoothstep(-0.030 - wide, -0.012, past));
+            look.gloss *= past > 0.0 ? 1.0 - exp(-past * 14.0) : 1.0;
+        }
         corner_dark *= 1.0 - 0.35 * exp(-max(p.y - 0.09, 0.0) * 26.0);
     } else if (part == ivec2(2, 0)) {
         // The floor
@@ -177,7 +194,8 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         } else if (ward) {
             look = vinyl(atlas, corner, p.xz, fx, fy, left);
         } else {
-            float deep = now.area.y > 0.0 ? depth_at(atlas, corner, p.xz, now.area.y) : -1.0;
+            float wet = max(now.area.y, 0.80 * now.area.z);
+            float deep = wet > 0.0 ? depth_at(atlas, corner, p.xz, wet) : -1.0;
             float pool = smoothstep(-0.004, 0.012, deep);
             vec2 wave = pool > 0.0 ? waves(p.xz, now.time) * (1.0 - smoothstep(0.02, 0.10, max(length(fx), length(fy)))) : vec2(0.0);
             // what's on the bottom of a puddle moves with the water
@@ -201,6 +219,10 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                 look.gloss = pool;
                 look.rough = 0.002;
             }
+        }
+        if (other > 0.0) {
+            // the carpet's cut edge, and the shade of it
+            look.color = past > 0.0 ? look.color * (1.0 - 0.65 * exp(-past * 22.0)) : mostly(look.color, vec3(0.50, 0.42, 0.30), smoothstep(-0.045, -0.008, past) * 0.8);
         }
         // what came down is still in the carpet
         float middle = length(inside - 0.5);
@@ -228,10 +250,27 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                 // the machines are on the same wires as the lamps. The signs have batteries
                 light *= mix(1.0, 0.94 + 0.06 * sin(now.time * 40.0 + one * 60.0), step(0.6, one)) * still_on(lamp_of(cell), now.dark, now.time);
             }
-        } else if (texel.x > SHINY.x && texel.y < LIT) {
+        } else if (within(texel, MIRROR)) {
+            // old glass: what's in front of it, less where the silver has gone, which is mostly at its edges
+            vec2 q = (texel - MIRROR.xy) / MIRROR.zw;
+            vec2 rim = min(q, 1.0 - q) * vec2(0.72, 1.0);
+            float gone = smoothstep(0.62, 0.80, stain(atlas, corner, q * 0.55 + one * 7.0).g * 0.8 + 0.55 * exp(-min(rim.x, rim.y) * 18.0));
+            float film = stain(atlas, corner, q * 0.21 + one * 3.0).r;
+            gleam = traced(atlas, corner, p + facing * 0.004, base, eye, reflect(way, facing), 0.004 + 0.02 * film, now).rgb * vec3(0.84, 0.91, 0.87) * (1.0 - 0.88 * gone) * (0.72 + 0.28 * film);
+            look.color = mix(vec3(0.030, 0.034, 0.030), vec3(0.050, 0.042, 0.028), gone);
+        } else if (texel.x > SHINY.x && texel.y < LIT || texel.y > SHINY_TOO.y && texel.x < SHINY_TOO.x) {
             gleam = mirrored(atlas, corner, p, base, reflect(way, facing), now) * (0.045 + 0.7 * edge) * min(lit * 1.6 + 0.1, 1.0);
+            if (within(texel, TUBE)) {
+                gleam += television((texel - TUBE.xy) / TUBE.zw, wide / TUBE.z, one, now);
+            }
         } else {
             gleam = light * edge * 0.10;
+            vec2 q = (texel - XRAY.xy) / XRAY.zw;
+            if (all(greaterThan(q, vec2(0.035, 0.10))) && all(lessThan(q, vec2(0.965, 0.895)))) {
+                // the light behind the films, a tube that has seen better days in some
+                float tube = q.x < 0.5 || one > 0.35 ? 1.0 : 0.10 + 0.5 * step(0.72, hash(vec2(floor(now.time * 11.0), one)));
+                light = mix(light * 0.5, vec3(1.22, 1.30, 1.30) * tube, still_on(lamp_of(cell), now.dark, now.time));
+            }
         }
     } else if (part == ivec2(0, 1) && p.y < 1.0) {
         // a tile that came down

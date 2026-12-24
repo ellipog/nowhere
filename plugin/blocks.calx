@@ -26,7 +26,7 @@ pub fn add(ctx: GlobalCtx, registry: u32, name: str, snbt: str) ! AbiError {
         },
     }
     if let err(e) = ctx.registry_register(registry, String(name), definition) {
-        try log(ctx, LOG_LEVEL_WARN, "The server didn't take {name}: {e.name()}")
+        try log(ctx, LOG_LEVEL_WARN, "The server didn't take {name} ({e.name()}): {try ctx.last_error()}")
         fail e
     }
 }

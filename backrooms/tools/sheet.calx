@@ -9,7 +9,7 @@ import models.{WAYS}
 pub struct Palette {
     pub states: List<String>
     /// When each is there, and the number of what's there otherwise.
-    pub when: List<(u8, u8)>
+    pub when: List<(u8, u16)>
 }
 
 const ALWAYS: u8 = 0
@@ -17,19 +17,20 @@ pub const WITH_CHAIR: u8 = 1
 pub const WITH_HOLE: u8 = 2
 
 impl Palette {
-    fn of(mut self, state: own String) -> u8 {
+    fn of(mut self, state: own String) -> u16 {
         return self.sometimes(state, ALWAYS, 0)
     }
 
-    fn sometimes(mut self, state: own String, when: u8, otherwise: u8) -> u8 {
+    fn sometimes(mut self, state: own String, when: u8, otherwise: u16) -> u16 {
         for (i, s) in self.states.enumerate() {
-            if s == state {
-                return u8.wrap(i)
+            // a chair that's always there isn't one that's there sometimes
+            if s == state and self.when[i] == (when, otherwise) {
+                return u16.wrap(i)
             }
         }
         self.states.push(state)
         self.when.push((when, otherwise))
-        return u8.wrap(self.states.len() - 1)
+        return u16.wrap(self.states.len() - 1)
     }
 }
 
@@ -45,7 +46,7 @@ fn lies(x: i32, z: i32) -> str {
 /// and west to east. And what each number stands for.
 pub struct Sheet {
     pub palette: Palette
-    pub cells: List<u8>
+    pub cells: List<u16>
 }
 
 pub fn lay(l: Level, sets: List<Furniture>) -> Sheet {

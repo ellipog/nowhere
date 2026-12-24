@@ -1,9 +1,11 @@
 // Runs commands on the test server and prints what they answer.
 //
 //   calx tools/rcon.calx "say hi" "list"
+//   calx tools/rcon.calx @checks.txt      each line of a file. It only prints the ones that failed
 
 import std.bytes.{put_u32_le, u32_le}
 import std.env.{args}
+import std.fs.{read_text}
 import std.net.{Conn, Event, Net}
 
 const PORT: u16 = 25997
@@ -69,6 +71,24 @@ fn main() ! String {
     let (id, _) = try rcon.answer()
     if id != 1 {
         fail String("wrong password")
+    }
+    for file in args() {
+        if not file.starts_with("@") {
+            continue
+        }
+        let ok(text) = read_text(file[1..].copy()) else fail "can't read {file[1..]}"
+        var (failed, all) = (0, 0)
+        for command in (text ?? "").lines() {
+            rcon.send(2, 2, command.copy())
+            let answer = (try rcon.answer()).1
+            all += 1
+            if not answer.contains("passed") {
+                failed += 1
+                println("> {command}\n{answer}")
+            }
+        }
+        println("{failed} of {all} failed")
+        return
     }
     for command in args() {
         rcon.send(2, 2, command.copy())

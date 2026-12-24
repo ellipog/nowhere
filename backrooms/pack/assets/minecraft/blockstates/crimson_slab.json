@@ -1,0 +1,5 @@
+{"multipart": [
+{"when": {"type": "bottom"}, "apply": [{"model": "backrooms:block/wheelchair_0_0"}, {"model": "backrooms:block/wheelchair_0_1"}, {"model": "backrooms:block/wheelchair_0_2"}, {"model": "backrooms:block/wheelchair_0_3"}]},
+{"when": {"type": "top"}, "apply": {"model": "minecraft:block/crimson_slab_top"}},
+{"when": {"type": "double"}, "apply": {"model": "minecraft:block/crimson_planks"}}
+]}

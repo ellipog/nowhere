@@ -1,0 +1,33 @@
+/// The level as it goes on in every direction, from the sheet it's made of.
+module world
+
+import level.{D, FLOOR_Y, W}
+import pieces.{SIDE, chair_at, hole_at, piece_at, set_at}
+import sheet.{LAYERS, Sheet, WITH_CHAIR, WITH_HOLE}
+
+pub struct World {
+    pub laid: Sheet
+}
+
+impl World {
+    /// Which of the sheet's states is at a place in the level, or none over and under it.
+    pub fn at(self, x: i32, y: i32, z: i32) -> usize {
+        let layer = y - FLOOR_Y + 1
+        if layer < 0 or layer >= LAYERS {
+            return 0
+        }
+        let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
+        let (column, row) = piece_at(px, pz)
+        let (sx, sz) = (column * SIDE + x - px * SIDE, row * SIDE + z - pz * SIDE)
+        let cell = self.laid.cells[set_at(px, pz) * usize.wrap(LAYERS * D * W) + usize.wrap((layer * D + sz) * W + sx)]
+        let (when, otherwise) = self.laid.palette.when[usize(cell)]
+        let there = (when != WITH_CHAIR or chair_at(x, z)) and (when != WITH_HOLE or hole_at(x, z))
+        return usize(if there { cell } else { otherwise })
+    }
+
+    /// Whether one can see through a place at eye height.
+    pub fn free(self, x: f64, z: f64) -> bool {
+        let state = self.laid.palette.states[self.at(i32.saturate(x.floor()), FLOOR_Y + 1, i32.saturate(z.floor()))].copy()
+        return state == "minecraft:air" or state.starts_with("minecraft:light")
+    }
+}

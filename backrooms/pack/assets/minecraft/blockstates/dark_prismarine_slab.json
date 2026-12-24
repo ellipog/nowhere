@@ -1,0 +1,5 @@
+{"multipart": [
+{"when": {"type": "bottom"}, "apply": [{"model": "backrooms:block/lounger_foot_0_0", "y": 90}, {"model": "backrooms:block/lounger_foot_0_1", "y": 90}, {"model": "backrooms:block/lounger_foot_0_2", "y": 90}]},
+{"when": {"type": "top"}, "apply": {"model": "minecraft:block/dark_prismarine_slab_top"}},
+{"when": {"type": "double"}, "apply": {"model": "minecraft:block/dark_prismarine"}}
+]}

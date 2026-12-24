@@ -4,8 +4,8 @@ module place
 import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, REGISTRY_BIOME, WORLDGEN_STAGE_BIOMES, WORLDGEN_STAGE_STRUCTURE_STARTS, WORLDGEN_STAGE_TERRAIN, WORLD_OPEN_STATE_FAILED, WORLD_OPEN_STATE_READY, World, WorldgenCtx}
 import calcite.attrs.{Owner, every, on, override, session}
 import calcite.kit.{Event, log, to_bytes}
-import level.{BOTTOM, D, LAYERS, LEVEL, STATES, W, WHEN, WITH_CHAIR, WITH_HOLE}
-import pieces.{SIDE, chair_at, hole_at, piece_at, set_at}
+import level.{BOTTOM, D, FURNITURE_FIRST, LAYERS, LEVEL, STATES, W, WHEN, WITH_CHAIR, WITH_HOLE}
+import pieces.{ACROSS, DOWN, SIDE, chair_at, hole_at, piece_at, set_at}
 import slips.{Landing, way_out}
 import std.nbt.{Tag}
 
@@ -67,15 +67,16 @@ pub fn generator(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! Abi
         states.push(try ctx.block_state_resolve(String(name)))
     }
     let loose = try ctx.block_state_resolve(String("nowhere:loose_wall[part=plain]"))
-    // where each column of the chunk is on the sheet, and where the sheet with its furniture starts
-    var columns: List<(i32, i32, i32, bool, bool)> = []
+    // where each column of the chunk is on the sheet
+    var columns: List<(i32, i32, bool, bool)> = []
     for z in stage.chunk_z * 16..stage.chunk_z * 16 + 16 {
         for x in stage.chunk_x * 16..stage.chunk_x * 16 + 16 {
             let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
             let (column, row) = piece_at(px, pz)
-            columns.push((x + (column - px) * SIDE, z + (row - pz) * SIDE, i32.wrap(u32.wrap(set_at(px, pz))) * LAYERS, chair_at(x, z), hole_at(x, z)))
+            columns.push((x + (column - px) * SIDE, z + (row - pz) * SIDE, chair_at(x, z), hole_at(x, z)))
         }
     }
+    let furniture = furniture_in(stage.chunk_x * 16, stage.chunk_z * 16)
     for sy in BOTTOM.floor_div(16)..(BOTTOM + LAYERS - 1).floor_div(16) + 1 {
         var section = try ctx.worldgen_section_read(sy)
         for y in 0..16 {
@@ -83,11 +84,16 @@ pub fn generator(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! Abi
             if layer < 0 or layer >= LAYERS {
                 continue
             }
-            for (i, (x, z, set, chair, hole)) in columns.enumerate() {
-                let cell = LEVEL[usize.wrap(((set + layer) * D + z) * W + x)]
+            for (i, (x, z, chair, hole)) in columns.enumerate() {
+                let cell = u16(LEVEL[usize.wrap((layer * D + z) * W + x)])
                 let (when, otherwise) = WHEN[usize(cell)]
                 let there = (when != WITH_CHAIR or chair) and (when != WITH_HOLE or hole)
                 section.states[usize.wrap(y) * 256 + i] = states[usize(if there { cell } else { otherwise })]
+            }
+        }
+        for (column, y, state) in furniture {
+            if y.floor_div(16) == sy {
+                section.states[usize.wrap(y.floor_mod(16)) * 256 + column] = states[state]
             }
         }
         // a wall to get out through
@@ -105,6 +111,30 @@ pub fn generator(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! Abi
         try ctx.worldgen_section_write(sy, section)
     }
     return []
+}
+
+/// The furniture in the chunk that begins here: which of its columns, how high up, and the state's number.
+fn furniture_in(x0: i32, z0: i32) -> List<(usize, i32, usize)> {
+    var out: List<(usize, i32, usize)> = []
+    for pz in z0.floor_div(SIDE)..(z0 + 15).floor_div(SIDE) + 1 {
+        for px in x0.floor_div(SIDE)..(x0 + 15).floor_div(SIDE) + 1 {
+            let set = set_at(px, pz)
+            if set == 0 {
+                continue
+            }
+            let (column, row) = piece_at(px, pz)
+            let piece = (set - 1) * usize.wrap(ACROSS * DOWN) + usize.wrap(row * ACROSS + column)
+            for k in FURNITURE_FIRST[piece]..FURNITURE_FIRST[piece + 1] {
+                let at = usize.wrap(W * D * LAYERS) + k * 3
+                let (a, b, c) = (i32(LEVEL[at]), i32(LEVEL[at + 1]), i32(LEVEL[at + 2]))
+                let (x, z) = (px * SIDE + (a & 31) - x0, pz * SIDE + (b & 31) - z0)
+                if x >= 0 and x < 16 and z >= 0 and z < 16 {
+                    out.push((usize.wrap(z * 16 + x), BOTTOM + (a >> 5), usize.wrap((b >> 5 << 8) | c)))
+                }
+            }
+        }
+    }
+    return out
 }
 
 fn filled(n: usize, value: u32) -> List<u32> {

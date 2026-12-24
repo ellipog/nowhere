@@ -29,7 +29,7 @@ const SEED: u64 = 1
 fn places() ! Error {
     var out = String("// Where some of the furniture's pictures are in the texture: left, top, width and height. Made by tools/build.calx.\n\n")
     for p in patches() {
-        if ["clock", "screen_on", "exit", "window", "brand"].contains(p.name) {
+        if ["clock", "screen_on", "exit", "window", "brand", "xray", "mirror", "tube"].contains(p.name) {
             out.push_str("const vec4 {p.name.to_upper_root()} = vec4({p.x}.0, {p.y}.0, {p.w}.0, {p.h}.0);\n")
         }
     }
@@ -121,8 +121,40 @@ fn plugin(l: Level, sets: List<Furniture>) ! Error {
         out.push_str("    \"{s}\",\n")
     }
     let when = laid.palette.when.map(|w| "({w.0}, {w.1})")
-    out.push_str("]\n\npub const WITH_CHAIR: u8 = {WITH_CHAIR}\npub const WITH_HOLE: u8 = {WITH_HOLE}\n\n/// When each of them is there, if that isn't always, and which is there otherwise.\npub const WHEN: [(u8, u8); {when.len()}] = [{when.join(", ")}]\n")
-    out.push_str("\n/// The sheet's blocks, first without furniture and then with each set of it: a layer at a time from the carpet up, north to south and west to east.\npub const LEVEL: [u8; {laid.cells.len()}] = embed(\"level.bin\")\n")
+    out.push_str("]\n\npub const WITH_CHAIR: u8 = {WITH_CHAIR}\npub const WITH_HOLE: u8 = {WITH_HOLE}\n\n/// When each of them is there, if that isn't always, and which is there otherwise.\npub const WHEN: [(u8, u16); {when.len()}] = [{when.join(", ")}]\n")
+    // the bare level, of which there's a byte for each block, and then what each set puts in each piece
+    let bare = usize.wrap(W * D * LAYERS)
+    var bytes: List<u8> = []
+    for c in laid.cells[..bare] {
+        assert(c < 256)
+        bytes.push(u8.wrap(c))
+    }
+    var firsts: List<String> = []
+    var many = 0
+    for set in 1usize..sets.len() + 1 {
+        for row in 0..DOWN {
+            for column in 0..ACROSS {
+                firsts.push("{many}")
+                for y in 0..LAYERS {
+                    for z in 0..SIDE {
+                        for x in 0..SIDE {
+                            let at = usize.wrap((y * D + row * SIDE + z) * W + column * SIDE + x)
+                            let there = laid.cells[set * bare + at]
+                            if there != laid.cells[at] {
+                                bytes.push(u8.wrap(x | (y << 5)))
+                                bytes.push(u8.wrap(z | (i32(there) >> 8 << 5)))
+                                bytes.push(u8.wrap(there))
+                                many += 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    firsts.push("{many}")
+    out.push_str("\n/// The bare level's blocks, a layer at a time from the carpet up, north to south and west to east. Then the furniture, set by set and piece by piece, three bytes for each block of it: five bits for how far east and three for which layer, five for how far south and three for the state's highest, and the rest of that.\npub const LEVEL: [u8; {bytes.len()}] = embed(\"level.bin\")\n")
+    out.push_str("\n/// The first of each piece's blocks of furniture, and one more for where the last ends.\npub const FURNITURE_FIRST: [usize; {firsts.len()}] = [{firsts.join(", ")}]\n")
     var ways: List<String> = []
     var first: List<String> = []
     var buzzing: List<String> = []
@@ -165,7 +197,7 @@ fn plugin(l: Level, sets: List<Furniture>) ! Error {
     out.push_str("\n/// What makes a sound: {NOISY.join(", ")}. Which it is, where in its piece, and which way it faces from north around by the east.\npub const NOISY: [(u8, i32, i32, i32, usize); {sounds.len()}] = [{sounds.join(", ")}]\n")
     out.push_str("\n/// The first of each piece's, set by set, and one more for where the last ends.\npub const NOISY_FIRST: [usize; {first.len()}] = [{first.join(", ")}]\n")
     try write_text("{ROOT}/../plugin/level.calx", out)
-    try write("{ROOT}/../plugin/level.bin", laid.cells)
+    try write("{ROOT}/../plugin/level.bin", bytes)
     // the plugin picks the pieces by the same rule
     try write_text("{ROOT}/../plugin/pieces.calx", (try read_text("{ROOT}/tools/pieces.calx")) ?? panic("pieces.calx is not text"))
 }

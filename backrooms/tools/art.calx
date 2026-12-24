@@ -30,16 +30,18 @@ const PLAN: (i32, i32) = (2480, 1776)
 /// The lamps that light each block, beside the plan.
 const LAMPS: (i32, i32) = (2864, 1776)
 /// What stands in each block, first without furniture and then with each set of it, and the boxes that's made of.
-const THINGS: (i32, i32) = (2560, 3112)
+const THINGS: (i32, i32) = (0, 3584)
 const AROUND: (i32, i32) = (2856, 0)
 /// How far shade goes, in blocks. solids.glsl has the same.
 const REACH: f64 = 1.6
-const BOXES: (i32, i32) = (2944, 3112)
-/// What shines near each block, with each set of furniture below the other, and then once more for two more of them.
+const BOXES: (i32, i32) = (2560, 3112)
+const BOXES_WIDE: i32 = 512
+/// What shines near each block, with each set of furniture below the other, and two more of them with each set beside the other.
 const GLOWS: (i32, i32) = (2960, 0)
+const MORE_GLOWS: (i32, i32) = (672, 3584)
 /// What shines by itself, as glow.glsl counts it: how far that goes, how strong it is, and how far in front of the middle of its
 /// block it's from.
-const GLOWING: [(str, f64, f64, f64); 4] = [("", 0.0, 0.0, 0.0), ("vending", 6.5, 1.4, 0.47), ("exit", 5.5, 0.5, 0.63), ("computer_on", 3.6, 0.35, 0.10)]
+const GLOWING: [(str, f64, f64, f64); 5] = [("", 0.0, 0.0, 0.0), ("vending", 6.5, 1.4, 0.47), ("exit", 5.5, 0.5, 0.63), ("computer_on", 3.6, 0.35, 0.10), ("films", 5.5, 0.9, 0.58)]
 const WALLS: i32 = 1024
 /// What the computers show: their letters, then what's there when, then all that's written.
 pub const SCREENS: (i32, i32) = (2560, 3328)
@@ -464,8 +466,8 @@ impl Atlas {
         for (i, s) in all.solids.enumerate() {
             for (k, v) in [[side_byte(s.low[0]), up_byte(s.low[1]), side_byte(s.low[2])], [side_byte(s.high[0]), up_byte(s.high[1]), side_byte(s.high[2])], s.color].enumerate() {
                 let at = i32.wrap(u32.wrap(i * 3 + k))
-                assert(at < 128 * D)
-                self.raw(BOXES.0 + at % 128, BOXES.1 + at / 128, v[0], v[1], v[2])
+                assert(at < BOXES_WIDE * D)
+                self.raw(BOXES.0 + at % BOXES_WIDE, BOXES.1 + at / BOXES_WIDE, v[0], v[1], v[2])
             }
         }
         // where in a piece there's something in any of them, for each of the ways it can be from a block
@@ -527,7 +529,10 @@ impl Atlas {
 
     /// The pictures of the furniture, and where it is.
     pub fn furnish(mut self, l: Level, sets: List<Furniture>) ! Error {
-        for (x, y, w, h) in [LIT_PART, SHINY_PART, PLAIN[0], PLAIN[1], PLAIN[2]] {
+        var areas = PLAIN.to_list()
+        areas.extend(SHINY_PART)
+        areas.push(LIT_PART)
+        for (x, y, w, h) in areas {
             for k in 0..w * h {
                 self.raw(x + k % w, y + k / w, 0, 0, 0)
             }
@@ -570,7 +575,8 @@ impl Atlas {
                             if far > reach + 0.7 or off_x * dx + off_z * dz < -0.75 or l.is_wall(x, z) or not sees(l, gx, gz, x, z) {
                                 continue
                             }
-                            near[usize.wrap(z * W + x)].push((strong / (far * far + 0.3), (i32.wrap(u32.wrap(kind)) << 10) | (i32.wrap(u32.wrap(face)) << 8) | ((t.x - x + 8) << 4) | (t.z - z + 8)))
+                            // the fourth kind is what's left of two bits, and signs.glsl knows that
+                            near[usize.wrap(z * W + x)].push((strong / (far * far + 0.3), (i32.wrap(u32.wrap(kind % 4)) << 10) | (i32.wrap(u32.wrap(face)) << 8) | ((t.x - x + 8) << 4) | (t.z - z + 8)))
                         }
                     }
                 }
@@ -586,8 +592,9 @@ impl Atlas {
             for i in 0usize..best.len().min(4) {
                 bits[i] = best[i].1
             }
-            for (half, (a, b)) in [(bits[0], bits[1]), (bits[2], bits[3])].enumerate() {
-                self.raw(GLOWS.0 + x, GLOWS.1 + (i32.wrap(u32.wrap(half)) * 3 + i32.wrap(u32.wrap(set))) * D + z, u8.wrap(a >> 4), u8.wrap(a << 4 | b >> 8), u8.wrap(b))
+            let n = i32.wrap(u32.wrap(set))
+            for ((a, b), (px, py)) in [((bits[0], bits[1]), (GLOWS.0, GLOWS.1 + n * D)), ((bits[2], bits[3]), (MORE_GLOWS.0 + n * W, MORE_GLOWS.1))] {
+                self.raw(px + x, py + z, u8.wrap(a >> 4), u8.wrap(a << 4 | b >> 8), u8.wrap(b))
             }
         }
         println("up to {most} things shine on one block")

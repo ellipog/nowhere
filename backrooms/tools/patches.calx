@@ -8,7 +8,7 @@ import std.math.{pow}
 
 /// The texture's size.
 pub const WIDE: usize = 3072
-pub const TALL: usize = 3584
+pub const TALL: usize = 3840
 
 type Rect = (f64, f64, f64, f64)
 
@@ -39,8 +39,8 @@ const DIR: str = "source/furniture"
 /// The free parts of the texture: left, top, width and height. What's in the first gives light and what's in the second
 /// shines. level.glsl has the same numbers.
 pub const LIT: (i32, i32, i32, i32) = (2464, 2264, 608, 424)
-pub const SHINY: (i32, i32, i32, i32) = (2464, 2000, 608, 264)
-pub const PLAIN: [(i32, i32, i32, i32); 3] = [(0, 2432, 2048, 256), (0, 2688, 2560, 896), (2560, 2688, 512, 424)]
+pub const SHINY: [(i32, i32, i32, i32); 2] = [(2464, 2000, 608, 264), (1248, 3584, 400, 256)]
+pub const PLAIN: [(i32, i32, i32, i32); 4] = [(0, 2432, 2048, 256), (0, 2688, 2560, 896), (2560, 2688, 512, 424), (1648, 3584, 1424, 256)]
 
 /// Name, width, height, file and crop.
 type Row = (str, i32, i32, str, Rect)
@@ -52,31 +52,35 @@ const GLOWING: [Row; 4] = [
     ("screen_on", 96, 65, "computer_on", (205.0, 122.0, 1042.0, 686.0)),
 ]
 
-const GLOSSY: [Row; 4] = [
+const GLOSSY: [Row; 8] = [
     ("screen", 220, 148, "computer", (205.0, 122.0, 1042.0, 686.0)),
     ("bottle", 180, 226, "bottle", (54.0, 102.0, 810.0, 1050.0)),
     ("chrome", 96, 96, "chrome", EVERY),
     ("extinguisher", 116, 232, "extinguisher", (109.0, 133.0, 647.0, 1212.0)),
+    ("ceramic", 104, 104, "ceramic", (60.0, 60.0, 960.0, 960.0)),
+    ("mirror", 90, 122, "ceramic", (60.0, 60.0, 720.0, 960.0)),
+    ("bag", 88, 160, "drip_bag", EVERY),
+    ("tube", 130, 100, "computer", (205.0, 122.0, 1042.0, 686.0)),
 ]
 
-const FRONTS: [Row; 26] = [
+const FRONTS: [Row; 38] = [
     ("drawers", 180, 365, "drawers", (77.0, 69.0, 679.0, 1290.0)),
-    ("cupboard", 368, 711, "cupboard", (59.0, 55.0, 697.0, 1289.0)),
-    ("door", 316, 730, "door", (111.0, 54.0, 645.0, 1289.0)),
-    ("vending", 340, 650, "vending", (80.0, 101.0, 677.0, 1241.0)),
+    ("cupboard", 300, 580, "cupboard", (59.0, 55.0, 697.0, 1289.0)),
+    ("door", 270, 624, "door", (111.0, 54.0, 645.0, 1289.0)),
+    ("vending", 300, 573, "vending", (80.0, 101.0, 677.0, 1241.0)),
     ("computer", 236, 176, "computer", (95.0, 23.0, 1152.0, 808.0)),
     ("pc", 240, 64, "pc", (73.0, 220.0, 1272.0, 536.0)),
     ("keys", 250, 80, "keys", (45.0, 169.0, 1299.0, 611.0)),
     ("phone", 150, 167, "phone", (199.0, 103.0, 918.0, 900.0)),
     ("panel", 340, 94, "panel", (54.0, 209.0, 1289.0, 548.0)),
-    ("copier", 340, 340, "copier", (53.0, 54.0, 971.0, 970.0)),
+    ("copier", 300, 300, "copier", (53.0, 54.0, 971.0, 970.0)),
     ("cooler", 172, 370, "cooler", (108.0, 101.0, 648.0, 1254.0)),
     ("pedestal", 140, 272, "pedestal", (75.0, 90.0, 681.0, 1265.0)),
     ("board", 336, 227, "board", (71.0, 43.0, 1177.0, 790.0)),
-    ("white", 440, 208, "white", (70.0, 90.0, 1275.0, 657.0)),
+    ("white", 400, 189, "white", (70.0, 90.0, 1275.0, 657.0)),
     ("clock", 190, 190, "clock", (53.0, 54.0, 971.0, 971.0)),
     ("sign", 180, 303, "sign", (77.0, 53.0, 755.0, 1196.0)),
-    ("fuse", 240, 329, "fuse", (42.0, 42.0, 822.0, 1111.0)),
+    ("fuse", 210, 288, "fuse", (42.0, 42.0, 822.0, 1111.0)),
     ("switch", 60, 100, "switch", (86.0, 71.0, 746.0, 1177.0)),
     ("binders", 280, 180, "binders", (0.0, 0.0, 1248.0, 800.0)),
     ("card", 264, 200, "card", (80.0, 61.0, 1072.0, 815.0)),
@@ -86,15 +90,27 @@ const FRONTS: [Row; 26] = [
     ("red", 40, 40, "extinguisher", (380.0, 920.0, 560.0, 1100.0)),
     ("wood", 200, 260, "door", (125.0, 70.0, 565.0, 640.0)),
     ("crumpled", 72, 72, "paper", (70.0, 770.0, 350.0, 1050.0)),
+    ("lockers", 250, 484, "lockers", (59.0, 55.0, 697.0, 1289.0)),
+    ("xray", 320, 173, "xray", (118.0, 79.0, 1226.0, 678.0)),
+    ("eye_chart", 150, 245, "eye_chart", (85.0, 84.0, 748.0, 1165.0)),
+    ("no_diving", 230, 159, "no_diving", (83.0, 44.0, 1165.0, 790.0)),
+    ("bedside", 192, 256, "bedside", EVERY),
+    ("bedhead", 320, 94, "bedhead", EVERY),
+    ("skeleton", 180, 265, "skeleton", EVERY),
+    ("clipboard", 90, 125, "clipboard", EVERY),
+    ("tv", 216, 180, "tv", EVERY),
+    ("drain", 100, 100, "drain", EVERY),
+    ("wash", 112, 160, "wash", EVERY),
+    ("depth", 80, 80, "depth", EVERY),
 ]
 
 /// Plain ones, and whose colour they have.
-const STUFF: [(Row, (str, Rect)); 20] = [
+const STUFF: [(Row, (str, Rect)); 29] = [
     (("pale_card", 200, 152, "card", (80.0, 61.0, 1072.0, 815.0)), ("folder", (0.0, 0.0, 1024.0, 1024.0))),
     (("pale_top", 180, 180, "card_top", (69.0, 61.0, 957.0, 966.0)), ("folder", (0.0, 0.0, 1024.0, 1024.0))),
     (("pale_kraft", 110, 96, "card", (640.0, 380.0, 1040.0, 780.0)), ("folder", (0.0, 0.0, 1024.0, 1024.0))),
     (("upright", 15, 600, "steel", (100.0, 100.0, 120.0, 900.0)), ("exit", (240.0, 135.0, 1100.0, 160.0))),
-    (("laminate", 320, 320, "laminate", EVERY), ("", EVERY)),
+    (("laminate", 280, 280, "laminate", EVERY), ("", EVERY)),
     (("fabric", 256, 256, "fabric", EVERY), ("", EVERY)),
     (("seat", 200, 200, "seat", EVERY), ("", EVERY)),
     (("steel", 200, 200, "steel", EVERY), ("drawers", (110.0, 400.0, 270.0, 640.0))),
@@ -110,40 +126,81 @@ const STUFF: [(Row, (str, Rect)); 20] = [
     (("pot", 110, 110, "pot", EVERY), ("", EVERY)),
     (("leaf", 110, 110, "leaf", EVERY), ("", EVERY)),
     (("folder", 128, 128, "folder", EVERY), ("", EVERY)),
+    (("curtain", 256, 256, "curtain", EVERY), ("", EVERY)),
+    (("blanket", 256, 256, "blanket", EVERY), ("", EVERY)),
+    (("linen", 200, 200, "curtain", EVERY), ("ceramic", (100.0, 100.0, 900.0, 900.0))),
+    (("mesh", 200, 80, "blanket", (0.0, 540.0, 1000.0, 940.0)), ("ceramic", (100.0, 100.0, 900.0, 900.0))),
+    (("mint", 160, 160, "steel", EVERY), ("lockers", (180.0, 300.0, 330.0, 900.0))),
+    (("towel", 200, 200, "towel", EVERY), ("", EVERY)),
+    (("planks", 256, 200, "planks", EVERY), ("", EVERY)),
+    (("vinyl", 128, 128, "vinyl", (20.0, 40.0, 1000.0, 1000.0)), ("", EVERY)),
+    (("aqua", 64, 64, "beige", EVERY), ("towel", (30.0, 30.0, 220.0, 990.0))),
 ]
+
+/// The glass in the photograph of the television, in its pixels.
+pub const TV_GLASS: Rect = (18.0, 14.0, 150.0, 120.0)
+
+/// What's as green as what's behind the others, and has nothing behind it.
+const GREENISH: [str; 3] = ["leaf", "curtain", "mint"]
 
 /// Where each picture is.
 pub fn patches() -> List<Patch> {
     var out: List<Patch> = []
     pack(mut out, [LIT], GLOWING.to_list().map(|r| (r, ("", EVERY))))
-    pack(mut out, [SHINY], GLOSSY.to_list().map(|r| (r, ("", EVERY))))
+    pack(mut out, SHINY.to_list(), GLOSSY.to_list().map(|r| (r, ("", EVERY))))
     var rest = FRONTS.to_list().map(|r| (r, ("", EVERY)))
     rest.extend(STUFF.to_list())
     pack(mut out, PLAIN.to_list(), rest)
     return out
 }
 
-fn pack(out: mut List<Patch>, areas: List<(i32, i32, i32, i32)>, rows: List<(Row, (str, Rect))>) {
+type Free = (i32, i32, i32, i32)
+
+fn holds(a: Free, b: Free) -> bool {
+    return a.0 <= b.0 and a.1 <= b.1 and a.0 + a.2 >= b.0 + b.2 and a.1 + a.3 >= b.1 + b.3
+}
+
+fn pack(out: mut List<Patch>, areas: List<Free>, rows: List<(Row, (str, Rect))>) {
     var list = rows.copy()
-    list.sort_by_key(|r| -r.0.2)
-    // each goes in the lowest free rectangle it fits, and leaves one beside it and one under it, the bigger of them as big as can be
+    list.sort_by_key(|r| -r.0.1.max(r.0.2) * 10000 - r.0.1.min(r.0.2))
+    // every rectangle there still is, as big as each can be, so they overlap. A picture goes where the least is left of one side
     var free = areas.copy()
     for ((name, w, h, file, crop), like) in list {
         let (wide, high) = (w + 2 * ROUND, h + 2 * ROUND)
-        var best = (99999, 0usize)
+        var best = (99999, 99999, 0usize)
         for (k, r) in free.enumerate() {
-            if r.2 >= wide and r.3 >= high and r.3 < best.0 {
-                best = (r.3, k)
+            let (a, b) = ((r.2 - wide).min(r.3 - high), (r.2 - wide).max(r.3 - high))
+            if a >= 0 and (a < best.0 or (a == best.0 and b < best.1)) {
+                best = (a, b, k)
             }
         }
-        let at = if best.0 < 99999 { best.1 } else { panic("no room for {name}") }
-        let (x, y, across, down) = free.remove(at)
+        let (x, y, _, _) = if best.0 < 99999 { free[best.2] } else { panic("no room for {name}") }
         out.push(Patch { name: name, x: x + ROUND, y: y + ROUND, w: w, h: h, crop: if crop.2 > 0.0 { crop } else { (0.0, 0.0, f64(w), f64(h)) }, photo: Photo { file: file, crop: crop, like: like } })
-        let under = (down - high) * across > (across - wide) * down
-        free.insert(at, (x, y + high, if under { across } else { wide }, down - high))
-        free.insert(at + 1, (x + wide, y, across - wide, if under { high } else { down }))
+        var left: List<Free> = []
+        for r in free {
+            if x >= r.0 + r.2 or x + wide <= r.0 or y >= r.1 + r.3 or y + high <= r.1 {
+                left.push(r)
+                continue
+            }
+            for p in [(r.0, r.1, x - r.0, r.3), (x + wide, r.1, r.0 + r.2 - x - wide, r.3), (r.0, r.1, r.2, y - r.1), (r.0, y + high, r.2, r.1 + r.3 - y - high)] {
+                if p.2 > 2 * ROUND and p.3 > 2 * ROUND {
+                    left.push(p)
+                }
+            }
+        }
+        free = []
+        for (i, a) in left.enumerate() {
+            var within = false
+            for (k, b) in left.enumerate() {
+                within = within or (i != k and holds(b, a) and (a != b or k < i))
+            }
+            if not within {
+                free.push(a)
+            }
+        }
     }
 }
+
 
 // ---- developing them
 
@@ -286,7 +343,7 @@ pub fn develop(p: Patch) -> List<Color> ! Error {
             for sy in usize.wrap(i32.saturate(b))..usize.wrap(i32.saturate((b + dy).ceil())).min(f.h) {
                 for sx in usize.wrap(i32.saturate(a))..usize.wrap(i32.saturate((a + dx).ceil())).min(f.w) {
                     let at = (sy * f.w + sx) * 3
-                    if is_green(f.px, at) and p.name != "leaf" {
+                    if is_green(f.px, at) and not GREENISH.any(|g| g == p.name) {
                         continue
                     }
                     // as much as this pixel is in the way

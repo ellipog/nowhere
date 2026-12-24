@@ -650,3 +650,32 @@ vec3 screen(sampler2D atlas, ivec2 corner, Glass g, Now now) {
     }
     return light * round_;
 }
+
+// What a television shows: nothing, snow, or the card stations had up at night. `wide` is how much of its width a pixel has.
+vec3 television(vec2 q, float wide, float one, Now now) {
+    float kind = fract(one * 53.0);
+    bool out_ = now.dark > 0.5;
+    if (kind < 0.40 && !out_) {
+        return vec3(0.0);
+    }
+    float white = snow(q, now.time);
+    vec3 shows = vec3(0.62, 0.72, 0.86) * white;
+    if (kind > 0.78 && !out_) {
+        // bars of colour with a grey one under them, that roll now and then
+        float slot = floor(now.time * 0.31);
+        float roll = hash(vec2(slot, one)) > 0.8 ? fract(now.time * 0.9) : 0.0;
+        vec2 at = vec2(q.x + 0.004 * sin(q.y * 90.0 + now.time * 30.0) * step(0.001, roll), fract(q.y + roll));
+        int bar = 7 - int(clamp(at.x, 0.0, 0.999) * 7.0);
+        vec3 color = vec3(float(bar & 2) / 2.0, float(bar & 4) / 4.0, float(bar & 1));
+        color = at.y > 0.74 ? vec3(floor(at.x * 6.0) / 5.0) : color * 0.75;
+        shows = mix(to_linear(color * 0.9), shows, 0.10);
+    } else {
+        // something in it that's nearly a picture
+        float band = smoothstep(0.10, 0.0, abs(fract(q.y - now.time * 0.13) - 0.5));
+        shows *= 0.55 + 0.45 * band + 0.25 * sin(q.y * 7.0 + now.time * 0.7);
+    }
+    // its lines, and its corners
+    shows *= mix(0.72 + 0.28 * sin(q.y * 628.0), 0.80, smoothstep(0.002, 0.006, wide));
+    vec2 rim = smoothstep(0.0, 0.06, min(q, 1.0 - q));
+    return shows * rim.x * rim.y * (0.94 + 0.06 * sin(now.time * 50.0));
+}

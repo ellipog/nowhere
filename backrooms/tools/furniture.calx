@@ -30,13 +30,23 @@ fn foot(all: bool) -> List<String> {
 const FACINGS: [(str, i32); 4] = [("north", 180), ("east", 270), ("south", 0), ("west", 90)]
 
 /// As big as a block: leaves a tree would lose, or that are on their way to that.
-const BIG: [str; 10] = ["cabinet", "cupboard", "cupboard_top", "shelf", "shelf_top", "boxes", "copier", "cooler", "vending", "vending_top"]
-const LEAVES: [str; 6] = ["cherry", "pale_oak", "mangrove", "flowering_azalea", "azalea", "dark_oak"]
-/// On walls: caps of mushrooms with pores on top. The brown ones first, then the red.
-const HUNG: [str; 10] = ["door", "door_top", "clock", "exit", "board", "white_left", "white_right", "extinguisher", "fuse_box", "switch"]
+const BIG: [str; 14] = ["cabinet", "cupboard", "cupboard_top", "shelf", "shelf_top", "boxes", "copier", "cooler", "vending", "vending_top", "bedside", "trolley", "pool_locker", "pool_locker_top"]
+const LEAVES: [str; 8] = ["cherry", "pale_oak", "mangrove", "flowering_azalea", "azalea", "dark_oak", "oak", "spruce"]
+/// On walls: caps of mushrooms. The brown ones with pores on top first, then the red, and then those with skin there.
+const HUNG: [str; 23] = ["door", "door_top", "clock", "exit", "board", "white_left", "white_right", "extinguisher", "fuse_box", "switch", "sink", "mirror", "films", "eye_chart", "skeleton", "wash", "bedhead", "tv", "shower", "no_diving", "depth", "life_ring", "hooks"]
+/// Those of them that are down where the skirting is.
+const LOW: [str; 4] = ["door", "extinguisher", "sink", "depth"]
+/// Half as high as a block: the lower slabs of all sorts of things. A bench has the two after these.
+const SLABBED: [str; 5] = ["bed", "bed_foot", "wheelchair", "lounger", "lounger_foot"]
+const SLABS: [str; 22] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak", "bamboo", "crimson", "warped", "andesite", "diorite", "granite", "tuff", "polished_andesite", "polished_diorite", "polished_granite", "dark_prismarine", "cobblestone", "mossy_cobblestone"]
+/// The first of those are wood.
+const WOODEN: usize = 12
 /// Without a shape: tripwire that's cut and under power. On a desk it's also attached.
 const ON_DESK: [str; 2] = ["papers", "phone"]
-const ON_FLOOR: [str; 6] = ["bin", "litter", "more_litter", "wet_floor", "bucket", "plant"]
+const ON_FLOOR: [str; 12] = ["bin", "litter", "more_litter", "wet_floor", "bucket", "plant", "gauze", "slippers", "fallen_towel", "ball", "duck", "drain"]
+/// What goes from west to east, or from north to south, and how far the game turns it.
+const ALONG: [(str, i32); 2] = [("x", 0), ("z", 90)]
+const CURTAINS: [str; 2] = ["curtain", "curtain_top"]
 
 fn leaves(kind: usize) -> [String; 4] {
     return [0usize, 1, 2, 3].map(|i| "minecraft:{LEAVES[(kind * 4 + i) / 7]}_leaves[distance={(kind * 4 + i) % 7 + 1},persistent=false,waterlogged=false]")
@@ -44,8 +54,12 @@ fn leaves(kind: usize) -> [String; 4] {
 
 fn cap_of(kind: usize, facing: usize) -> String {
     let n = kind * 4 + facing
-    let color = if n < 32 { "brown" } else { "red" }
-    return "minecraft:{color}_mushroom_block[up=false,{combo(n % 32)}]"
+    let color = if n / 32 % 2 == 0 { "brown" } else { "red" }
+    return "minecraft:{color}_mushroom_block[up={n >= 64},{combo(n % 32)}]"
+}
+
+fn slab_of(n: usize) -> String {
+    return "minecraft:{SLABS[n]}_slab[type=bottom,waterlogged=false]"
 }
 
 /// One of the 32 ways to have pores on five sides.
@@ -71,6 +85,11 @@ pub fn wires() -> List<(bool, usize, String, i32)> {
     for (i, name) in ON_FLOOR.enumerate() {
         out.push((false, i, String(name), 0))
     }
+    for (i, name) in CURTAINS.enumerate() {
+        for (k, (_, turn)) in ALONG.enumerate() {
+            out.push((true, 12 + i * 2 + k, String(name), turn))
+        }
+    }
     return out
 }
 
@@ -81,6 +100,15 @@ fn by_facing(shown: [String; 4]) -> String {
         all.push("\{when:\{facing:\"{FACINGS[i].0}\"\},shown:\"{state}\"\}")
     }
     return "states:[{all.join(",")}]"
+}
+
+/// The same for the two ways something can go.
+fn by_way(shown: [String; 2]) -> String {
+    var all: List<String> = []
+    for (i, state) in shown.enumerate() {
+        all.push("\{when:\{along:\"{ALONG[i].0}\"\},shown:\"{state}\"\}")
+    }
+    return "properties:\{along:[\"x\",\"z\"]\},states:[{all.join(",")}]"
 }
 
 fn caps(kind: usize) -> [String; 4] {
@@ -137,6 +165,17 @@ pub fn furniture_blocks() -> List<(String, String)> {
     for (i, name) in ON_FLOOR.enumerate() {
         out.push((String(name), "\{{wire},{on_floor},shown:\"{wire_of(false, i)}\"\}"))
     }
+    for (i, name) in CURTAINS.enumerate() {
+        out.push((String(name), "\{{wire},{on_desk},{by_way([0usize, 1].map(|k| wire_of(true, 12 + i * 2 + k)))}\}"))
+    }
+    for (kind, name) in SLABBED.enumerate() {
+        // the server only takes a block that breaks as slowly as the one it's shown as
+        let hard = if kind * 4 < WOODEN { "2.0f" } else { "1.5f" }
+        out.push((String(name), "\{{stands},hardness:{hard},{square("8.0")},{facing},{by_facing([0usize, 1, 2, 3].map(|i| slab_of(kind * 4 + i)))}\}"))
+    }
+    out.push((String("bench"), "\{{stands},hardness:2.0f,{square("8.0")},{by_way([0usize, 1].map(|k| slab_of(SLABBED.len() * 4 + k)))}\}"))
+    let thin = "collision:[[6.5d,0.0d,6.5d,9.5d,16.0d,9.5d]],outline:[[6.5d,0.0d,6.5d,9.5d,16.0d,9.5d]]"
+    out.push((String("drip_stand"), "\{{stands},hardness:5.0f,{thin},shown:\"minecraft:iron_chain[axis=y,waterlogged=false]\"\}"))
     return out
 }
 
@@ -203,16 +242,21 @@ pub fn furniture_models(models: str, states: str) ! Error {
         var parts: List<String> = []
         if layer > 0 {
             // only what's on it
-        } else if name == "desk" or name == "booth" or name == "table" {
+        } else if name == "desk" or name == "booth" or name == "table" or name == "bench" or SLABBED.contains(name) {
             parts.push(carpet.copy())
-        } else if name == "door" or name == "extinguisher" {
-            // the only ones that are down where the skirting is
+        } else if LOW.contains(name) {
             parts.extend(foot(name != "door"))
         } else if HUNG.contains(name) {
             parts.push(cube(0.0, 0.0))
         }
+        var over = 0.0
         for c in build(seed).finished() {
+            over = over.max(c.over())
             parts.push(c.json())
+        }
+        if over > 0.0 {
+            // the game would say no to it
+            println("{name} {seed} (layer {layer}) goes {over:.2} too far for a model")
         }
         made[i] = if parts.len() == 0 { String(EMPTY) } else { model(parts) }
     }
@@ -233,7 +277,7 @@ pub fn furniture_models(models: str, states: str) ! Error {
         }
     }
     // what's two blocks high is drawn by the lower one
-    for name in ["shelf_top", "vending_top", "panel_top", "post_top"] {
+    for name in ["shelf_top", "vending_top", "panel_top", "post_top", "pool_locker_top"] {
         try write_text("{models}/{name}.json", String(EMPTY))
     }
     try write_text("{models}/door_top.json", model([cube(0.0, 0.0)]))
@@ -260,6 +304,17 @@ pub fn furniture_models(models: str, states: str) ! Error {
         }
     }
     try write_text("{states}/end_portal_frame.json", parted(frames))
+    for (n, of) in SLABS.enumerate() {
+        let bottom = "\{\"type\": \"bottom\"\}"
+        var rows = if n / 4 < SLABBED.len() { rows_of(String(SLABBED[n / 4]), bottom, FACINGS[n % 4].1) } else { rows_of(String("bench"), bottom, ALONG[n % 4].1) }
+        rows.push("\{\"when\": \{\"type\": \"top\"\}, \"apply\": {one("minecraft:block/{of}_slab_top", 0)}\}")
+        rows.push("\{\"when\": \{\"type\": \"double\"\}, \"apply\": {one("minecraft:block/{of}{if n < WOODEN { "_planks" } else { "" }}", 0)}\}")
+        try write_text("{states}/{of}_slab.json", parted(rows))
+    }
+    var chains = rows_of(String("drip_stand"), "\{\"axis\": \"y\"\}", 0)
+    chains.push("\{\"when\": \{\"axis\": \"x\"\}, \"apply\": \{\"model\": \"minecraft:block/iron_chain\", \"x\": 90, \"y\": 90\}\}")
+    chains.push("\{\"when\": \{\"axis\": \"z\"\}, \"apply\": \{\"model\": \"minecraft:block/iron_chain\", \"x\": 90\}\}")
+    try write_text("{states}/iron_chain.json", parted(chains))
     var pistons: List<String> = ["\"extended=true,facing=up\": {whole_of("table", 0)}"]
     for (facing, tilt, turn) in [("down", 90, 0), ("up", 270, 0), ("north", 0, 0), ("south", 0, 180), ("west", 0, 270), ("east", 0, 90)] {
         let lean = if tilt == 0 { String() } else { ", \"x\": {tilt}" }
@@ -304,11 +359,12 @@ pub fn furniture_models(models: str, states: str) ! Error {
     }
     for (c, color) in ["brown", "red"].enumerate() {
         var rows: List<String> = []
-        // those that aren't ours: with skin on top, or past the last of ours
-        var others: List<String> = ["\{\"up\": \"true\"\}"]
-        for n in 0usize..32 {
-            let all = c * 32 + n
-            let when = "\"up\": \"false\", \"down\": \"{n & 16 != 0}\", \"north\": \"{n & 1 != 0}\", \"east\": \"{n & 2 != 0}\", \"south\": \"{n & 4 != 0}\", \"west\": \"{n & 8 != 0}\""
+        // those that aren't ours, past the last of them
+        var others: List<String> = []
+        for k in 0usize..64 {
+            let (up, n) = (k / 32, k % 32)
+            let all = up * 64 + c * 32 + n
+            let when = "\"up\": \"{up == 1}\", \"down\": \"{n & 16 != 0}\", \"north\": \"{n & 1 != 0}\", \"east\": \"{n & 2 != 0}\", \"south\": \"{n & 4 != 0}\", \"west\": \"{n & 8 != 0}\""
             if all / 4 < HUNG.len() {
                 rows.extend(rows_of(String(HUNG[all / 4]), "\{{when}\}", FACINGS[all % 4].1))
             } else {

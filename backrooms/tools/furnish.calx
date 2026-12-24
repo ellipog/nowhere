@@ -4,7 +4,7 @@ module furnish
 
 import std.random.{Random}
 import level.{D, HEAD, Kind, Level, OPEN, W, WALL, between, filled, style}
-import pieces.{ACROSS, DOWN, SETS, SIDE}
+import pieces.{ACROSS, DOWN, SETS, SIDE, WARD_SET}
 
 /// A block in a set: where on the sheet, how far over the carpet, and what.
 pub struct Thing {
@@ -32,10 +32,26 @@ enum Use {
     Utility
     /// Next to nothing.
     Sparse
+    // ---- in a ward
+    Beds
+    Doctor
+    /// Where beds and chairs with wheels wait for someone.
+    Passage
+    // ---- among the tiles
+    Changing
+    Pool
 }
 
 fn use_of(column: i32, row: i32, set: usize) -> Use {
     let how = style(column, row)
+    if set >= WARD_SET - 1 {
+        return match how.kind {
+            Kind.Rooms | Kind.Dense => [Use.Beds, Use.Doctor, Use.Changing][set + 1 - WARD_SET],
+            Kind.Hall | Kind.Pillars(_) => [Use.Beds, Use.Beds, Use.Pool][set + 1 - WARD_SET],
+            Kind.Corridor(_, _) => [Use.Passage, Use.Passage, Use.Pool][set + 1 - WARD_SET],
+            Kind.First => Use.Sparse,
+        }
+    }
     if how.out > 0.9 {
         return [Use.Utility, Use.Storage, Use.Sparse][set]
     }
@@ -86,6 +102,20 @@ impl Spot {
     /// The other way around.
     fn back(self) -> String {
         return "[facing={FACES[(self.face + 2) % 4]}]"
+    }
+
+    /// To the right along the wall.
+    fn right(self) -> String {
+        return "[facing={FACES[(self.face + 3) % 4]}]"
+    }
+
+    /// For what goes away from the wall, and for what goes along it.
+    fn way_out(self) -> String {
+        return "[along={if self.face % 2 == 0 { "z" } else { "x" }}]"
+    }
+
+    fn way_along(self) -> String {
+        return "[along={if self.face % 2 == 0 { "x" } else { "z" }}]"
     }
 }
 
@@ -596,6 +626,168 @@ impl Room {
         }
     }
 
+    // ---- in a ward
+
+    fn curtain(mut self, at: (i32, i32), way: String) {
+        if self.free(at.0, at.1) {
+            self.stand(at, "curtain{way}", false)
+            self.put(at, 2, "curtain_top{way}")
+        }
+    }
+
+    /// A bed with its head at a wall, and what's over it.
+    fn bed(mut self, r: mut Random, s: Spot, right: i32) {
+        self.stand(s.at(right, 0), "bed{s.facing()}", true)
+        self.stand(s.at(right, 1), "bed_foot{s.facing()}", true)
+        if self.bare(s, right, 1) and r.chance(0.85) {
+            self.hang(s, right, 1, "bedhead")
+        }
+    }
+
+    /// Beds next to each other along a wall, each with a cabinet and maybe a curtain between it and the next.
+    fn beds(mut self, r: mut Random, most: i32) {
+        for n in [most, most - 1, 2, 1] {
+            let s = self.row(mut r, n * 3, 3) else continue
+            for i in 0..n {
+                let x = i * 3
+                if r.chance(0.08) {
+                    // one that's gone
+                    continue
+                }
+                self.bed(mut r, s, x)
+                if r.chance(0.8) {
+                    self.stand(s.at(x + 1, 0), "bedside{s.facing()}", true)
+                }
+                let what = r.float()
+                if what < 0.42 {
+                    self.stand(s.at(x + 1, 1), String("drip_stand"), false)
+                } else if what < 0.58 {
+                    self.stand(s.at(x + 1, 1), "chair{if r.chance(0.7) { s.facing() } else { any_facing(mut r) }}", false)
+                } else if what < 0.72 {
+                    self.stand(s.at(x + 1, 1), String("slippers"), false)
+                }
+                if r.chance(0.6) {
+                    for k in 0..3 {
+                        self.curtain(s.at(x + 2, k), s.way_out())
+                    }
+                    if r.chance(0.4) {
+                        // and across the end of it
+                        for k in 0..2 {
+                            self.curtain(s.at(x + k, 3), s.way_along())
+                        }
+                    }
+                }
+            }
+            return
+        }
+    }
+
+    /// A bed on its way to somewhere, along a wall.
+    fn stretcher(mut self, r: mut Random) {
+        let s = self.row(mut r, 2, 1) else return
+        self.stand(s.at(0, 0), "bed{s.right()}", true)
+        self.stand(s.at(1, 0), "bed_foot{s.right()}", true)
+        let (x, z) = s.at(2, 0)
+        if self.free(x, z) and r.chance(0.6) {
+            self.stand((x, z), String("drip_stand"), false)
+        }
+    }
+
+    /// Something with wheels, left wherever it was let go of.
+    fn wheeled(mut self, r: mut Random, name: str, solid: bool) {
+        if let s = self.space(mut r, 1, 1) {
+            self.stand(s.at(0, 0), "{name}{any_facing(mut r)}", solid)
+        }
+    }
+
+    /// A basin with its mirror, and a notice next to that.
+    fn basin(mut self, r: mut Random, notice: str) {
+        for s in self.places(mut r, 1, 0, true) {
+            if not self.bare(s, 0, 1) {
+                continue
+            }
+            self.hang(s, 0, 0, "sink")
+            self.hang(s, 0, 1, "mirror")
+            let (x, z) = s.at(0, 0)
+            self.leave(x, z)
+            for right in [1, -1] {
+                if notice != "" and self.bare(s, right, 1) {
+                    self.hang(s, right, 1, notice)
+                    break
+                }
+            }
+            return
+        }
+    }
+
+    // ---- by the pools
+
+    /// Lockers in a row, with a bench in front of them.
+    fn lockers(mut self, r: mut Random) {
+        for (long, clear) in [(between(mut r, 4, 6), 3), (3, 3), (between(mut r, 2, 4), 1)] {
+            let s = self.row(mut r, long, clear) else continue
+            for i in 0..long {
+                self.stand(s.at(i, 0), "pool_locker{s.facing()}", true)
+                self.put(s.at(i, 0), 1, "pool_locker_top{s.facing()}")
+            }
+            if clear == 3 {
+                let cells: List<(i32, i32)> = [s.at(0, 2), s.at(1, 2)]
+                if self.passes(cells) {
+                    for at in cells {
+                        self.stand(at, "bench{s.way_along()}", true)
+                    }
+                }
+            }
+            return
+        }
+    }
+
+    /// Showers along a wall, each over its drain.
+    fn showers(mut self, r: mut Random) {
+        for (n, apart) in [(4, 2), (3, 2), (3, 1), (2, 1), (1, 1)] {
+            for s in self.places(mut r, (n - 1) * apart + 1, 1, true) {
+                for i in 0..n {
+                    self.hang(s, i * apart, 1, "shower")
+                    let (x, z) = s.at(i * apart, 0)
+                    if self.free(x, z) {
+                        self.stand((x, z), String("drain"), false)
+                    }
+                }
+                return
+            }
+        }
+    }
+
+    /// Loungers next to each other, all looking the same way.
+    fn loungers(mut self, r: mut Random) {
+        for n in [between(mut r, 3, 5), 2, 1] {
+            let s = self.space(mut r, n * 2, 3) else continue
+            for i in 0..n {
+                if r.chance(0.12) {
+                    continue
+                }
+                self.stand(s.at(i * 2, 0), "lounger{s.facing()}", true)
+                self.stand(s.at(i * 2, 1), "lounger_foot{s.facing()}", true)
+                if r.chance(0.3) {
+                    self.stand(s.at(i * 2 + 1, 0), String(if r.chance(0.5) { "slippers" } else { "fallen_towel" }), false)
+                }
+            }
+            return
+        }
+    }
+
+    fn benches(mut self, r: mut Random) {
+        let s = self.row(mut r, 2, 1) else return
+        for i in 0..2 {
+            self.stand(s.at(i, 0), "bench{s.way_along()}", true)
+        }
+        for i in 0..2 {
+            if self.bare(s, i, 1) {
+                self.hang(s, i, 1, "hooks")
+            }
+        }
+    }
+
     // ---- rooms
 
     fn furnish(mut self, use: Use, r: mut Random) {
@@ -718,6 +910,103 @@ impl Room {
                 }
                 self.small(mut r, "litter", false)
                 self.on_wall(mut r, "clock", 2, false)
+            },
+            Use.Beds => {
+                self.door(mut r, 0.7)
+                self.basin(mut r, "wash")
+                for _ in 0..between(mut r, 2, 4) {
+                    self.beds(mut r, 4)
+                }
+                self.wheeled(mut r, "trolley", true)
+                self.wheeled(mut r, "wheelchair", true)
+                self.cabinets(mut r)
+                self.small(mut r, "drip_stand", false)
+                self.small(mut r, "gauze", false)
+                self.small(mut r, "bin", true)
+                self.on_wall(mut r, "clock", 2, false)
+                self.on_wall(mut r, "tv", 2, false)
+                self.on_wall(mut r, "extinguisher", 0, true)
+                self.sign(mut r)
+            },
+            Use.Doctor => {
+                self.door(mut r, 0.4)
+                self.basin(mut r, "wash")
+                self.basin(mut r, "")
+                for _ in 0..between(mut r, 1, 2) {
+                    self.beds(mut r, 1)
+                }
+                for _ in 0..between(mut r, 2, 3) {
+                    self.desk(mut r)
+                }
+                self.waiting(mut r)
+                self.cabinets(mut r)
+                self.wheeled(mut r, "trolley", true)
+                self.wheeled(mut r, "wheelchair", true)
+                self.on_wall(mut r, "films", 1, true)
+                self.on_wall(mut r, "films", 1, true)
+                self.on_wall(mut r, "eye_chart", 1, false)
+                self.on_wall(mut r, "skeleton", 1, false)
+                self.on_wall(mut r, "clock", 2, false)
+                self.on_wall(mut r, "tv", 2, false)
+                self.small(mut r, "plant", true)
+                self.small(mut r, "gauze", false)
+                self.small(mut r, "bin", true)
+            },
+            Use.Passage => {
+                self.door(mut r, 1.0)
+                self.door(mut r, 0.3)
+                self.stretcher(mut r)
+                self.stretcher(mut r)
+                self.waiting(mut r)
+                self.wheeled(mut r, "wheelchair", true)
+                self.wheeled(mut r, "wheelchair", true)
+                self.wheeled(mut r, "trolley", true)
+                if r.chance(0.5) {
+                    self.alone(mut r, "vending", "vending_top")
+                }
+                self.small(mut r, "drip_stand", false)
+                self.small(mut r, "slippers", false)
+                self.small(mut r, "gauze", false)
+                self.on_wall(mut r, "clock", 2, false)
+                self.on_wall(mut r, "skeleton", 1, false)
+                self.on_wall(mut r, "films", 1, true)
+                self.on_wall(mut r, "tv", 2, false)
+                self.sign(mut r)
+            },
+            Use.Changing => {
+                self.door(mut r, 0.4)
+                self.showers(mut r)
+                for _ in 0..between(mut r, 2, 4) {
+                    self.lockers(mut r)
+                }
+                self.benches(mut r)
+                self.basin(mut r, "")
+                self.basin(mut r, "")
+                self.small(mut r, "fallen_towel", false)
+                self.small(mut r, "slippers", false)
+                self.small(mut r, "duck", true)
+                self.on_wall(mut r, "clock", 2, false)
+            },
+            Use.Pool => {
+                self.door(mut r, 1.0)
+                self.loungers(mut r)
+                if r.chance(0.5) {
+                    self.loungers(mut r)
+                }
+                self.benches(mut r)
+                self.showers(mut r)
+                self.on_wall(mut r, "life_ring", 1, true)
+                self.on_wall(mut r, "no_diving", 1, false)
+                self.on_wall(mut r, "no_diving", 1, false)
+                for _ in 0..3 {
+                    self.on_wall(mut r, "depth", 0, true)
+                }
+                self.small(mut r, "ball", false)
+                self.small(mut r, "duck", false)
+                self.small(mut r, "fallen_towel", false)
+                self.small(mut r, "wet_floor", false)
+                self.on_wall(mut r, "clock", 2, false)
+                self.sign(mut r)
             },
         }
         self.join()

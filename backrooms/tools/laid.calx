@@ -1,0 +1,27 @@
+// Writes commands that ask a server whether the level has what it should have around a place, for `calx tools/rcon.calx @FILE`.
+// Somebody has to be there, or the server doesn't load it.
+//
+//   calx run --release laid.calx -- 0 0 3 out.txt     3 blocks each way from x 0, z 0
+
+import std.env.{args}
+import std.fs.{write_text}
+import furnish.{furnish}
+import level.{FLOOR_Y, make}
+import sheet.{LAYERS, lay}
+import world.{World}
+
+fn main() ! Error {
+    let given = args()
+    let n = given[..3].map(|t| i32.parse(t) ?? 0)
+    let l = make(1)
+    let world = World { laid: lay(l, furnish(l, 1)) }
+    var out: List<String> = []
+    for z in n[1] - n[2]..n[1] + n[2] + 1 {
+        for x in n[0] - n[2]..n[0] + n[2] + 1 {
+            for y in FLOOR_Y - 1..FLOOR_Y - 1 + LAYERS {
+                out.push("execute in nowhere:backrooms if block {x} {y} {z} {world.laid.palette.states[world.at(x, y, z)]}")
+            }
+        }
+    }
+    try write_text(given[3].copy(), out.join("\n"))
+}

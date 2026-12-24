@@ -1,0 +1,5 @@
+{"multipart": [
+{"when": {"axis": "y"}, "apply": [{"model": "backrooms:block/drip_stand_0_0"}, {"model": "backrooms:block/drip_stand_0_1"}, {"model": "backrooms:block/drip_stand_0_2"}, {"model": "backrooms:block/drip_stand_0_3"}, {"model": "backrooms:block/drip_stand_0_4"}]},
+{"when": {"axis": "x"}, "apply": {"model": "minecraft:block/iron_chain", "x": 90, "y": 90}},
+{"when": {"axis": "z"}, "apply": {"model": "minecraft:block/iron_chain", "x": 90}}
+]}

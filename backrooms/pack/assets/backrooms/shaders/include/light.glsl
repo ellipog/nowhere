@@ -1,6 +1,6 @@
 // The big picture of the Backrooms in the atlas, and the light in it.
 //
-// It's one texture of 3072 by 3584. The first eight squares of 512 are:
+// It's one texture of 3072 by 3840. The first eight squares of 512 are:
 //
 //   wallpaper      its bumps      carpet        its bumps
 //   ceiling tiles  their bumps    small parts   noise
@@ -8,7 +8,7 @@
 // Under them is the walls' light, and to the right the floor's, the ceiling's and the plan, for all the pieces the level is
 // made of. The photographs on the furniture are under those. How lit each corner of the furniture is comes with its model.
 
-const vec2 WHOLE = vec2(3072.0, 3584.0);
+const vec2 WHOLE = vec2(3072.0, 3840.0);
 const vec2 FLOOR_LIGHT = vec2(2064.0, 16.0);
 const vec2 CEILING_LIGHT = vec2(2064.0, 1776.0);
 const ivec2 PLAN = ivec2(2480, 1776);

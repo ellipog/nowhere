@@ -51,7 +51,7 @@ struct Shine {
 
 // `bits` says what it is and where, from the block `there`. The surface at `p` faces `n`.
 Shine shine_of(int bits, ivec2 there, vec3 p, vec3 n) {
-    int kind = bits >> 10 & 3;
+    int kind = glow_kind(bits);
     vec2 ahead = AHEAD[bits >> 8 & 3];
     ivec2 cell = there + ivec2(bits >> 4 & 15, bits & 15) - 8;
     vec4 shape = GLOW_SHAPE[kind];
@@ -92,7 +92,7 @@ Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell,
         if (t == ivec3(0)) {
             continue;
         }
-        ivec3 u = whole_texel(atlas, at + ivec2(0, SHEET.y * 3));
+        ivec3 u = whole_texel(atlas, corner + MORE_GLOWS_AT + ivec2(on_sheet.x + (set - 1) * SHEET.x, on_sheet.y));
         ivec4 four = ivec4(t.r << 4 | t.g >> 4, (t.g & 15) << 8 | t.b, u.r << 4 | u.g >> 4, (u.g & 15) << 8 | u.b);
         float fade = 1.0;
         if (k > 0) {
@@ -115,8 +115,8 @@ Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell,
         if (s.much < 0.004 + 0.012 * lit) {
             break;
         }
-        int kind = s.bits >> 10 & 3;
-        vec3 light = kind == VENDING ? vec3(0.95, 1.0, 1.05) * still_on(lamp_of(s.cell), now.dark, now.time) : kind == SIGN ? vec3(1.0, 0.33, 0.25) : screen_light(s.cell, now);
+        int kind = glow_kind(s.bits);
+        vec3 light = kind == MONITOR ? screen_light(s.cell, now) : kind == SIGN ? vec3(1.0, 0.33, 0.25) : vec3(0.95, 1.0, 1.05) * still_on(lamp_of(s.cell), now.dark, now.time);
         vec4 shape = GLOW_SHAPE[kind];
         vec2 wide = vec2(shape.z * max(abs(dot(normalize(s.g.xz + 1e-4), AHEAD[s.bits >> 8 & 3])), 0.15), shape.w);
         // it comes in gradually from where it's too little to see

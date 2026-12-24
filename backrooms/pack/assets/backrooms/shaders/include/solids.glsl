@@ -1,8 +1,9 @@
 // The furniture as boxes, and the shade it makes. tools/solids.calx works out the boxes, up to 15 for what stands in a block.
 
 // What stands in each block, with each set of furniture beside the other, the boxes, and the lamps that light each block.
-const ivec2 THINGS_AT = ivec2(2560, 3112);
-const ivec2 BOXES_AT = ivec2(2944, 3112);
+const ivec2 THINGS_AT = ivec2(0, 3584);
+const ivec2 BOXES_AT = ivec2(2560, 3112);
+const int BOXES_WIDE = 512;
 const ivec2 LAMPS_AT = ivec2(2864, 1776);
 // Which of the blocks around each have anything near enough, with each set below the other.
 const ivec2 AROUND_AT = ivec2(2856, 0);
@@ -33,12 +34,12 @@ ivec3 thing_at(sampler2D atlas, ivec2 corner, ivec2 cell, int set, ivec2 world) 
 void box_of(sampler2D atlas, ivec2 corner, int n, out vec3 low, out vec3 high) {
     const vec3 PART = vec3(1.0 / 127.5, 1.0 / 85.0, 1.0 / 127.5);
     const vec3 LESS = vec3(0.5, 0.0, 0.5);
-    low = vec3(whole_texel(atlas, corner + BOXES_AT + ivec2(n * 3 % 128, n * 3 / 128))) * PART - LESS;
-    high = vec3(whole_texel(atlas, corner + BOXES_AT + ivec2((n * 3 + 1) % 128, (n * 3 + 1) / 128))) * PART - LESS;
+    low = vec3(whole_texel(atlas, corner + BOXES_AT + ivec2(n * 3 % BOXES_WIDE, n * 3 / BOXES_WIDE))) * PART - LESS;
+    high = vec3(whole_texel(atlas, corner + BOXES_AT + ivec2((n * 3 + 1) % BOXES_WIDE, (n * 3 + 1) / BOXES_WIDE))) * PART - LESS;
 }
 
 vec3 color_of(sampler2D atlas, ivec2 corner, int n) {
-    return to_linear(vec3(whole_texel(atlas, corner + BOXES_AT + ivec2((n * 3 + 2) % 128, (n * 3 + 2) / 128))) / 255.0);
+    return to_linear(vec3(whole_texel(atlas, corner + BOXES_AT + ivec2((n * 3 + 2) % BOXES_WIDE, (n * 3 + 2) / BOXES_WIDE))) / 255.0);
 }
 
 // How much of four lamps a box hides, from 0 to 1. The box is as seen from the place that's lit, and so are the lamps: how far

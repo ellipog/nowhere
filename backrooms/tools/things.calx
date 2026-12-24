@@ -9,7 +9,8 @@ module things
 import std.math.{PI, cos, sin}
 import dice.{Dice, dice}
 import noise.{hash, mix}
-import parts.{ALL, Look, Part, Thing, V, thing}
+import parts.{ALL, Layer, Look, Part, Thing, V, thing}
+import ward.{ward_things}
 
 /// The top of a desk, seen from the block over it.
 const DESK: f64 = -3.05
@@ -1313,11 +1314,8 @@ fn cup(seed: i32) -> Thing {
     return t
 }
 
-/// How a thing is made: how many variations a layer of it has, and what makes one.
-pub type Layer = (i32, fn(i32) -> Thing)
-
 pub fn things() -> List<(str, List<Layer>)> {
-    return [
+    var out: List<(str, List<Layer>)> = [
         ("cabinet", [(4, |i| cabinet(false, i)), (5, |i| cabinet(true, i)), (7, |i| left_there(30, i, 15.13, 0.6, 15.2, 5.0))]),
         ("cupboard", [(1, |_| cupboard())]),
         // what's on it is higher than a block's model can reach, so it's in the upper one's
@@ -1357,6 +1355,8 @@ pub fn things() -> List<(str, List<Layer>)> {
         ("chair", [(7, chair_there)]),
         ("chair_tipped", [(5, chair_over)]),
     ]
+    out.extend(ward_things())
+    return out
 }
 
 /// The models of each layer of a thing, or only the one with its name if it isn't one of those.

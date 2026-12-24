@@ -1,0 +1,5 @@
+{"multipart": [
+{"when": {"type": "bottom"}, "apply": [{"model": "backrooms:block/lounger_0_0", "y": 270}, {"model": "backrooms:block/lounger_0_1", "y": 270}, {"model": "backrooms:block/lounger_0_2", "y": 270}, {"model": "backrooms:block/lounger_0_3", "y": 270}]},
+{"when": {"type": "top"}, "apply": {"model": "minecraft:block/diorite_slab_top"}},
+{"when": {"type": "double"}, "apply": {"model": "minecraft:block/diorite"}}
+]}

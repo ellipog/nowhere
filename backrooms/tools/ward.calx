@@ -1,0 +1,1038 @@
+/// What stands in a ward and by the pools. As in things.calx, everything faces south with its back to the north, a block is 16
+/// along each side, and most of it comes in variations that follow from a seed.
+module ward
+
+import std.math.{PI, cos, sin}
+import dice.{Dice, dice}
+import noise.{hash, mix}
+import parts.{ALL, Layer, Thing, V, thing}
+import patches.{TV_GLASS}
+
+fn loose() -> Thing {
+    return thing(none, 0.0)
+}
+
+fn standing() -> Thing {
+    return thing(some(0.0), 0.0)
+}
+
+fn hung() -> Thing {
+    return thing(some(16.0), 0.0)
+}
+
+/// A wheel that stands its own way, under something at (x, z), and the fork it's in.
+fn castor(t: mut Thing, x: f64, z: f64, r: f64, turn: f64, up: f64) {
+    t.turn("y", turn, (x, 0.0, z))
+    t.round("x", (x, r, z), r, x - 0.32, x + 0.32, 10, "dark")
+    for way in [-1.0, 1.0] {
+        t.solid((x + way * 0.42 - 0.07, r - 0.1, z - 0.25), (x + way * 0.42 + 0.07, r * 2.0 + 0.2, z + 0.25), "chrome")
+    }
+    t.solid((x - 0.49, r * 2.0 + 0.1, z - 0.4), (x + 0.49, r * 2.0 + 0.3, z + 0.4), "chrome")
+    t.turn("y", -turn, (x, 0.0, z))
+    t.round("y", (x, 0.0, z), 0.24, r * 2.0 + 0.2, up, 6, "chrome")
+}
+
+// ---- beds
+
+/// How high the mattress is, and how far down its sides the blanket hangs.
+const BED: f64 = 9.0
+const HEM: f64 = 5.7
+
+/// What's under a bed: the two rails, what crosses them, and its legs at `z`.
+fn bed_frame(t: mut Thing, z: f64, from: f64, to: f64, seed: i32) {
+    var d = dice(60, seed)
+    for x in [2.3, 13.7] {
+        t.solid((x - 0.3, 5.1, from), (x + 0.3, 6.1, to), "cream")
+        t.rod((x, 1.9, z), (x, 6.0, z), 0.42, 8, "cream")
+        castor(mut t, x, z, 0.85, d.between(0.0, 180.0), 2.2)
+    }
+    t.rod((2.3, 3.2, z), (13.7, 3.2, z), 0.3, 6, "cream")
+    for at in [0.25, 0.75] {
+        let there = mix(from, to, at)
+        t.solid((2.5, 5.3, there - 0.4), (13.5, 5.9, there + 0.4), "alu")
+    }
+}
+
+/// The board at one end of a bed: a tube bent around a panel. `z` is where it is, and `high` how high it goes.
+fn bed_end(t: mut Thing, z: f64, high: f64) {
+    for (x, way) in [(1.7, 1.0), (14.3, -1.0)] {
+        t.rod((x, 3.0, z), (x, high - 1.4, z), 0.42, 8, "cream")
+        t.rod((x, high - 1.45, z), (x + way * 0.45, high - 0.4, z), 0.42, 8, "cream")
+        t.rod((x + way * 0.42, high - 0.45, z), (x + way * 1.5, high, z), 0.42, 8, "cream")
+    }
+    t.rod((3.1, high, z), (12.9, high, z), 0.42, 8, "cream")
+    t.soft((2.1, 6.6, z - 0.22), (13.9, high - 1.5, z + 0.22), 0.1, "laminate", [])
+}
+
+/// The half of a bed by the wall: its frame, and a mattress with a sheet. The blanket is turned down more or less.
+fn bed(seed: i32) -> Thing {
+    var t = standing()
+    var d = dice(61, seed)
+    bed_frame(mut t, 2.2, 1.4, 16.0, seed)
+    bed_end(mut t, 1.2, 16.4)
+    // the other half
+    t.shadow((1.6, 6.2, 16.0), (14.4, 8.6, 31.0))
+    t.draped(1.5, 14.5, [(1.7, BED - 0.3), (3.0, BED - 0.05), (6.0, BED), (9.0, BED - 0.12), (12.0, BED), (16.0, BED)], 6.0, 0.55, "linen")
+    t.solid((1.6, 6.0, 1.7), (14.4, 8.5, 1.9), "linen")
+    // someone turned it back, some further than others
+    let from = [7.4, 9.6, 6.8, 12.4][usize.wrap(seed)]
+    let up = BED + 0.32
+    t.draped(1.15, 14.85, [(from, up + 0.42), (from + 0.35, up + 0.55), (from + 2.0, up + 0.38), (from + 2.6, up + 0.28)], 5.2 + d.between(0.0, 0.7), 0.6, "linen")
+    t.solid((1.7, BED - 0.4, from - 0.02), (14.3, up + 0.36, from + 0.12), "linen")
+    let end = from + 2.55
+    var over: List<(f64, f64)> = [(end, up + 0.12)]
+    var z = end + 1.3
+    while z < 15.4 {
+        over.push((z, up + d.between(-0.12, 0.16)))
+        z += 1.4
+    }
+    over.push((16.0, up))
+    t.draped(1.2, 14.8, over, HEM, 0.6, "blanket")
+    return t
+}
+
+/// The pillow, if it's still there.
+fn pillow(seed: i32) -> Thing {
+    var t = standing()
+    var d = dice(62, seed)
+    if seed == 4 {
+        return t
+    }
+    t.shadow((1.6, 6.0, 1.7), (14.4, BED - 0.1, 16.0))
+    let many = if seed == 3 { 2 } else { 1 }
+    for k in 0..many {
+        let at: V = (8.0, BED + 1.3 * f64(k), 4.3)
+        t.turn("y", d.between(-9.0, 9.0), at)
+        t.turn("x", 7.0 + 5.0 * f64(k), at)
+        // thick in the middle, with a dent somebody left
+        t.soft((2.9, BED + 1.3 * f64(k), 2.2), (13.1, BED + 1.9 + 1.3 * f64(k), 6.7), 0.85, "linen", [])
+        t.soft((4.2, BED + 0.3 + 1.3 * f64(k), 2.8), (7.2, BED + 2.2 + 1.3 * f64(k), 6.1), 0.7, "linen", [])
+        t.soft((8.9, BED + 0.3 + 1.3 * f64(k), 2.9), (11.9, BED + 2.25 + 1.3 * f64(k), 6.2), 0.7, "linen", [])
+        t.straight()
+    }
+    return t
+}
+
+/// The other half of a bed.
+fn bed_foot(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(63, seed)
+    bed_frame(mut t, 14.0, 0.0, 15.0, seed + 7)
+    bed_end(mut t, 15.2, 13.4)
+    t.shadow((1.6, 6.2, -15.0), (14.4, 8.6, 0.0))
+    let up = BED + 0.32
+    var over: List<(f64, f64)> = [(0.0, up)]
+    var z = 1.6
+    while z < 13.0 {
+        over.push((z, up + d.between(-0.16, 0.2)))
+        z += 1.6
+    }
+    over.push((14.4, up - 0.1))
+    over.push((14.8, up - 0.5))
+    t.draped(1.2, 14.8, over, HEM, 0.6, "blanket")
+    t.solid((1.3, HEM, 14.6), (14.7, up - 0.6, 14.78), "blanket")
+    return t
+}
+
+/// What's at the end of a bed, on the blanket or on its board.
+fn at_foot(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(64, seed)
+    let y = BED + 0.42
+    t.shadow((1.6, 6.0, 0.0), (14.4, BED + 0.2, 14.8))
+    match seed {
+        0 | 4 => {}
+        1 | 5 => {
+            // the chart that hangs there
+            let high = 20.0 / 0.72 * 0.22
+            t.turn("x", -4.0, (8.0, 13.0, 15.9))
+            t.made((5.8, 13.2 - high, 15.75), (10.2, 13.2, 15.9), "wood", [("south", "clipboard", ALL)])
+            t.straight()
+        }
+        2 => {
+            // another blanket, folded
+            let turn = d.between(-12.0, 12.0)
+            t.turn("y", turn, (8.0, 0.0, 8.0))
+            for k in 0..3 {
+                t.soft((4.0 + 0.1 * f64(k), y + 0.75 * f64(k), 8.2), (12.0, y + 0.75 * f64(k) + 0.8, 13.2 - 0.15 * f64(k)), 0.34, "blanket", [])
+            }
+            t.straight()
+        }
+        3 => {
+            // a gown somebody left
+            t.turn("y", d.between(-30.0, 30.0), (8.0, 0.0, 6.0))
+            for (x, z, w, h, turn, tilt) in [(4.0, 3.0, 5.4, 6.0, 0.0, 2.0), (8.6, 4.0, 3.0, 5.0, 14.0, -5.0), (3.2, 7.6, 3.6, 3.0, -24.0, 6.0), (6.4, 8.0, 4.4, 2.8, 9.0, 4.0)] {
+                t.turn("y", turn, (x, 0.0, z))
+                t.turn("z", tilt, (x, y, z))
+                t.soft((x, y - 0.1, z), (x + w, y + 0.35, z + h), 0.16, "linen", [])
+                t.turn("z", -tilt, (x, y, z))
+                t.turn("y", -turn, (x, 0.0, z))
+            }
+            t.straight()
+        }
+        _ => {
+            // a tray, with a cup and a plate on it
+            t.turn("y", d.between(-15.0, 15.0), (8.0, 0.0, 8.0))
+            t.soft((3.6, y, 5.0), (12.4, y + 0.24, 11.0), 0.1, "laminate", [])
+            t.soft((3.5, y, 4.9), (12.5, y + 0.6, 5.1), 0.06, "laminate", [])
+            t.soft((3.5, y, 10.9), (12.5, y + 0.6, 11.1), 0.06, "laminate", [])
+            t.tapered("y", (6.4, 0.0, 8.0), 1.3, 2.1, y + 0.24, y + 0.6, 14, "ceramic", "", ALL)
+            t.tub("y", (10.4, 0.0, 6.8), 0.75, 0.8, 0.1, y + 0.24, y + 1.9, 10, "ceramic")
+            t.rod((9.6, y + 0.36, 8.6), (11.8, y + 0.36, 9.8), 0.14, 5, "chrome")
+            t.straight()
+        }
+    }
+    return t
+}
+
+// ---- around the beds
+
+fn drip_stand(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(65, seed)
+    let c: V = (8.0, 0.0, 8.0)
+    let whole = d.between(0.0, 72.0)
+    for k in 0..5 {
+        let turn = whole + 72.0 * f64(k)
+        let a = turn * PI / 180.0
+        let (x, z) = (8.0 + 4.6 * sin(a), 8.0 + 4.6 * cos(a))
+        t.rod((8.0, 2.3, 8.0), (x, 1.7, z), 0.32, 6, "chrome")
+        castor(mut t, x, z, 0.6, d.between(0.0, 180.0), 1.8)
+    }
+    t.round("y", c, 0.7, 1.9, 3.0, 8, "chrome")
+    t.round("y", c, 0.42, 3.0, 18.0, 8, "chrome")
+    t.round("y", c, 0.62, 17.4, 18.6, 8, "dark")
+    let top = d.between(28.6, 30.6)
+    t.round("y", c, 0.28, 18.0, top, 8, "chrome")
+    // the hooks
+    let across = d.between(0.0, 180.0) * PI / 180.0
+    for way in [-1.0, 1.0] {
+        let (x, z) = (8.0 + way * 2.7 * cos(across), 8.0 + way * 2.7 * sin(across))
+        t.rod((8.0, top - 0.2, 8.0), (x, top, z), 0.16, 5, "chrome")
+        t.rod((x, top, z), (x + way * 0.5 * cos(across), top + 0.7, z + way * 0.5 * sin(across)), 0.16, 5, "chrome")
+        let hangs = if way > 0.0 { seed != 1 } else { seed == 2 or seed == 4 }
+        if hangs {
+            bag(mut t, x, top - 0.1, z, d.between(0.0, 360.0), way > 0.0 and seed != 3)
+        }
+    }
+    if seed == 0 or seed == 4 {
+        // the pump that counts the drops
+        t.soft((6.4, 14.0, 8.4), (9.6, 18.4, 11.0), 0.25, "cream", [])
+        t.front(6.9, 16.4, 9.1, 17.7, 11.03, "screen", ALL)
+        for k in 0..6 {
+            let (x, y) = (7.0 + 0.75 * f64(k % 3), 14.7 + 0.7 * f64(k / 3))
+            t.soft((x, y, 10.9), (x + 0.55, y + 0.45, 11.15), 0.06, "grey", [])
+        }
+    }
+    return t
+}
+
+/// A bag with something clear in it, from a hook, and the tube out of it.
+fn bag(t: mut Thing, x: f64, y: f64, z: f64, turn: f64, tube: bool) {
+    let at: V = (x, y, z)
+    t.turn("y", turn, at)
+    let (w, h) = (1.5, 5.5)
+    t.made((x - w, y - h, z - 0.35), (x + w, y - 0.3, z + 0.35), "bag", [("south", "bag", ALL), ("north", "bag", ALL)])
+    t.rod((x, y - h + 0.1, z), (x, y - h - 0.8, z), 0.2, 6, "white_plastic")
+    t.rod((x, y - h - 0.7, z), (x, y - h - 2.0, z), 0.34, 8, "bag")
+    if tube {
+        // in a long loop, down and up again
+        var was: V = (x, y - h - 1.9, z)
+        for i in 1..13 {
+            let u = f64(i) / 12.0
+            let next: V = (x + 1.9 * sin(u * PI), y - h - 1.9 - 11.5 * sin(u * PI * 0.72), z + 0.9 * u)
+            t.rod(was, next, 0.1, 4, "white_plastic")
+            was = next
+        }
+    }
+    t.turn("y", -turn, at)
+}
+
+/// The folds of a curtain: how far out it is at each place along it. It's in the middle at both ends of a block, so the next
+/// one goes on from it.
+fn folds(seed: i32, from: f64, to: f64, waves: f64) -> List<(f64, f64)> {
+    var d = dice(66, seed)
+    let (one, two, three) = (d.between(0.65, 1.1), d.between(-0.45, 0.45), d.between(-0.35, 0.35))
+    var out: List<(f64, f64)> = []
+    for i in 0..31 {
+        let u = f64(i) / 30.0
+        out.push((mix(from, to, u), 8.0 + one * sin(2.0 * PI * waves * u) + two * sin(2.0 * PI * (waves - 1.0) * u) + three * sin(2.0 * PI * 2.0 * u)))
+    }
+    return out
+}
+
+/// A curtain around a bed, from west to east. Some are pushed aside.
+fn curtain(seed: i32) -> Thing {
+    var t = loose()
+    let low = 4.0 + 0.5 * hash(seed, 3, 66)
+    if seed == 3 {
+        t.hangs(folds(seed, 0.0, 6.6, 5.0), low, 32.0, "curtain")
+    } else if seed == 4 {
+        t.hangs(folds(seed, 9.4, 16.0, 5.0), low, 32.0, "curtain")
+    } else {
+        t.hangs(folds(seed, 0.0, 16.0, 4.0), low, 32.0, "curtain")
+    }
+    return t
+}
+
+/// The net it hangs from, its rail and what holds that to the ceiling.
+fn curtain_top(seed: i32) -> Thing {
+    var t = loose()
+    t.hangs(folds(seed + 20, 0.0, 16.0, 4.0), 0.0, 8.6, "mesh")
+    t.rod((0.0, 9.4, 8.0), (16.0, 9.4, 8.0), 0.38, 8, "chrome")
+    for k in 0..8 {
+        let x = 1.0 + 2.0 * f64(k)
+        t.rod((x, 8.5, 8.0), (x, 9.1, 8.0), 0.12, 4, "white_plastic")
+    }
+    t.rod((8.0, 9.6, 8.0), (8.0, 15.9, 8.0), 0.26, 6, "chrome")
+    t.round("y", (8.0, 0.0, 8.0), 0.9, 15.6, 16.0, 10, "chrome")
+    return t
+}
+
+fn wheelchair(seed: i32) -> Thing {
+    var t = loose()
+    let hub: V = (0.0, 4.5, 5.6)
+    for (x, way) in [(3.5, -1.0), (12.5, 1.0)] {
+        t.ring("x", (x, hub.1, hub.2), 4.1, 0.34, 18, 6, ["dark"])
+        t.ring("x", (x + way * 0.75, hub.1, hub.2), 3.5, 0.16, 14, 4, ["chrome"])
+        for k in 0..9 {
+            let a = 2.0 * PI * f64(k) / 9.0
+            t.rod((x, hub.1, hub.2), (x, hub.1 + 3.9 * cos(a), hub.2 + 3.9 * sin(a)), 0.07, 3, "chrome")
+        }
+        t.round("x", (x, hub.1, hub.2), 0.55, x - 0.45, x + 0.45, 8, "chrome")
+        // the small wheel, and the frame on this side
+        let f = x - way * 1.0
+        castor(mut t, f, 12.2, 1.1, 10.0 * way + 17.0 * f64(seed), 3.6)
+        t.rod((f, 3.4, 2.6), (f, 3.4, 13.0), 0.28, 6, "chrome")
+        t.rod((f, 7.5, 2.6), (f, 7.5, 13.2), 0.28, 6, "chrome")
+        t.rod((f, 2.6, 2.6), (f, 15.4, 2.2), 0.28, 6, "chrome")
+        t.rod((f, 15.3, 2.2), (f, 15.6, 0.2), 0.28, 6, "chrome")
+        t.rod((f, 15.6, 0.4), (f, 15.62, -1.2), 0.42, 8, "dark")
+        t.rod((f, 7.5, 13.1), (f, 2.0, 15.0), 0.28, 6, "chrome")
+        t.rod((f, 11.4, 3.0), (f, 11.4, 9.8), 0.24, 6, "chrome")
+        t.rod((f, 11.4, 9.7), (f, 7.6, 10.4), 0.24, 6, "chrome")
+        t.soft((f - 0.6, 11.4, 3.4), (f + 0.6, 12.0, 9.6), 0.2, "vinyl", [])
+        // where a foot goes
+        t.turn("x", 8.0, (8.0, 1.6, 14.6))
+        t.soft((f - way * 0.2 - if way > 0.0 { 2.6 } else { 0.0 }, 1.4, 13.6), (f - way * 0.2 + if way > 0.0 { 0.0 } else { 2.6 }, 1.7, 16.4), 0.1, "dark", [])
+        t.straight()
+    }
+    // the seat hangs a little, and so does the back
+    for (a, b, lean) in [(4.5, 6.4, 7.0), (6.4, 9.6, 0.0), (9.6, 11.5, -7.0)] {
+        t.turn("z", lean * -1.0, (8.0, 7.4, 8.0))
+        t.soft((a, 7.1, 3.0), (b, 7.5, 12.8), 0.14, "vinyl", [])
+        t.straight()
+    }
+    t.turn("x", -4.0, (8.0, 7.5, 2.4))
+    t.soft((4.6, 8.6, 2.1), (11.4, 14.6, 2.5), 0.14, "vinyl", [])
+    t.straight()
+    // the cross under it
+    t.rod((4.5, 3.4, 7.2), (11.5, 7.4, 7.2), 0.24, 5, "chrome")
+    t.rod((11.5, 3.4, 7.7), (4.5, 7.4, 7.7), 0.24, 5, "chrome")
+    if seed == 1 {
+        t.soft((5.0, 7.5, 4.0), (11.0, 8.3, 10.0), 0.36, "blanket", [])
+        t.soft((5.1, 8.2, 4.2), (10.9, 8.9, 9.8), 0.34, "blanket", [])
+    }
+    t.spin([0.0, 14.0, -27.0, 41.0][usize.wrap(seed)])
+    return t
+}
+
+/// The cabinet next to a bed.
+fn bedside() -> Thing {
+    var t = standing()
+    let f = t.facing("bedside", 3.2, 1.5, 9.6)
+    let c = t.crop("bedside")
+    let high = f.y_at(c.1)
+    t.soft((3.2, 1.5, 0.9), (12.8, high, 9.0), 0.1, "cream", [("south", "bedside", ALL)])
+    t.soft((2.9, high - 0.1, 0.7), (13.1, high + 0.5, 9.4), 0.16, "laminate", [])
+    for (x, z) in [(4.0, 1.8), (12.0, 1.8), (4.0, 8.2), (12.0, 8.2)] {
+        castor(mut t, x, z, 0.55, 31.0 * x + 11.0 * z, 1.6)
+    }
+    // a rail for a towel on its side
+    t.rod((12.8, 10.6, 2.0), (13.6, 10.6, 2.0), 0.14, 4, "chrome")
+    t.rod((12.8, 10.6, 8.0), (13.6, 10.6, 8.0), 0.14, 4, "chrome")
+    t.rod((13.6, 10.6, 1.9), (13.6, 10.6, 8.1), 0.14, 5, "chrome")
+    return t
+}
+
+fn jug(t: mut Thing, x: f64, y: f64, z: f64, stuff: str) {
+    t.tapered("y", (x, 0.0, z), 1.0, 1.25, y, y + 3.4, 12, stuff, "", ALL)
+    t.tub("y", (x, 0.0, z), 1.25, 1.35, 0.1, y + 3.3, y + 4.0, 12, stuff)
+    for (a, b) in [((1.1, 3.4), (2.1, 3.0)), ((2.1, 3.05), (2.1, 1.4)), ((2.1, 1.45), (1.0, 1.0))] {
+        t.rod((x + a.0, y + a.1, z), (x + b.0, y + b.1, z), 0.16, 5, stuff)
+    }
+}
+
+/// A dish shaped like a kidney, near enough: two rims and a floor.
+fn dish(t: mut Thing, x: f64, y: f64, z: f64, turn: f64) {
+    t.turn("y", turn, (x, 0.0, z))
+    t.soft((x - 2.0, y, z - 0.9), (x + 2.0, y + 0.12, z + 0.9), 0.05, "chrome", [])
+    for way in [-1.0, 1.0] {
+        t.turn("x", way * 18.0, (x, y, z + way * 0.9))
+        t.soft((x - 2.1, y, z + way * 0.9 - 0.06), (x + 2.1, y + 0.8, z + way * 0.9 + 0.06), 0.04, "chrome", [])
+        t.turn("x", -way * 18.0, (x, y, z + way * 0.9))
+        t.turn("z", -way * 18.0, (x + way * 2.0, y, z))
+        t.soft((x + way * 2.0 - 0.06, y, z - 1.0), (x + way * 2.0 + 0.06, y + 0.8, z + 1.0), 0.04, "chrome", [])
+        t.turn("z", way * 18.0, (x + way * 2.0, y, z))
+    }
+    t.turn("y", -turn, (x, 0.0, z))
+}
+
+fn bottle(t: mut Thing, x: f64, y: f64, z: f64, r: f64, high: f64, stuff: str, cap: str) {
+    t.round("y", (x, 0.0, z), r, y, y + high * 0.72, 10, stuff)
+    t.tapered("y", (x, 0.0, z), r, r * 0.42, y + high * 0.72, y + high * 0.86, 10, stuff, "", ALL)
+    t.round("y", (x, 0.0, z), r * 0.48, y + high * 0.84, y + high, 8, cap)
+    t.note(x, y + high * 0.36, z + r + 0.01, 0.0, r * 1.3, "crumpled")
+}
+
+/// Flowers that were nice once.
+fn flowers(t: mut Thing, luck: Dice, x: f64, y: f64, z: f64) {
+    var d = luck
+    t.tapered("y", (x, 0.0, z), 0.8, 1.1, y, y + 3.2, 10, "ceramic", "", ALL)
+    for k in 0..7 {
+        let a = 2.0 * PI * (f64(k) + d.roll()) / 7.0
+        let far = d.between(1.2, 3.0)
+        let top = y + d.between(4.6, 7.4)
+        let bend: V = (x + 0.5 * far * cos(a), top, z + 0.5 * far * sin(a))
+        let end: V = (x + far * cos(a), top - d.between(0.4, 2.0), z + far * sin(a))
+        t.rod((x + 0.3 * cos(a), y + 3.0, z + 0.3 * sin(a)), bend, 0.07, 3, "leaf")
+        t.rod(bend, end, 0.07, 3, "leaf")
+        // a head that hangs
+        t.turn("y", d.between(0.0, 180.0), end)
+        for turn in [0.0, 60.0, 120.0] {
+            t.turn("y", turn, end)
+            t.turn("z", 35.0, end)
+            t.flat(end.0 - 0.65, end.2 - 0.65, end.0 + 0.65, end.2 + 0.65, end.1, if k % 3 == 0 { "crumpled" } else { "folder" })
+            t.turn("z", -35.0, end)
+            t.turn("y", -turn, end)
+        }
+        t.straight()
+    }
+}
+
+/// What people have by their beds.
+fn by_bed(seed: i32) -> Thing {
+    var t = standing()
+    var d = dice(67, seed)
+    let y = 14.8
+    t.shadow((2.9, y - 1.0, 0.7), (13.1, y - 0.05, 9.4))
+    match seed {
+        0 => {}
+        1 => {
+            jug(mut t, 5.6, y, 4.0, "white_plastic")
+            t.tub("y", (9.6, 0.0, 5.6), 0.7, 0.8, 0.08, y, y + 2.0, 10, "bag")
+        }
+        2 => {
+            flowers(mut t, d.split(), 6.0, y, 3.8)
+            t.sheet(10.6, y + 0.03, 6.4, 16.0)
+        }
+        3 => {
+            dish(mut t, 6.4, y, 6.4, d.between(-30.0, 30.0))
+            bottle(mut t, 10.8, y, 3.6, 0.7, 3.4, "pot", "white_plastic")
+            bottle(mut t, 9.2, y, 2.8, 0.55, 2.6, "white_plastic", "dark")
+        }
+        4 => {
+            // a radio with its aerial out
+            t.turn("y", -14.0, (8.0, 0.0, 4.0))
+            t.soft((4.6, y, 2.6), (11.0, y + 3.8, 5.0), 0.3, "dark", [])
+            t.soft((5.1, y + 0.6, 4.9), (8.0, y + 3.2, 5.12), 0.1, "fabric", [])
+            t.front(8.4, y + 2.2, 10.6, y + 3.2, 5.05, "paper", (0.1, 0.1, 0.9, 0.3))
+            for x in [8.9, 10.1] {
+                t.round("z", (x, y + 1.2, 5.0), 0.42, 4.9, 5.4, 10, "chrome")
+            }
+            t.rod((10.6, y + 3.7, 3.0), (13.0, y + 10.6, 2.6), 0.07, 4, "chrome")
+            t.straight()
+        }
+        _ => {
+            t.tub("y", (9.4, 0.0, 4.4), 0.7, 0.8, 0.08, y, y + 2.0, 10, "bag")
+            t.turn("y", d.between(-25.0, 25.0), (6.0, 0.0, 5.0))
+            t.soft((4.4, y, 3.4), (7.2, y + 0.55, 7.4), 0.08, "blanket", [])
+            t.soft((4.5, y + 0.55, 3.6), (7.1, y + 0.95, 7.2), 0.08, "red", [])
+            t.straight()
+        }
+    }
+    return t
+}
+
+/// A trolley for what's needed at a bed: two shelves with a rim, on wheels.
+fn trolley() -> Thing {
+    var t = loose()
+    for (x, z) in [(1.9, 3.4), (14.1, 3.4), (1.9, 12.6), (14.1, 12.6)] {
+        castor(mut t, x, z, 0.75, 23.0 * x + 7.0 * z, 2.0)
+        t.round("y", (x, 0.0, z), 0.32, 1.9, 14.6, 8, "chrome")
+    }
+    for y in [4.4, 12.4] {
+        t.solid((1.8, y, 3.3), (14.2, y + 0.14, 12.7), "alu")
+        for z in [3.3, 12.6] {
+            t.solid((1.9, y - 0.5, z - 0.05), (14.1, y + 0.6, z + 0.1), "alu")
+        }
+        for x in [1.8, 14.1] {
+            t.solid((x, y - 0.5, 3.4), (x + 0.1, y + 0.6, 12.6), "alu")
+        }
+    }
+    for z in [3.4, 12.6] {
+        t.rod((1.9, 14.5, z), (14.1, 14.5, z), 0.24, 6, "chrome")
+    }
+    t.rod((14.1, 14.5, 3.4), (14.1, 14.5, 12.6), 0.24, 6, "chrome")
+    return t
+}
+
+fn on_trolley(high: bool, seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(if high { 68 } else { 69 }, seed)
+    let y = if high { 12.55 } else { 4.55 }
+    t.shadow((1.8, y - 0.4, 3.3), (14.2, y - 0.03, 12.7))
+    if not high {
+        t.shadow((1.8, 12.0, 3.3), (14.2, 12.5, 12.7))
+    }
+    if seed == 0 {
+        return t
+    }
+    for (k, x) in [4.2, 8.2, 12.0].enumerate() {
+        let z = d.between(6.0, 9.8)
+        let what = d.roll()
+        if what < 0.24 {
+            for i in 0..2 + d.pick(3) {
+                let (bx, bz) = (x - 1.2 + 1.2 * f64(i % 3), 5.0 + 1.5 * f64(i / 3) + d.between(0.0, 0.5))
+                bottle(mut t, bx, y, bz, d.between(0.45, 0.62), d.between(2.2, 4.4), ["pot", "white_plastic", "bag"][usize.wrap(d.pick(3))], "dark")
+            }
+            dish(mut t, x, y, 10.6, d.between(-20.0, 20.0))
+        } else if what < 0.44 {
+            // sheets, folded
+            for i in 0..2 + d.pick(if high { 2 } else { 6 }) {
+                t.soft((x - 1.9, y + 0.62 * f64(i), z - 2.6), (x + 1.9 - d.between(0.0, 0.2), y + 0.62 * f64(i) + 0.66, z + 2.6 - d.between(0.0, 0.3)), 0.28, if i % 3 == 2 { "blanket" } else { "linen" }, [])
+            }
+        } else if what < 0.60 {
+            // rolls of bandage
+            for i in 0..3 + d.pick(3) {
+                let (rx, rz) = (x + d.between(-1.4, 1.4), z + d.between(-2.6, 2.6))
+                t.round("y", (rx, 0.0, rz), 0.75, y + 0.01 * f64(i), y + 1.2 + 0.01 * f64(i), 10, "linen")
+            }
+        } else if what < 0.80 {
+            // a box of gloves with one coming out
+            t.turn("y", d.between(-14.0, 14.0), (x, 0.0, z))
+            t.made((x - 1.7, y, z - 2.4), (x + 1.7, y + 1.7, z + 2.4), "pale_kraft", [("up", "pale_top", ALL)])
+            t.crumpled(x, y + 1.3, z, 0.8, seed * 10 + i32.wrap(u32.wrap(k)))
+            t.straight()
+        } else {
+            dish(mut t, x, y, z, d.between(-50.0, 50.0))
+            for i in 0..4 {
+                t.rod((x - 1.2, y + 0.24, z - 0.5 + 0.3 * f64(i)), (x + 1.3, y + 0.2, z - 0.4 + 0.25 * f64(i)), 0.07, 4, "chrome")
+            }
+        }
+    }
+    return t
+}
+
+// ---- on the walls
+
+/// A basin with a mirror over it.
+fn sink() -> Thing {
+    var t = hung()
+    // the basin, with its floor lower than its rim
+    t.soft((3.4, 12.6, 15.9), (12.6, 13.4, 17.2), 0.3, "ceramic", [])
+    t.soft((3.4, 11.6, 16.2), (4.4, 13.4, 22.0), 0.36, "ceramic", [])
+    t.soft((11.6, 11.6, 16.2), (12.6, 13.4, 22.0), 0.36, "ceramic", [])
+    t.soft((3.4, 11.6, 21.0), (12.6, 13.4, 22.2), 0.5, "ceramic", [])
+    t.soft((4.0, 9.4, 16.4), (12.0, 11.9, 21.4), 0.9, "ceramic", [])
+    t.round("y", (8.0, 0.0, 19.0), 0.45, 11.9, 11.96, 10, "chrome")
+    t.soft((3.6, 13.3, 15.9), (12.4, 15.2, 16.5), 0.2, "ceramic", [])
+    // the trap under it
+    t.round("y", (8.0, 0.0, 18.8), 0.42, 6.6, 9.6, 8, "chrome")
+    t.rod((8.0, 6.7, 18.8), (8.0, 6.7, 17.4), 0.42, 8, "chrome")
+    t.rod((8.0, 6.7, 17.4), (8.0, 7.8, 17.2), 0.42, 8, "chrome")
+    t.rod((8.0, 7.8, 17.3), (8.0, 7.8, 16.0), 0.42, 8, "chrome")
+    // two taps with long levers, for an elbow
+    for (x, way) in [(6.0, -1.0), (10.0, 1.0)] {
+        t.round("y", (x, 0.0, 16.8), 0.34, 13.3, 14.6, 8, "chrome")
+        t.rod((x, 14.4, 16.8), (8.0 + way * 0.7, 14.6, 18.4), 0.26, 6, "chrome")
+        t.rod((8.0 + way * 0.7, 14.65, 18.4), (8.0 + way * 0.7, 13.9, 18.7), 0.24, 6, "chrome")
+        t.rod((x, 14.7, 16.8), (x + way * 0.5, 15.1, 19.4), 0.2, 5, "chrome")
+    }
+    return t
+}
+
+/// The mirror, one block up from the basin.
+fn mirror() -> Thing {
+    var t = hung()
+    t.solid((4.0, 3.6, 15.9), (12.0, 14.4, 16.16), "alu")
+    t.front(4.15, 3.75, 11.85, 14.25, 16.2, "mirror", ALL)
+    for (x, y) in [(4.5, 4.1), (11.5, 4.1), (4.5, 13.9), (11.5, 13.9)] {
+        t.round("z", (x, y, 16.0), 0.24, 16.1, 16.4, 8, "chrome")
+    }
+    // a shelf under it with a cake of soap
+    t.soft((4.6, 2.2, 15.9), (11.4, 2.45, 17.6), 0.08, "ceramic", [])
+    t.soft((8.9, 2.45, 16.4), (10.5, 2.95, 17.3), 0.2, "folder", [])
+    return t
+}
+
+/// Films on a wall with light behind them.
+fn films() -> Thing {
+    var t = hung()
+    let f = t.facing("xray", 0.9, 3.9, 14.2)
+    let c = t.crop("xray")
+    t.soft((0.9, 3.9, 15.9), (15.1, f.y_at(c.1), 17.3), 0.12, "grey", [("south", "xray", ALL)])
+    return t
+}
+
+fn poster(name: str, x: f64, y: f64, wide: f64, thick: f64, stuff: str) -> Thing {
+    var t = hung()
+    let f = t.facing(name, x, y, wide)
+    let c = t.crop(name)
+    t.made((x, y, 15.9), (x + wide, f.y_at(c.1), 16.0 + thick), stuff, [("south", name, ALL)])
+    return t
+}
+
+/// A chart that hangs from its rod, a little off the wall.
+fn skeleton() -> Thing {
+    var t = hung()
+    let f = t.facing("skeleton", 3.6, 0.4, 8.8)
+    let c = t.crop("skeleton")
+    let top = f.y_at(c.1)
+    t.turn("x", 1.2, (8.0, top, 16.2))
+    t.made((3.6, 0.4, 16.15), (12.4, top, 16.25), "folder", [("south", "skeleton", ALL)])
+    for y in [0.5, top - 0.1] {
+        t.rod((3.2, y, 16.3), (12.8, y, 16.3), 0.28, 8, "dark")
+    }
+    t.straight()
+    t.rod((5.0, top, 16.3), (8.0, top + 1.6, 16.1), 0.06, 3, "dark")
+    t.rod((11.0, top, 16.3), (8.0, top + 1.6, 16.1), 0.06, 3, "dark")
+    return t
+}
+
+/// What's over the head of a bed: sockets, taps for gas, and a lamp on an arm.
+fn bedhead(seed: i32) -> Thing {
+    var t = hung()
+    let f = t.facing("bedhead", 0.2, 3.6, 15.6)
+    let c = t.crop("bedhead")
+    t.soft((0.2, 3.6, 15.9), (15.8, f.y_at(c.1), 17.1), 0.12, "cream", [("south", "bedhead", ALL)])
+    let top = f.y_at(c.1)
+    if seed != 2 {
+        // the lamp, bent some way
+        let way = if seed == 0 { 1.0 } else { -1.0 }
+        let (a, b): (V, V) = ((8.0 + way * 5.4, top + 0.1, 16.5), (8.0 + way * 5.0, top + 4.6, 17.6))
+        let end: V = (8.0 + way * 2.4, top + 5.4, 20.6)
+        t.round("y", (a.0, 0.0, a.2), 0.6, top - 0.1, top + 0.4, 10, "cream")
+        t.rod(a, b, 0.2, 6, "chrome")
+        t.rod(b, end, 0.2, 6, "chrome")
+        t.tapered("y", (end.0, 0.0, end.2), 1.5, 0.6, end.1 - 1.7, end.1 + 0.2, 12, "cream", "", ALL)
+    }
+    return t
+}
+
+/// A small television on an arm, up by the ceiling.
+fn tv() -> Thing {
+    var t = hung()
+    t.soft((6.0, 6.0, 15.9), (10.0, 11.0, 16.5), 0.1, "dark", [])
+    t.rod((8.0, 8.6, 16.4), (8.0, 7.6, 20.0), 0.5, 8, "dark")
+    // it looks down
+    t.turn("x", 14.0, (8.0, 8.0, 20.0))
+    let f = t.facing("tv", 2.6, 3.4, 10.8)
+    let c = t.crop("tv")
+    let top = f.y_at(c.1)
+    t.soft((3.2, 4.0, 17.2), (12.8, top - 0.6, 21.0), 0.8, "dark", [])
+    t.soft((2.6, 3.4, 20.6), (13.4, top, 25.4), 0.16, "wood", [("south", "tv", ALL)])
+    let g = TV_GLASS
+    t.front(f.x_at(g.0), f.y_at(g.3), f.x_at(g.2), f.y_at(g.1), 25.44, "tube", ALL)
+    t.solid((3.4, 3.1, 19.4), (12.6, 3.4, 24.4), "dark")
+    t.straight()
+    return t
+}
+
+/// Bandages, gloves and cups that ended up on the floor.
+fn gauze(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(70, seed)
+    // a roll that came undone
+    let (x, z) = (d.between(4.0, 11.0), d.between(4.0, 11.0))
+    t.turn("y", d.between(0.0, 360.0), (x, 0.0, z))
+    t.round("x", (x, 0.7, z), 0.7, x - 0.6, x + 0.6, 10, "linen")
+    var (at, up) = (z, 0.06)
+    for _ in 0..3 + d.pick(3) {
+        let next = up + d.between(-0.1, 0.35)
+        let far = d.between(1.0, 1.9)
+        t.turn("x", (up - next) / far * 57.0, (x, up, at))
+        t.flat(x - 0.55, at, x + 0.55, at + far, up, "linen")
+        t.turn("x", (next - up) / far * 57.0, (x, up, at))
+        at += far
+        up = next.max(0.05)
+    }
+    t.straight()
+    for k in 0..1 + d.pick(3) {
+        t.crumpled(d.between(2.0, 14.0), 0.0, d.between(2.0, 14.0), d.between(0.5, 0.8), 700 + seed * 10 + k)
+    }
+    if seed % 2 == 0 {
+        // a cup for pills, and some that rolled off
+        let (cx, cz) = (d.between(3.0, 13.0), d.between(3.0, 13.0))
+        t.turn("z", 90.0, (cx, 0.45, cz))
+        t.tub("y", (cx, 0.0, cz), 0.4, 0.5, 0.05, 0.45, 1.4, 8, "crumpled")
+        t.straight()
+        for _ in 0..5 {
+            let (px, pz) = (cx + d.between(-2.6, 2.6), cz + d.between(-2.6, 2.6))
+            t.round("y", (px, 0.0, pz), 0.17, 0.02, 0.16, 6, if d.chance(0.5) { "white_plastic" } else { "red" })
+        }
+    } else {
+        t.sheet(d.between(4.0, 12.0), 0.03, d.between(4.0, 12.0), d.between(0.0, 360.0))
+    }
+    return t
+}
+
+/// A pair of slippers, or what's left of one.
+fn slippers(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(71, seed)
+    for k in 0..(if seed == 2 { 1 } else { 2 }) {
+        let at: V = (6.2 + 3.0 * f64(k) + d.between(-0.4, 0.4), 0.0, 8.0 + d.between(-1.2, 1.2))
+        t.turn("y", d.between(-28.0, 28.0) + if seed == 3 and k == 1 { 120.0 } else { 0.0 }, at)
+        t.soft((at.0 - 1.0, 0.0, at.2 - 2.4), (at.0 + 1.0, 0.4, at.2 + 2.2), 0.16, "crumpled", [])
+        // the part over one's toes
+        for (a, b, lean) in [(-1.05, -0.45, 38.0), (-0.5, 0.5, 0.0), (0.45, 1.05, -38.0)] {
+            let up = if lean == 0.0 { 1.02 } else { 0.72 }
+            t.turn("z", lean, (at.0 + (a + b) / 2.0, up, at.2))
+            t.soft((at.0 + a, up - 0.1, at.2), (at.0 + b, up + 0.1, at.2 + 2.1), 0.05, "seat", [])
+            t.turn("z", -lean, (at.0 + (a + b) / 2.0, up, at.2))
+        }
+        t.straight()
+    }
+    return t
+}
+
+// ---- by the pools
+
+/// Two lockers, in the lower of their blocks. One may stand open.
+fn pool_locker(seed: i32) -> Thing {
+    var t = standing()
+    let f = t.facing("lockers", 0.2, 0.3, 15.6)
+    let c = t.crop("lockers")
+    let top = f.y_at(c.1).min(31.6)
+    let open = if seed == 3 { 0 } else if seed == 4 { 1 } else { -1 }
+    if open < 0 {
+        t.soft((0.2, 0.3, 0.4), (15.8, top, 8.4), 0.1, "mint", [("south", "lockers", ALL)])
+    } else {
+        // the one that's shut, and the other as the box it is
+        let (a, b) = if open == 0 { (8.0, 15.8) } else { (0.2, 8.0) }
+        t.made((a, 0.3, 0.4), (b, top, 8.4), "mint", [("south", "lockers", if open == 0 { (0.5, 0.0, 1.0, 1.0) } else { (0.0, 0.0, 0.5, 1.0) })])
+        let (l, r) = if open == 0 { (0.2, 8.0) } else { (8.0, 15.8) }
+        t.solid((l, 0.3, 0.4), (r, top, 0.55), "mint")
+        t.solid((l, 0.3, 0.5), (l + 0.14, top, 8.4), "mint")
+        t.solid((r - 0.14, 0.3, 0.5), (r, top, 8.4), "mint")
+        for y in [0.3, 24.6, top - 0.14] {
+            t.solid((l + 0.1, y, 0.5), (r - 0.1, y + 0.14, 8.3), "mint")
+        }
+        t.rod((l + 0.2, 22.6, 4.4), (r - 0.2, 22.6, 4.4), 0.16, 5, "chrome")
+        if open == 0 {
+            // a hanger, and a towel over the floor of it
+            t.rod((l + 3.0, 22.4, 2.4), (l + 3.2, 21.2, 4.4), 0.07, 3, "chrome")
+            t.rod((l + 3.2, 21.2, 4.4), (l + 3.4, 22.4, 6.4), 0.07, 3, "chrome")
+            t.soft((l + 1.0, 0.44, 2.0), (r - 1.2, 1.5, 7.4), 0.3, "towel", [])
+        }
+        // its door, as far open as it went
+        let part = if open == 0 { (0.03, 0.02, 0.5, 0.96) } else { (0.5, 0.02, 0.97, 0.96) }
+        t.turn("y", if open == 0 { 74.0 } else { 118.0 }, (r - 0.1, 0.0, 8.4))
+        t.made((l + 0.3, 0.9, 8.3), (r - 0.15, top - 0.5, 8.5), "mint", [("south", "lockers", part)])
+        t.straight()
+    }
+    for x in [0.9, 15.1] {
+        for z in [1.2, 7.6] {
+            t.round("y", (x, 0.0, z), 0.3, 0.0, 0.4, 6, "dark")
+        }
+    }
+    return t
+}
+
+/// A bench in a changing room, from west to east.
+fn bench() -> Thing {
+    var t = loose()
+    for (k, z) in [4.9, 7.0, 9.1].enumerate() {
+        let from = 0.1 + 0.2 * f64.nearest(k)
+        t.soft((0.05, 7.0, z), (15.95, 7.7, z + 2.0), 0.12, "planks", [("up", "planks", (0.0, from, 1.0, from + 0.18)), ("south", "planks", (0.0, 0.04, 1.0, 0.08)), ("north", "planks", (0.0, 0.24, 1.0, 0.28))])
+    }
+    for x in [2.4, 13.6] {
+        t.solid((x - 0.4, 6.5, 5.1), (x + 0.4, 7.0, 10.9), "alu")
+        for z in [5.6, 10.4] {
+            t.soft((x - 0.4, 0.2, z - 0.4), (x + 0.4, 6.6, z + 0.4), 0.1, "alu", [])
+            t.solid((x - 0.6, 0.0, z - 0.6), (x + 0.6, 0.22, z + 0.6), "dark")
+        }
+        t.solid((x - 0.25, 1.6, 5.6), (x + 0.25, 2.1, 10.4), "alu")
+    }
+    return t
+}
+
+/// What was left on it.
+fn on_bench(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(72, seed)
+    let y = 7.72
+    t.shadow((0.0, 7.0, 4.9), (16.0, 7.65, 11.1))
+    match seed {
+        1 => {
+            // a towel, folded
+            t.turn("y", d.between(-10.0, 10.0), (6.0, 0.0, 8.0))
+            for k in 0..2 {
+                t.soft((3.6, y + 0.7 * f64(k), 5.6), (9.4, y + 0.7 * f64(k) + 0.76, 10.2), 0.3, "towel", [])
+            }
+            t.straight()
+        }
+        2 => {
+            // one that hangs over the edge
+            t.soft((9.0, y, 5.6), (13.0, y + 0.3, 11.3), 0.12, "towel", [])
+            t.soft((9.0, 3.4, 11.1), (13.0, y + 0.24, 11.4), 0.12, "towel", [])
+        }
+        3 => {
+            // goggles and a cap
+            for x in [5.4, 7.2] {
+                t.round("y", (x, 0.0, 8.4), 0.75, y, y + 0.5, 10, "screen")
+            }
+            t.rod((6.0, y + 0.3, 8.4), (6.6, y + 0.3, 8.4), 0.12, 4, "dark")
+            t.tapered("y", (11.0, 0.0, 7.6), 1.7, 0.8, y, y + 1.0, 12, "red", "", ALL)
+        }
+        _ => {}
+    }
+    return t
+}
+
+/// The end of a lounger where one's head goes, with its back up.
+fn lounger(seed: i32) -> Thing {
+    var t = loose()
+    let up = [38.0, 24.0, 38.0, 52.0][usize.wrap(seed)]
+    for (x, way) in [(2.0, 1.0), (14.0, -1.0)] {
+        t.soft((x - 0.45, 4.9, 8.0), (x + 0.45, 5.9, 16.0), 0.2, "white_plastic", [])
+        t.soft((x - 0.45, 0.0, 9.4), (x + 0.45, 5.2, 10.6), 0.2, "white_plastic", [])
+        t.turn("x", up, (8.0, 5.4, 9.4))
+        t.soft((x - 0.4, 4.95, -3.6), (x + 0.4, 5.85, 9.6), 0.2, "white_plastic", [])
+        t.straight()
+        // the strut that holds its back
+        let a = up * PI / 180.0
+        t.rod((x + way * 0.7, 5.2, 13.4), (x + way * 0.7, 5.2 + 7.0 * sin(a), 9.4 - 7.0 * cos(a)), 0.28, 5, "white_plastic")
+    }
+    t.turn("x", up, (8.0, 5.4, 9.4))
+    t.soft((1.6, 4.95, -4.2), (14.4, 5.85, -3.3), 0.2, "white_plastic", [])
+    for k in 0..8 {
+        let z = -2.9 + 1.55 * f64(k)
+        t.soft((2.2, 5.5, z), (13.8, 5.75, z + 1.2), 0.06, "aqua", [])
+    }
+    t.straight()
+    for k in 0..4 {
+        let z = 10.0 + 1.55 * f64(k)
+        t.soft((2.2, 5.6, z), (13.8, 5.85, z + 1.2), 0.06, "aqua", [])
+    }
+    return t
+}
+
+/// The other end.
+fn lounger_foot(seed: i32) -> Thing {
+    var t = loose()
+    for x in [2.0, 14.0] {
+        t.soft((x - 0.45, 4.9, 0.0), (x + 0.45, 5.9, 13.2), 0.2, "white_plastic", [])
+        t.soft((x - 0.45, 0.0, 9.6), (x + 0.45, 5.2, 10.8), 0.2, "white_plastic", [])
+        // and a wheel to roll it with
+        t.round("x", (x, 1.0, 12.6), 0.1, x - 0.1, x + 0.1, 6, "dark")
+    }
+    t.soft((1.6, 4.9, 12.8), (14.4, 5.9, 13.7), 0.2, "white_plastic", [])
+    for k in 0..8 {
+        let z = 0.2 + 1.55 * f64(k)
+        t.soft((2.2, 5.6, z), (13.8, 5.85, z + 1.2), 0.06, "aqua", [])
+    }
+    if seed == 1 {
+        // a towel over the end of it
+        t.draped(3.4, 12.4, [(2.0, 6.2), (5.0, 6.05), (8.0, 6.15), (12.0, 6.1), (13.6, 6.3)], 5.4, 0.25, "towel")
+        t.soft((3.4, 1.8, 13.7), (12.4, 6.2, 13.95), 0.1, "towel", [])
+    }
+    return t
+}
+
+/// A shower on a wall, from one block up: its pipe, the tap, and the head.
+fn shower() -> Thing {
+    var t = hung()
+    t.round("y", (8.0, 0.0, 16.8), 0.32, 0.0, 14.2, 8, "chrome")
+    for y in [2.0, 9.0] {
+        t.round("z", (8.0, y, 16.0), 0.8, 15.9, 16.3, 10, "chrome")
+        t.solid((7.7, y - 0.2, 16.0), (8.3, y + 0.2, 16.8), "chrome")
+    }
+    t.rod((8.0, 14.1, 16.8), (8.0, 15.0, 18.2), 0.32, 8, "chrome")
+    t.rod((8.0, 14.95, 18.1), (8.0, 14.6, 19.8), 0.32, 8, "chrome")
+    t.turn("x", 14.0, (8.0, 14.6, 19.8))
+    t.tapered("y", (8.0, 0.0, 19.8), 1.7, 0.5, 13.3, 14.7, 14, "chrome", "", ALL)
+    t.round("y", (8.0, 0.0, 19.8), 1.55, 13.2, 13.3, 14, "dark")
+    t.straight()
+    // the tap, with a cross for a handle
+    t.soft((6.6, -0.6, 16.0), (9.4, 1.2, 17.5), 0.4, "chrome", [])
+    t.round("z", (8.0, 0.3, 17.4), 0.3, 17.4, 18.4, 8, "chrome")
+    t.rod((6.8, 0.3, 18.3), (9.2, 0.3, 18.3), 0.24, 6, "chrome")
+    t.rod((8.0, -0.9, 18.3), (8.0, 1.5, 18.3), 0.24, 6, "chrome")
+    return t
+}
+
+/// A ring to throw to someone, on its hook.
+fn life_ring() -> Thing {
+    var t = hung()
+    let c: V = (8.0, 7.6, 17.3)
+    // white with four red bands
+    var stuffs: List<str> = []
+    for i in 0..24 {
+        stuffs.push(if i % 6 < 2 { "red" } else { "white_plastic" })
+    }
+    t.ring("z", c, 4.3, 1.2, 24, 8, stuffs)
+    // the rope around it
+    for k in 0..4 {
+        let from = PI / 2.0 * (f64(k) + 0.17)
+        var was: V = (c.0 + 5.4 * sin(from), c.1 + 5.4 * cos(from), 17.5)
+        for i in 1..6 {
+            let u = f64(i) / 5.0
+            let a = from + u * PI / 2.0
+            let far = 5.5 + 0.55 * sin(u * PI)
+            let next: V = (c.0 + far * sin(a), c.1 + far * cos(a), 17.5)
+            t.rod(was, next, 0.16, 4, "linen")
+            was = next
+        }
+    }
+    t.rod((8.0, 11.0, 15.9), (8.0, 10.7, 18.8), 0.26, 6, "chrome")
+    t.rod((8.0, 10.7, 18.7), (8.0, 11.7, 19.0), 0.26, 6, "chrome")
+    return t
+}
+
+/// A row of hooks, and what hangs from them.
+fn hooks(seed: i32) -> Thing {
+    var t = hung()
+    var d = dice(73, seed)
+    t.soft((0.6, 9.6, 15.9), (15.4, 11.4, 16.5), 0.1, "planks", [("south", "planks", (0.0, 0.02, 1.0, 0.18))])
+    for k in 0..4 {
+        let x = 2.4 + 3.7 * f64(k)
+        t.round("z", (x, 10.5, 16.0), 0.4, 16.4, 16.6, 8, "chrome")
+        t.rod((x, 10.5, 16.5), (x, 10.2, 18.0), 0.16, 5, "chrome")
+        t.rod((x, 10.2, 18.0), (x, 11.2, 18.4), 0.16, 5, "chrome")
+        if d.chance([0.0, 0.3, 0.5, 0.24, 0.4][usize.wrap(seed)]) {
+            // a towel by its corner, in three folds that hang down
+            let low = d.between(-5.0, -1.0)
+            for (a, b, turn, z) in [(-1.3, 0.1, 24.0, 17.2), (-0.5, 0.9, -16.0, 17.5), (0.2, 1.5, 30.0, 17.1)] {
+                t.turn("y", turn, (x, 0.0, z))
+                t.soft((x + a, low + d.between(0.0, 1.6), z - 0.2), (x + b, 10.6, z + 0.2), 0.12, "towel", [])
+                t.straight()
+            }
+        }
+    }
+    return t
+}
+
+fn fallen_towel(seed: i32) -> Thing {
+    var t = loose()
+    var d = dice(74, seed)
+    // folds that lie over one another
+    let whole = d.between(0.0, 360.0)
+    t.turn("y", whole, (8.0, 0.0, 8.0))
+    for k in 0..6 {
+        let (x, z) = (d.between(5.0, 9.0), d.between(4.6, 10.0))
+        let (w, h) = (d.between(3.0, 5.4), d.between(2.0, 4.0))
+        let turn = d.between(-28.0, 28.0)
+        let tilt = d.between(-9.0, 9.0)
+        let y = 0.1 + 0.16 * f64(k)
+        t.turn("y", turn, (x, 0.0, z))
+        t.turn("x", tilt, (x, y, z))
+        t.soft((x - w / 2.0, y - 0.1, z - h / 2.0), (x + w / 2.0, y + 0.5, z + h / 2.0), 0.22, "towel", [])
+        t.turn("x", -tilt, (x, y, z))
+        t.turn("y", -turn, (x, 0.0, z))
+    }
+    t.straight()
+    return t
+}
+
+/// A ball for the water: six stripes from one end to the other.
+fn ball(seed: i32) -> Thing {
+    var t = loose()
+    let r = 3.1
+    let flat_ = if seed == 2 { 0.72 } else { 1.0 }
+    let c: V = (8.0, r * flat_, 8.0)
+    t.lay("z", [28.0, 74.0, 0.0][usize.wrap(seed)], c, (0.0, 0.0, 0.0))
+    let colors = ["red", "white_plastic", "yellow", "white_plastic", "aqua", "white_plastic"]
+    let rings = 8
+    for i in 0..12 {
+        let turn = 30.0 * f64(i)
+        for k in 0..rings {
+            let (a, b) = (PI * f64(k) / f64(rings) - PI / 2.0, PI * f64(k + 1) / f64(rings) - PI / 2.0)
+            let (ra, rb) = (r * cos(a), r * cos(b))
+            let (ya, yb) = (r * sin(a) * flat_, r * sin(b) * flat_)
+            let long = ((ra - rb) * (ra - rb) + (yb - ya) * (yb - ya)).sqrt()
+            let wide = ra.max(rb) * 0.268
+            t.turn("y", turn, c)
+            t.panel((c.0, c.1 + ya, c.2 + ra * 0.966), (c.0, c.1 + yb, c.2 + rb * 0.966), wide, long, colors[usize.wrap(i / 2)])
+            t.straight()
+        }
+    }
+    t.shadow((8.0 - r * 0.6, c.1 - r * 0.6 * flat_, 8.0 - r * 0.6), (8.0 + r * 0.6, c.1 + r * 0.6 * flat_, 8.0 + r * 0.6))
+    return t
+}
+
+/// A duck for the bath. It looks at whoever comes in.
+fn duck(seed: i32) -> Thing {
+    var t = loose()
+    t.lay("y", [0.0, 35.0, -50.0, 170.0][usize.wrap(seed)], (8.0, 0.0, 8.0), (0.0, 0.0, 0.0))
+    // its body, wider at the bottom, and a tail that goes up
+    t.tapered("y", (8.0, 0.0, 7.8), 1.0, 1.5, 0.0, 0.5, 10, "yellow", "", ALL)
+    t.tapered("y", (8.0, 0.0, 7.8), 1.5, 1.25, 0.5, 1.2, 10, "yellow", "", ALL)
+    t.tapered("y", (8.0, 0.0, 7.8), 1.25, 0.6, 1.2, 1.6, 10, "yellow", "", ALL)
+    t.turn("x", 34.0, (8.0, 1.0, 6.7))
+    t.soft((7.4, 0.6, 5.5), (8.6, 1.2, 7.2), 0.24, "yellow", [])
+    t.straight()
+    for way in [-1.0, 1.0] {
+        t.turn("y", way * 12.0, (8.0 + way * 1.3, 0.0, 7.6))
+        t.soft((8.0 + way * 1.3 - 0.18, 0.5, 6.7), (8.0 + way * 1.3 + 0.18, 1.2, 8.3), 0.12, "yellow", [])
+        t.straight()
+    }
+    // the head
+    t.tapered("y", (8.0, 0.0, 8.5), 0.5, 0.92, 1.3, 1.8, 10, "yellow", "", ALL)
+    t.round("y", (8.0, 0.0, 8.5), 0.92, 1.8, 2.4, 10, "yellow")
+    t.tapered("y", (8.0, 0.0, 8.5), 0.92, 0.4, 2.4, 2.9, 10, "yellow", "", ALL)
+    t.soft((7.55, 1.75, 9.2), (8.45, 1.98, 10.0), 0.1, "red", [])
+    t.soft((7.65, 1.98, 9.2), (8.35, 2.16, 9.8), 0.08, "red", [])
+    for way in [-1.0, 1.0] {
+        t.turn("y", way * 32.0, (8.0, 0.0, 8.5))
+        t.solid((7.88, 2.2, 9.3), (8.12, 2.5, 9.42), "dark")
+        t.straight()
+    }
+    return t
+}
+
+/// Where the water of a shower goes.
+fn drain() -> Thing {
+    var t = loose()
+    t.solid((5.4, 0.0, 5.4), (10.6, 0.03, 10.6), "chrome")
+    t.laid_flat("drain", 5.6, 5.6, 4.8, 0.06)
+    return t
+}
+
+/// What there is for a ward and for the pools, as things.calx has the rest.
+pub fn ward_things() -> List<(str, List<Layer>)> {
+    return [
+        ("bed", [(4, bed), (5, pillow)]),
+        ("bed_foot", [(3, bed_foot), (7, at_foot)]),
+        ("drip_stand", [(5, drip_stand)]),
+        ("curtain", [(5, curtain)]),
+        ("curtain_top", [(3, curtain_top)]),
+        ("wheelchair", [(4, wheelchair)]),
+        ("bedside", [(1, |_| bedside()), (6, by_bed)]),
+        ("trolley", [(1, |_| trolley()), (7, |i| on_trolley(true, i)), (5, |i| on_trolley(false, i))]),
+        ("gauze", [(7, gauze)]),
+        ("slippers", [(5, slippers)]),
+        ("sink", [(1, |_| sink())]),
+        ("mirror", [(1, |_| mirror())]),
+        ("films", [(1, |_| films())]),
+        ("eye_chart", [(1, |_| poster("eye_chart", 4.6, 2.0, 6.8, 0.12, "folder"))]),
+        ("skeleton", [(1, |_| skeleton())]),
+        ("wash", [(1, |_| poster("wash", 5.2, 4.6, 5.6, 0.06, "crumpled"))]),
+        ("bedhead", [(3, bedhead)]),
+        ("tv", [(1, |_| tv())]),
+        ("pool_locker", [(5, pool_locker)]),
+        ("bench", [(1, |_| bench()), (7, on_bench)]),
+        ("lounger", [(4, lounger)]),
+        ("lounger_foot", [(3, lounger_foot)]),
+        ("shower", [(1, |_| shower())]),
+        ("no_diving", [(1, |_| poster("no_diving", 2.4, 3.6, 11.2, 0.16, "white_plastic"))]),
+        ("depth", [(1, |_| poster("depth", 5.6, 10.6, 4.0, 0.03, "ceramic"))]),
+        ("life_ring", [(1, |_| life_ring())]),
+        ("hooks", [(5, hooks)]),
+        ("fallen_towel", [(5, fallen_towel)]),
+        ("ball", [(3, ball)]),
+        ("duck", [(4, duck)]),
+        ("drain", [(1, |_| drain())]),
+    ]
+}
