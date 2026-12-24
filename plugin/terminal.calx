@@ -1,0 +1,419 @@
+/// The computers that are on, which people can type at.
+///
+/// Everything is one box of text, as on an old screen: what the machine wrote, and after the last prompt what they did.
+module terminal
+
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, Location, Player, RegionCtx, VIRTUAL_KIND_DIALOG, VirtualObject}
+import calcite.attrs.{Owner, message, nbt, on, on_dialog, save, session}
+import calcite.kit.{Delivery, Dialog, DialogAnswer, Event, To, log}
+import config.{Config}
+import files.{files_of, listing, number_of, read}
+import lamps.{lights_out}
+import level.{D, LEVEL, STATES, W}
+import noises.{Ears, floor, ring_near}
+import pieces.{SIDE, piece_at}
+import place.{in_there}
+import slips.{way_out}
+import sounds.{play}
+import std.math.{PI, atan2}
+import trips.{Inside, is_inside}
+
+const PROMPT: str = "C:\\>"
+/// The lines a screen has, and how wide one is, in the pixels the game's letters are made of. The box is 200 across.
+const LINES: i32 = 15
+const WIDE: i32 = 188
+/// How wide each letter is with the gap after it, from the space on. What's past them is 9.
+const WIDTHS: [i32; 95] = [
+    4, 2, 4, 6, 6, 6, 6, 2, 4, 4, 4, 6, 2, 6, 2, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 2, 2, 5, 6, 5, 6,
+    7, 6, 6, 6, 6, 6, 6, 6, 6, 4, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 4, 6, 4, 6, 6,
+    3, 6, 6, 6, 6, 6, 5, 6, 6, 2, 6, 5, 3, 6, 6, 6, 6, 6, 6, 6, 4, 6, 6, 6, 6, 6, 6, 4, 2, 4, 7,
+]
+/// How far from the machine someone can be and still use it.
+const REACH: f64 = 7.0
+
+/// Pieces each way to look for a way out in.
+const FAR: i32 = 24
+/// Ticks between two times anyone puts the lamps out from a machine.
+const BREAKER: i64 = 12000
+/// Messages the board keeps, how many it shows, and how long one can be.
+const KEPT: usize = 60
+const SHOWN: usize = 4
+const LONGEST: usize = 90
+
+/// The machine someone sits at.
+@session(per: Owner.Player)
+pub struct Screen {
+    /// What they see, or 0.
+    pub object: u64 = 0
+    /// What was in the box when they got it.
+    pub shown: String = ""
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub z: i32 = 0
+}
+
+/// What someone left for the others.
+@nbt
+pub struct Note {
+    pub by: String = ""
+    pub said: String = ""
+}
+
+@save(per: Owner.Global)
+pub struct Board {
+    pub notes: List<Note> = []
+}
+
+@session(per: Owner.Global)
+pub struct Breaker {
+    /// When the lamps can be put out again.
+    pub next: i64 = 0
+}
+
+/// What someone typed. It goes to the part of the server that runs where they are, by way of the one that knows everyone's things where it has to.
+@message(region: "typed_in", global: "typed_for_all")
+pub struct Said {
+    /// Their handle. Calcite can't look up who answered a dialog as it's answered (CAL-3190).
+    pub who: u64 = 0
+    pub object: u64 = 0
+    /// Nothing when they left.
+    pub said: String = ""
+    pub left: bool = false
+    /// What it says to that, if it's known already.
+    pub answer: String = ""
+}
+
+/// Rings a telephone near someone, for somebody at a machine.
+@message(region: "rung")
+pub struct Rung {
+    pub who: u64 = 0
+}
+
+// ---- the screen
+
+/// Sits someone down at a machine.
+pub fn sit(ctx: RegionCtx, p: Player, x: i32, y: i32, z: i32) ! AbiError {
+    try stand_up(ctx, p)
+    try (Screen { x: x, y: y, z: z }).put(ctx, p)
+    try write(ctx, p, "NOWHERE-DOS 6.2\n\nType HELP to see what it does.")
+}
+
+/// Takes what they see away.
+pub fn stand_up(ctx: RegionCtx, p: Player) ! AbiError {
+    let screen = try Screen.of(ctx, p)
+    if screen.object != 0 {
+        take_away(ctx, screen.object)
+        try Screen.clear(ctx, p)
+    }
+}
+
+@on("player_quit")
+pub fn got_up(ctx: RegionCtx, e: Event) ! AbiError {
+    let p = e.player("player") else return
+    try stand_up(ctx, p)
+}
+
+fn take_away(ctx: RegionCtx, object: u64) {
+    match ctx.virtual_destroy(VirtualObject { raw: object }) {
+        ok => {},
+        // it's gone already where the plugin was loaded again
+        err(_) => {},
+    }
+}
+
+/// Shows this over a new prompt.
+fn write(ctx: RegionCtx, p: Player, text: String) ! AbiError {
+    var screen = try Screen.of(ctx, p)
+    var lines = wrapped(text)
+    let most = usize.wrap(LINES - 2)
+    if lines.len() > most {
+        lines = lines[lines.len() - most..].copy()
+    }
+    lines.push(String(PROMPT))
+    screen.shown = lines.join("\n")
+    var dialog = Dialog { title: "PC {number_of(screen.x, screen.z)}", buttons: ["Enter", "Leave"] }
+    dialog.text("screen", "Computer", max_length: 2000, lines: LINES, initial: screen.shown.copy())
+    let shown = try ctx.virtual_create(VIRTUAL_KIND_DIALOG, dialog.spec())
+    try ctx.virtual_show(shown, p)
+    screen.object = shown.raw
+    try screen.put(ctx, p)
+}
+
+fn wide_of(text: String) -> i32 {
+    var sum = 0
+    for r in text.runes() {
+        let n = u32(r)
+        sum += if n >= 32 and n < 127 { WIDTHS[usize(n - 32)] } else { 9 }
+    }
+    return sum
+}
+
+/// Breaks text into lines that fit, between words where it can.
+fn wrapped(text: String) -> List<String> {
+    var out: List<String> = []
+    for line in text.lines() {
+        var row = String()
+        for word in line.split(" ") {
+            let longer = if row.is_empty() { word.copy() } else { "{row} {word}" }
+            if row.is_empty() or wide_of(longer.copy()) <= WIDE {
+                row = longer
+            } else {
+                out.push(row)
+                row = word.copy()
+            }
+        }
+        out.push(row)
+    }
+    return out
+}
+
+/// What they typed, wherever in the box: all that's between what's still there from the start and to the end.
+fn typed_of(shown: String, text: String) -> String {
+    let (a, b) = (shown.to_bytes(), text.to_bytes())
+    let most = a.len().min(b.len())
+    var first = 0usize
+    while first < most and a[first] == b[first] {
+        first += 1
+    }
+    var last = 0usize
+    while last < most - first and a[a.len() - 1 - last] == b[b.len() - 1 - last] {
+        last += 1
+    }
+    // letters only, and one space where there were more
+    var words: List<String> = []
+    var word = String()
+    for r in (String.from_utf8(b[first..b.len() - last].copy()) ?? String()).runes() {
+        if u32(r) > 32 and u32(r) < 127 {
+            word.push(r)
+        } else if not word.is_empty() {
+            words.push(word)
+            word = String()
+        }
+    }
+    if not word.is_empty() {
+        words.push(word)
+    }
+    return words.join(" ")
+}
+
+// ---- what they typed
+
+@on_dialog
+pub fn typed(ctx: GlobalCtx, answer: DialogAnswer) ! AbiError {
+    let text = answer.fields.find("screen") else return
+    let said = typed_of((try Screen.of(ctx, answer.player)).shown, text)
+    let word = (said.split_once(" ") ?? (said.copy(), String())).0.to_upper_root()
+    let went = answer.button != 0 or word == "BYE" or word == "EXIT" or word == "LOGOUT"
+    let to = match word {
+        "WHO" | "USERS" | "MAIL" | "MSG" | "LAMPS" | "LIGHTS" | "DIAL" | "CALL" => To.Global,
+        _ => To.Player(answer.player),
+    }
+    try (Said { who: answer.player.raw, object: answer.object.raw, said: said, left: went }).send(ctx, to, Delivery {})
+}
+
+pub fn typed_for_all(ctx: GlobalCtx, t: Said) ! AbiError {
+    let p = Player { raw: t.who }
+    let (first, rest) = t.said.split_once(" ") ?? (t.said.copy(), String())
+    let tells = match first.to_upper_root() {
+        "WHO" | "USERS" => try who_is_on(ctx),
+        "MAIL" | "MSG" => try mail(ctx, p, rest),
+        "LAMPS" | "LIGHTS" => try lamps(ctx, rest.to_upper_root()),
+        _ => try dial(ctx, rest),
+    }
+    try (Said { who: t.who, object: t.object, said: t.said.copy(), left: t.left, answer: tells }).send(ctx, To.Player(p), Delivery {})
+}
+
+pub fn typed_in(ctx: RegionCtx, t: Said) ! AbiError {
+    let p = Player { raw: t.who }
+    let screen = try Screen.of(ctx, p)
+    if screen.object != t.object or screen.object == 0 {
+        return
+    }
+    let at = try ctx.player_location(p)
+    let (dx, dz) = (at.x - f64(screen.x) - 0.5, at.z - f64(screen.z) - 0.5)
+    let (x, y, z) = (f64(screen.x) + 0.5, f64(screen.y) + 0.5, f64(screen.z) + 0.5)
+    if t.left or dx * dx + dz * dz > REACH * REACH or not (try is_inside(ctx, p)) {
+        try stand_up(ctx, p)
+        return
+    }
+    try play(ctx, p, "click", x, y, z, 0.5, 1.4)
+    let tells = if t.answer.is_empty() { try answer_to(ctx, p, at, screen, t.said) } else { t.answer.copy() }
+    take_away(ctx, screen.object)
+    try write(ctx, p, "{PROMPT}{t.said}\n{tells}")
+}
+
+fn answer_to(ctx: RegionCtx, p: Player, at: Location, screen: Screen, said: String) -> String ! AbiError {
+    let (first, rest) = said.split_once(" ") ?? (said.copy(), String())
+    let word = first.to_upper_root()
+    match word {
+        "" => return "",
+        "HELP" | "?" => return "DIR - what's on this machine\nTYPE - read a file\nMAP - the walls around here\nEXITS - the nearest way out\nDIAL - ring a telephone\nWHO - who else is on\nMAIL - read the board, or write on it\nLAMPS - the mains\nBYE",
+        "DIR" | "LS" => return listing(screen.x, screen.z),
+        "TYPE" | "CAT" | "READ" | "OPEN" => return read(screen.x, screen.z, rest.to_upper_root()),
+        "CLS" | "CLEAR" => return "",
+        "MAP" => return map(at),
+        "EXITS" => return try exits(ctx, at),
+        "RING" => {
+            var ears = try Ears.of(ctx, p)
+            let there = ring_near(at, 24.0, mut ears)
+            try ears.put(ctx, p)
+            return if there { "Ringing." } else { "No line." }
+        }
+        "DATE" | "TIME" => return "Current date is 23-09-1996\nCurrent time is  3:18",
+        "VER" => return "NOWHERE-DOS 6.2\nLicensed to this floor",
+        "CD" | "A:" | "D:" => return "There is nowhere else on this machine.",
+        "DEL" | "FORMAT" | "ERASE" => return "Access denied",
+        _ => {},
+    }
+    // a file by its name alone
+    if files_of(screen.x, screen.z).any(|f| f.0 == word or f.0.starts_with("{word}.")) {
+        return read(screen.x, screen.z, word)
+    }
+    return "Bad command or file name"
+}
+
+/// Which way someone looks, as steps in x and z for one ahead of them.
+fn ahead_of(at: Location) -> (i32, i32) {
+    let turn = i32.saturate((f64(at.yaw) / 90.0 + 0.5).floor()).floor_mod(4)
+    return [(0, 1), (-1, 0), (0, -1), (1, 0)][usize.wrap(turn)]
+}
+
+/// The walls around someone, two blocks to a letter, with up being ahead of them.
+fn map(at: Location) -> String {
+    let (ax, az) = ahead_of(at)
+    // to their right
+    let (rx, rz) = (-az, ax)
+    let (x, z) = (floor(at.x), floor(at.z))
+    var lines: List<String> = []
+    for row in 0..12 {
+        var line = String()
+        for column in 0..20 {
+            let (up, right) = ((6 - row) * 2, (column - 10) * 2)
+            if up == 0 and right == 0 {
+                line.push_str("╬")
+                continue
+            }
+            let wall = [(0, 0), (1, 0), (0, 1), (1, 1)].any(|s| is_wall(x + ax * (up + s.0) + rx * (right + s.1), z + az * (up + s.0) + rz * (right + s.1)))
+            line.push_str(if wall { "█" } else { "▒" })
+        }
+        lines.push(line)
+    }
+    return lines.join("\n")
+}
+
+/// Whether there's wall at a place, by the plan.
+fn is_wall(x: i32, z: i32) -> bool {
+    let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
+    let (column, row) = piece_at(px, pz)
+    let (sx, sz) = (x + (column - px) * SIDE, z + (row - pz) * SIDE)
+    return STATES[usize(LEVEL[usize.wrap((2 * D + sz) * W + sx)])].starts_with("nowhere:wall")
+}
+
+/// Which way the nearest way out is, for someone who looks where they look.
+fn exits(ctx: RegionCtx, at: Location) -> String ! AbiError {
+    if not (try Config.get(ctx)).exits_to_find {
+        return "None on file."
+    }
+    let (px, pz) = (floor(at.x).floor_div(SIDE), floor(at.z).floor_div(SIDE))
+    var least = 1.0e18
+    var there = (0.0, 0.0)
+    for dz in -FAR..FAR + 1 {
+        for dx in -FAR..FAR + 1 {
+            let out = way_out(px + dx, pz + dz) else continue
+            let (x, z) = (f64(out.x) + 0.5 - at.x, f64(out.z) + 0.5 - at.z)
+            if x * x + z * z < least {
+                least = x * x + z * z
+                there = (x, z)
+            }
+        }
+    }
+    if least > 1.0e17 {
+        return "None on file."
+    }
+    // to the right of where they look, in eighths of a turn
+    let turn = atan2(-there.0, there.1) * 180.0 / PI - f64(at.yaw)
+    let ways = ["straight ahead of you", "ahead and to the right", "to your right", "behind you, to the right", "behind you", "behind you, to the left", "to your left", "ahead and to the left"]
+    let way = ways[usize.wrap(i32.saturate((turn / 45.0 + 0.5).floor()).floor_mod(8))]
+    let far = i32.saturate(least.sqrt() / 10.0 + 0.5) * 10
+    return "One wall was never finished. It has no skirting.\n\nAbout {far.max(10)} paces, {way}."
+}
+
+// ---- what's the same for everyone
+
+fn who_is_on(ctx: GlobalCtx) -> String ! AbiError {
+    var lines: List<String> = []
+    for i in try in_there(ctx) {
+        let p = Player { raw: i.player }
+        let since = (try Inside.of(ctx, p)).since / 1200
+        lines.push("{try ctx.player_name(p)}, {since} min")
+    }
+    if lines.len() > 9 {
+        let more = lines.len() - 9
+        lines.truncate(9)
+        lines.push("and {more} more")
+    }
+    lines.push("(no name), since 1974")
+    return lines.join("\n")
+}
+
+fn mail(ctx: GlobalCtx, p: Player, said: String) -> String ! AbiError {
+    var board = try Board.of(ctx)
+    if said.is_empty() {
+        if board.notes.is_empty() {
+            return "Nothing on the board.\n\nMAIL and a few words puts them there."
+        }
+        let from = board.notes.len().max(SHOWN) - SHOWN
+        return board.notes[from..].map(|n| "{n.by}: {n.said}").join("\n")
+    }
+    let name = try ctx.player_name(p)
+    let short = said[..said.len().min(LONGEST)]
+    board.notes.push(Note { by: name.copy(), said: short.copy() })
+    if board.notes.len() > KEPT {
+        _ = board.notes.remove(0)
+    }
+    try board.put(ctx)
+    try log(ctx, LOG_LEVEL_WARN, "{name} wrote on the board: {short}")
+    return "It's on the board."
+}
+
+fn lamps(ctx: GlobalCtx, how: String) -> String ! AbiError {
+    let now = try ctx.server_tick()
+    var breaker = try Breaker.of(ctx)
+    if how != "OFF" {
+        return if now < breaker.next { "Breaker 1 of 1 has tripped. Leave it to cool." } else { "Breaker 1 of 1 is closed.\n\nLAMPS OFF opens it, for this floor and all the others." }
+    }
+    if (try Config.get(ctx)).lights_out_minutes <= 0.0 {
+        return "Access denied"
+    }
+    if now < breaker.next {
+        return "Breaker 1 of 1 has tripped. Leave it to cool."
+    }
+    breaker.next = now + BREAKER
+    try breaker.put(ctx)
+    try lights_out(ctx, 600)
+    return "Breaker 1 of 1 is open."
+}
+
+fn dial(ctx: GlobalCtx, name: String) -> String ! AbiError {
+    if name.is_empty() {
+        return "DIAL and the name of someone who's on. RING tries the nearest telephone."
+    }
+    for i in try in_there(ctx) {
+        let p = Player { raw: i.player }
+        if (try ctx.player_name(p)).to_upper_root() == name.to_upper_root() {
+            try (Rung { who: p.raw }).send(ctx, To.Player(p), Delivery {})
+            return "Ringing."
+        }
+    }
+    return "{name} isn't on."
+}
+
+pub fn rung(ctx: RegionCtx, r: Rung) ! AbiError {
+    let p = Player { raw: r.who }
+    if not (try is_inside(ctx, p)) {
+        return
+    }
+    var ears = try Ears.of(ctx, p)
+    _ = ring_near(try ctx.player_location(p), 24.0, mut ears)
+    try ears.put(ctx, p)
+}

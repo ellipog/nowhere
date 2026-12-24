@@ -1,7 +1,7 @@
 /// The level's own dimension.
 module place
 
-import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, REGISTRY_BIOME, WORLDGEN_STAGE_BIOMES, WORLDGEN_STAGE_STRUCTURE_STARTS, WORLDGEN_STAGE_TERRAIN, WORLD_OPEN_STATE_FAILED, WORLD_OPEN_STATE_READY, World, WorldgenCtx}
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, PlayerInfo, REGISTRY_BIOME, WORLDGEN_STAGE_BIOMES, WORLDGEN_STAGE_STRUCTURE_STARTS, WORLDGEN_STAGE_TERRAIN, WORLD_OPEN_STATE_FAILED, WORLD_OPEN_STATE_READY, World, WorldgenCtx}
 import calcite.attrs.{Owner, every, on, override, session}
 import calcite.kit.{Event, log, to_bytes}
 import level.{BOTTOM, D, FURNITURE_FIRST, LAYERS, LEVEL, STATES, W, WHEN, WITH_CHAIR, WITH_HOLE}
@@ -10,6 +10,15 @@ import slips.{Landing, way_out}
 import std.nbt.{Tag}
 
 pub const WORLD: str = "nowhere:backrooms"
+
+/// Everyone in the level.
+pub fn in_there(ctx: GlobalCtx) -> List<PlayerInfo> ! AbiError {
+    var all = try ctx.server_players()
+    // the level can still be on its way, just after the server started
+    let ok(world) = ctx.world_by_name(String(WORLD)) else return []
+    all.retain(|i| i.world == world.raw)
+    return all
+}
 
 /// The level on its way, or 0.
 @session(per: Owner.Global)

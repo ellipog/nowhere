@@ -9,6 +9,8 @@
 //   title NAME actionbar "look 90 10"     turns to face that way, and so far down
 //   title NAME actionbar "use 8 64 3"     clicks a block with its main hand
 //   title NAME actionbar "/nowhere in"    runs a command
+//   title NAME actionbar "type MAP"       types that after what's in the text box it was shown last, and presses the first button
+//   title NAME actionbar "press 1"        presses that button of what it was shown last, counted from 0
 //
 // Of what it hears it says how far away it is, how loud, and what the game's time was.
 //
@@ -67,6 +69,21 @@ fn readable(b: List<u8>) -> String {
     return String.from_utf8(out) ?? String()
 }
 
+/// What a dialog's bytes have under a name, as text.
+fn under(b: List<u8>, name: str) -> String {
+    // a tag that holds text, its name with the length before it, and the text's length
+    var key: List<u8> = [8]
+    put_u16_be(mut key, u16.wrap(name.len()))
+    key.extend(name.to_bytes())
+    for i in 0usize..b.len().max(key.len() + 2) - key.len() - 2 {
+        if b[i..i + key.len()] == key {
+            let from = i + key.len()
+            return String.from_utf8(b[from + 2..from + 2 + usize(u16_be(b, from))].copy()) ?? String("(not text)")
+        }
+    }
+    return String()
+}
+
 enum State {
     Login
     Setup
@@ -99,6 +116,10 @@ struct Bot {
     ticks: i32 = 0
     /// How many blocks it clicked.
     uses: i32 = 0
+    /// The last dialog's text box, its name and what was in it, and what its buttons are called, without the number at the end.
+    field: String = ""
+    shown: String = ""
+    buttons: String = ""
 }
 
 impl Bot {
@@ -130,6 +151,23 @@ impl Bot {
         put_text(mut me, name)
         me.extend([0u8; 16])
         self.send(0, me)
+    }
+
+
+    /// Presses a button of the last dialog, with this in its text box.
+    fn press(self, button: i32, text: String) {
+        var tag: List<u8> = [10, 8]
+        for part in [self.field.copy(), text.copy()] {
+            let bytes = part.to_bytes()
+            put_u16_be(mut tag, u16.wrap(bytes.len()))
+            tag.extend(bytes)
+        }
+        tag.push(0)
+        var out: List<u8> = []
+        put_text(mut out, "{self.buttons}{button}")
+        put_varint(mut out, tag.len())
+        out.extend(tag)
+        self.send(68, out)
     }
 
     /// Answers what a pack's offer is up to.
@@ -285,6 +323,10 @@ impl Bot {
                     self.uses += 1
                     out.extend([0u8, 0, u8.wrap(self.uses)])
                     self.send(66, out)
+                } else if words[0] == "type" {
+                    self.press(0, "{self.shown}{told[4..].trim()}")
+                } else if words.len() == 2 and words[0] == "press" {
+                    self.press(i32.parse(words[1]) ?? 0, self.shown.copy())
                 } else if told.starts_with("/") {
                     var out: List<u8> = []
                     put_text(mut out, told[1..])
@@ -311,6 +353,14 @@ impl Bot {
             let (x, y, z) = (part[0], part[1], part[2])
             let away = ((x - self.x) * (x - self.x) + (y - self.y) * (y - self.y) + (z - self.z) * (z - self.z)).sqrt()
             self.says("hears {name[8..]}, {away:.1} blocks away at {x} {y} {z}, {f32_be(rest, at + 12):.2} loud, at {self.time + i64(self.ticks - self.told)}")
+        } else if id == 143 {
+            self.says(String("the dialog closes"))
+        } else if id == 144 {
+            self.field = under(rest, "key")
+            self.shown = under(rest, "initial")
+            let first = under(rest, "id")
+            self.buttons = first[..first.len().max(1) - 1]
+            self.says("is shown {under(rest, "title")} {self.buttons} {self.field}\n{self.shown}")
         } else if id == 122 {
             if rest[0] == 2 {
                 self.says("no more {readable(rest[2..].copy())}")

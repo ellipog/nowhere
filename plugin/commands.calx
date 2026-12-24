@@ -1,14 +1,15 @@
 module commands
 
-import calcite.{AbiError, BlockPos, GlobalCtx, LOG_LEVEL_WARN, Player, PlayerInfo, RegionCtx, Uuid, World}
+import calcite.{AbiError, BlockPos, GlobalCtx, LOG_LEVEL_WARN, Player, RegionCtx, Uuid, World}
 import calcite.attrs.{command, message}
 import calcite.kit.{CommandInput, Delivery, Part, Source, Text, TickCtx, To, arg_player, arg_spec, arg_text, arg_value, command_spec, is_command, log, need, parser_of, reply, string_parser, suggest, tell}
 import figure.{Figure}
 import lamps.{lights_out}
 import marks.{looked_at, mark, marks_near, unmark}
-import place.{WORLD}
+import place.{in_there}
 import spots.{Spots, forget_spot, name_spot}
 import std.nbt.{Tag}
+import terminal.{Board}
 import trips.{Closed, Inside, REFUSED, TURNED_DOWN, Trip, is_inside, slip_in, slip_out}
 
 const NODE: str = "nowhere.admin"
@@ -30,6 +31,7 @@ impl Part for Nowhere {
         try add(ctx, "unspot", ["spot"], 1, "global")
         try add(ctx, "dark", ["seconds"], 0, "global")
         try add(ctx, "figure", ["who"], 0, "global")
+        try add(ctx, "wipe", [], 0, "global")
         try add(ctx, "spot", ["name"], 1, "region")
         try add(ctx, "mark", ["spot", "at"], 0, "region")
         try add(ctx, "unmark", ["at"], 0, "region")
@@ -89,6 +91,7 @@ fn run(global: GlobalCtx, region: RegionCtx, cmd: CommandInput) -> Text ! Text {
         "unspot" => try unspot(global, cmd),
         "dark" => try dark(global, cmd),
         "figure" => try send_figure(global, cmd),
+        "wipe" => try wipe(global),
         "spot" => try spot(region, cmd),
         "mark" => try marked(region, cmd),
         "unmark" => try unmarked(region, cmd),
@@ -146,6 +149,12 @@ fn send_figure(ctx: GlobalCtx, cmd: CommandInput) -> Text ! Text {
     return Text.plain("It's behind {try ctx.player_name(p)}.")
 }
 
+/// Takes everything off the board the computers show.
+fn wipe(ctx: GlobalCtx) -> Text ! Text {
+    try (Board {}).put(ctx)
+    return Text.plain("The board is empty.")
+}
+
 // ---- in and out
 
 /// Asks the region a player is in to send them in or take them out.
@@ -197,14 +206,6 @@ pub fn carry_out(ctx: RegionCtx, errand: Errand) ! AbiError {
     try log(ctx, LOG_LEVEL_WARN, "{try ctx.player_name(p)} didn't slip: {why.markup}")
 }
 
-/// Everyone in the level.
-fn in_there(ctx: GlobalCtx) -> List<PlayerInfo> ! AbiError {
-    var all = try ctx.server_players()
-    // the level can still be on its way, just after the server started
-    let ok(world) = ctx.world_by_name(String(WORLD)) else return []
-    all.retain(|i| i.world == world.raw)
-    return all
-}
 
 fn who_is_in(ctx: GlobalCtx) -> Text ! Text {
     var lines: List<String> = []

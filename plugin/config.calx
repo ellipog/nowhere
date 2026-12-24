@@ -27,6 +27,8 @@ pub struct Config {
     pub figure_minutes: f64 = 15.0
     /// The machines in there sell almond water, one bottle to a player every five minutes.
     pub almond_water: bool = true
+    /// People can use the computers that are on. There's a board on them that everyone in there writes on, which /nowhere wipe empties.
+    pub computers: bool = true
     /// Minutes until you're back by yourself. 0 is never.
     pub time_limit: i32 = 0
     /// What dying in there does. "stay" puts you back where you came in, "leave" takes you out, both with your things and no death, and "normal" is a death as anywhere.

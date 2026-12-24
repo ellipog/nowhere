@@ -85,6 +85,15 @@ impl Ears {
     pub fn after(mut self, name: str, x: f64, y: f64, z: f64, loud: f64, at: i64) {
         self.due.push(Due { name: String(name), x: x, y: y, z: z, loud: loud, at: at })
     }
+
+    /// Has a telephone ring for them.
+    fn call(mut self, s: Source) {
+        self.rings = 6
+        self.ring_in = 0
+        self.ring_x = s.x
+        self.ring_y = s.y
+        self.ring_z = s.z
+    }
 }
 
 /// Something in the level that makes a sound.
@@ -316,6 +325,18 @@ fn ringing(ctx: RegionCtx, p: Player, at: Location, ears: mut Ears) ! AbiError {
     }
 }
 
+/// Has the telephone that's nearest to someone ring, if there's one this near.
+pub fn ring_near(at: Location, reach: f64, ears: mut Ears) -> bool {
+    var least = reach
+    for s in sources(at, reach) {
+        if s.kind == PHONE and s.away < least {
+            least = s.away
+            ears.call(s)
+        }
+    }
+    return least < reach
+}
+
 /// Something not far from someone does what it does, with nobody at it.
 fn something(ctx: RegionCtx, p: Player, at: Location, ears: mut Ears) ! AbiError {
     var could: List<Source> = []
@@ -332,11 +353,8 @@ fn something(ctx: RegionCtx, p: Player, at: Location, ears: mut Ears) ! AbiError
     }
     let s = could[usize.wrap((try ctx.random_u64()) % u64(could.len()))]
     if s.kind == PHONE {
+        ears.call(s)
         ears.rings = 4 + i32.saturate(4.0 * try chance(ctx))
-        ears.ring_in = 0
-        ears.ring_x = s.x
-        ears.ring_y = s.y
-        ears.ring_z = s.z
         return
     }
     let name = match s.kind {

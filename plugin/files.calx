@@ -1,0 +1,78 @@
+/// What people wrote on the computers in there. A machine has five of these, by where it stands.
+module files
+
+import pieces.{SIDE, pick}
+
+/// Files on each machine.
+const HAS: usize = 5
+
+/// Each file's name and what it says. It has to fit on a screen, about twelve lines of thirty letters.
+pub const FILES: [(str, str); 26] = [
+    ("README.TXT", "This machine belongs to the third floor.\n\nIf you are not on the third floor, leave it on."),
+    ("MEMO14.TXT", "To: all staff\n\nThe stairs are not where they were. Until they are, use the corridor.\n\nDo not use the corridor after six."),
+    ("LUNCH.TXT", "Mon - canteen\nTue - canteen\nWed - could not find it\nThu - crisps\nFri - crisps"),
+    ("COUNT.TXT", "Desks on this floor\n\n 3 Sept - 212\n10 Sept - 218\n17 Sept - 231\n\nNobody is ordering them. I have stopped counting."),
+    ("RESIGN.DOC", "Dear Mr Halden,\n\nI am leaving on Friday. I looked for your office all week to tell you.\n\nI will leave this on the machine instead."),
+    ("CARPET.TXT", "The man came to measure for the new carpet. He said he would call out when he got to the far wall.\n\nThat was Tuesday."),
+    ("WALLS.TXT", "Some of the walls were never finished. You can tell by the skirting, they have none.\n\nJ. put his arm in one and it was cold. Then he put the rest of him in.\n\nHis coat is still here."),
+    ("HUM.TXT", "When the hum stops, stand still.\n\nIt always comes back. You get used to it.\n\nYou get so you can't sleep without it."),
+    ("LIFTS.TXT", "Someone in yellow on the camera by the lifts, 3:18 again.\n\nWe have no lifts. I went and looked. We do have the camera."),
+    ("SUIT.TXT", "It isn't one of ours. Ours are white.\n\nIf you see it, don't go and ask. L. went and asked, and the lamps went, and then there was only L.\n\nShe says she's fine."),
+    ("PHONES.TXT", "Extensions\n\n101 - front desk\n114 - pool\n130 - ward\n166 - boiler room\n\nAll of them ring in here."),
+    ("POOL.TXT", "The pool is on the plans now.\n\nI drew the plans. I did not draw a pool."),
+    ("WARD.TXT", "Beds 1 to 30 made up. Nobody admitted.\n\nBed 19 has been slept in again."),
+    ("BOOKING.TXT", "Your room is ready. We have you down until checkout.\n\nWe do not have a checkout."),
+    ("NIGHT.LOG", "02:10 lamps out, 40 seconds\n02:11 lamps on\n02:11 one more chair than before\n03:18 lamps out"),
+    ("TAPE.TXT", "Found a camcorder in the stationery cupboard, still recording.\n\nWatched the tape. It's of me, finding it."),
+    ("HOURS.TXT", "Hours worked this week: 168\n\nPlease check that this is right, and sign."),
+    ("KEY.TXT", "The key to the fire door is on a hook next to the fire door.\n\nOn the other side."),
+    ("WATER.TXT", "Drink what the machine gives you. It tastes of almonds and it does you good.\n\nDo not drink what's on the floor. Do not ask who fills the machine."),
+    ("PACES.TXT", "Paced it out. After 240 steps the stains on the carpet start again from the beginning.\n\nThe rooms don't. That's how I know I'm not going in circles."),
+    ("DOORS.TXT", "Tried 88 doors today. 88 locked.\n\nSomebody knocked back at one of them. I said sorry."),
+    ("PARTY.TXT", "Cake for Anne at three, in the meeting room with nine chairs.\n\nIf yours has eight, go out and come in again."),
+    ("MUM.DOC", "Dear Mum,\n\nThe job is fine. It's warm and it's quiet, and nobody bothers me.\n\nThey haven't told me what it is yet."),
+    ("CLOCKS.TXT", "All the clocks are right. I checked them against each other.\n\nI had nothing else to check them against."),
+    ("LAMPS.TXT", "Changed the tube in the hall. The old one still worked.\n\nIt works in the bin as well."),
+    ("SHOPPING.TXT", "milk\nbread\nsomething with a window"),
+]
+
+/// The number on a machine's front.
+pub fn number_of(x: i32, z: i32) -> u32 {
+    return 1000 + pick(x, z, 91) % 9000
+}
+
+/// The files a machine has.
+pub fn files_of(x: i32, z: i32) -> List<(str, str)> {
+    var out: List<(str, str)> = []
+    for k in 0u32..40 {
+        let f = FILES[usize(pick(x, z, 100 + k)) % FILES.len()]
+        if out.len() < HAS and not out.any(|o| o.0 == f.0) {
+            out.push(f)
+        }
+    }
+    return out
+}
+
+pub fn listing(x: i32, z: i32) -> String {
+    var lines: List<String> = ["Volume in drive C is FLOOR {pick(x.floor_div(SIDE), z.floor_div(SIDE), 93) % 40}", ""]
+    var sum = 0usize
+    for (name, text) in files_of(x, z) {
+        lines.push("{name}  {text.len()}")
+        sum += text.len()
+    }
+    lines.push("")
+    lines.push("{HAS} files, {sum} bytes. 0 bytes free")
+    return lines.join("\n")
+}
+
+pub fn read(x: i32, z: i32, name: String) -> String {
+    if name.is_empty() {
+        return "Required parameter missing"
+    }
+    for (file, text) in files_of(x, z) {
+        if file == name or file.starts_with("{name}.") {
+            return String(text)
+        }
+    }
+    return "File not found - {name}"
+}

@@ -11,6 +11,7 @@ import noises.{Ears}
 import pack.{Publish, Published}
 import place.{Generator, OpenLevel, Opened, Opening}
 import spots.{Spots}
+import terminal.{Board, Breaker, GotUp, Rung, Said, Screen, Typed}
 import trips.{Answered, Beat, Broke, ChooseSeed, Closed, Hurt, Inside, Joined, Placed, Seed, Stepped, Trip, Way}
 
 @plugin(id: "nowhere", name: "Nowhere", version: "0.1.0")
@@ -43,6 +44,13 @@ pub struct NowherePlugin {
     left: Left
     hands: Hands
     touched: Touched
+    screen: Screen
+    board: Board
+    breaker: Breaker
+    typed: Typed
+    said: Said
+    rung: Rung
+    got_up: GotUp
     hurt: Hurt
     stepped: Stepped
     broke: Broke
