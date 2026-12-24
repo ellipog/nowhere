@@ -33,6 +33,8 @@ public final class Rig {
     private static int quiet;
     /** Whether the script waits for `Act` to get where it's going. */
     private static boolean arriving;
+    /** How often it looked for the world. */
+    private static int tries;
 
     private Rig() {}
 
@@ -83,9 +85,12 @@ public final class Rig {
             case "say" -> System.out.println("[rig] frame " + Film.asked() + ": " + rest);
             case "wait" -> waiting = Integer.parseInt(rest);
             case "world" -> {
-                if (mc.player == null) {
+                if (mc.player == null && ++tries < 200) {
                     LINES.addFirst(line);
                     waiting = 5;
+                } else {
+                    if (mc.player == null) System.out.println("[rig] there's no world");
+                    tries = 0;
                 }
             }
             case "chunks" -> {

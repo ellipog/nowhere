@@ -27,6 +27,15 @@ Start from_here(vec3 eye, vec3 offset, ivec3 block) {
     return Start(eye + vec3(block.x - base.x, block.y - 64, block.z - base.y) - offset, base, 0.0);
 }
 
+// From a lift's car, which is that far over the one it goes to, to where that is, as plugin/cover.calx has it: 7 bits each for how many
+// pieces that is, with 64 for none, and then 5 for the rest of the blocks.
+ivec3 shift_of(vec3 color) {
+    ivec3 c = ivec3(color * 255.0 + 0.5);
+    int bits = c.r << 16 | c.g << 8 | c.b;
+    ivec2 by = (ivec2(bits >> 17 & 127, bits >> 10 & 127) - 64) * SIDE + ivec2(bits >> 5 & 31, bits & 31);
+    return ivec3(by.x, -int(CAR_UP), by.y);
+}
+
 // On the other side of a doorway, for a place on it.
 Start from_there(vec3 color, vec3 origin, vec3 eye, vec3 offset, ivec3 block) {
     ivec3 c = ivec3(color * 255.0 + 0.5);
@@ -105,7 +114,9 @@ vec3 along(sampler2D atlas, ivec2 corner, Start s, vec3 origin, vec3 ray, vec3 r
 vec3 as_a_block(sampler2D atlas, ivec2 corner, vec3 color, vec3 eye, vec3 facing, float lit, vec3 offset, ivec3 block, Now now) {
     Start s = from_here(eye, offset, block);
     vec3 p = s.at;
-    vec3 light = furniture_light(atlas, corner, p.xz + vec2(to_sheet(s.base + ivec2(floor(p.xz))) + s.base), p, facing, lit, now);
+    // the light a little nearer to whoever looks, as there's none in a wall, and that's where a door's frame is
+    vec2 on = p.xz - normalize(eye.xz + 1e-5) * 0.3;
+    vec3 light = furniture_light(atlas, corner, on + vec2(to_sheet(s.base + ivec2(floor(on))) + s.base), p, facing, lit, now);
     light /= 1.0 + 0.42 * max(max(light.r, light.g) - 0.75, 0.0);
     return min(expose(through_air(color * (light + camera_lamp(eye, facing, now)), length(eye), light.r, now)), vec3(0.98));
 }

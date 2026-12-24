@@ -19,7 +19,7 @@
 //
 // It comes back by itself when it dies.
 
-import std.bytes.{f32_be, f64_be, put_f32_be, put_f64_be, put_u16_be, u16_be, u32_be}
+import std.bytes.{f32_be, f64_be, put_f32_be, put_f64_be, put_u16_be, u16_be, u32_be, u64_be}
 import std.env.{args}
 import std.math.{PI, cos, sin}
 import std.net.{Conn, Event, Net}
@@ -30,6 +30,11 @@ const PORT: u16 = 25996
 const PROTOCOL: usize = 779
 const TICK: u64 = 50000000
 const MOST: usize = 1 << 23
+
+/// Where a block is, out of the number for that.
+fn spot(at: i64) -> String {
+    return "{at >> 38} {at << 52 >> 52} {at << 26 >> 38}"
+}
 
 fn put_varint(out: mut List<u8>, value: usize) {
     var v = value
@@ -264,6 +269,19 @@ impl Bot {
     fn played(mut self, id: usize, rest: List<u8>) ! String {
         if id == 10 {
             self.says(String(if rest[16] == 0 { "a bar, so the lamps go out" } else { "no bar, so the lamps come on" }))
+        } else if id == 9 {
+            let (state, _) = varint(rest, 8) else return
+            self.says("block {spot(i64.wrap(u64_be(rest, 0)))} is {state}")
+        } else if id == 87 {
+            var (many, at) = varint(rest, 8) else return
+            var all: List<String> = []
+            while many > 0 {
+                let (one, next) = varint(rest, at) else return
+                all.push("{one >> 8 & 15} {one & 15} {one >> 4 & 15}: {one >> 12}")
+                at = next
+                many -= 1
+            }
+            self.says("blocks in a section: {all.join(", ")}")
         } else if id == 12 {
             // so many chunks a tick
             var out: List<u8> = []

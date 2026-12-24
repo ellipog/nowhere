@@ -56,11 +56,23 @@ bool of_level(out vec4 c) {
         c = vec4(as_a_block(Sampler0, corner, to_linear(texture(Sampler0, uv).rgb), eye, facing, plain, CameraOffset, CameraBlockPos, now_at(area, lit.xy, ahead, time)), 1.0);
         return true;
     }
-    bool rooms = lit.w == 4.0;
-    if (!rooms && !within(uv * vec2(textureSize(Sampler0, 0)) - vec2(corner), DOORWAY)) {
+    bool rooms = lit.w == 4.0 || lit.w == 5.0;
+    vec2 part = (uv * vec2(textureSize(Sampler0, 0)) - vec2(corner) - DOORWAY.xy) / DOORWAY.zw;
+    if (!rooms && (any(lessThan(part, vec2(-0.06))) || any(greaterThan(part, vec2(1.06))))) {
         return false;
     }
-    Start start = rooms ? from_here(origin, CameraOffset, CameraBlockPos) : from_there(color.rgb, origin, eye, CameraOffset, CameraBlockPos);
+    Start start;
+    if (rooms) {
+        start = from_here(origin, CameraOffset, CameraBlockPos + (lit.w == 5.0 ? shift_of(color.rgb) : ivec3(0)));
+    } else if (lit.w > 5.5) {
+        if (lit.w == 7.0 && abs(part.x - 0.5) * 2.0 > opening(time)) {
+            discard;
+        }
+        start = from_here(eye, CameraOffset, CameraBlockPos + shift_of(color.rgb));
+        start.far = length(eye - origin);
+    } else {
+        start = from_there(color.rgb, origin, eye, CameraOffset, CameraBlockPos);
+    }
     float far;
     c = vec4(along(Sampler0, corner, start, origin, eye - origin, px, py, !rooms, lit.xy, ahead, time, far), 1.0);
     if (rooms) {

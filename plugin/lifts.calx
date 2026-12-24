@@ -4,10 +4,11 @@
 /// lift.glsl draws the doors as they move, by the time of day. So all that changes does it as one of its rounds begins.
 module lifts
 
-import calcite.{AbiError, BlockBox, BlockPos, Chunk, Location, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, Task, Uuid, Vec3, World}
+import calcite.{AbiError, BlockBox, BlockPos, Chunk, Entity, Location, Player, REGISTRY_ENTITY_TYPE, RegionCtx, SOUND_CATEGORY_AMBIENT, Task, Uuid, Vec3, World}
 import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import config.{Config}
+import cover.{cover, cover_there, shift_bits}
 import mirror.{Guest, Image, Looks, go, leave, look_away, look_in, stand, visit, wipe}
 import noises.{AHEAD, EYES, Ears, floor, quiet}
 import pack.{hush}
@@ -139,6 +140,19 @@ pub struct Lift {
     pub before: List<Looks> = []
 }
 
+impl Lift {
+    /// Where one comes out, which is where one went in if it goes nowhere.
+    fn goes(self) -> Spot {
+        return if self.found { self.to } else { self.spot }
+    }
+
+    /// How far that is.
+    fn way(self) -> (i32, i32) {
+        let to = self.goes()
+        return (to.x - self.spot.x, to.z - self.spot.z)
+    }
+}
+
 /// The lifts in a chunk that do something.
 @session(per: Owner.Chunk)
 pub struct Lifts {
@@ -189,7 +203,8 @@ fn another(ctx: RegionCtx, from: Spot, on: i32) -> Spot? ! AbiError {
         for k in -ring..ring + 1 {
             for (x, z) in [(k, -ring), (k, ring), (-ring, k), (ring, k)] {
                 if let s = lift_of(px + x, pz + z) {
-                    if on < 0 or story(s.x, s.z) == on {
+                    // one that faces the same way, so nobody is turned around as they walk out
+                    if s.faces == from.faces and (on < 0 or story(s.x, s.z) == on) {
                         found.push(s)
                     }
                 }
@@ -397,16 +412,23 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
                 try sound(ctx, world, "lift_doors", x, high, z, 1.0)
                 l.does = ARRIVES
                 l.at += EARLY + OPENED
+                try view(ctx, world, l, true)
+                for r in l.riders {
+                    let p = try ctx.player_by_uuid(r.who)
+                    let (dx, dz) = l.way()
+                    try cover_there(ctx, p, now, 700, dx, dz)
+                }
             }
             ARRIVES => {
                 try car(ctx, world, l.spot, "car_there")
+                try view(ctx, world, l, false)
                 l.does = THERE
                 l.at = now + 400
             }
             _ => {
                 // whoever is still in there has had enough time
                 for s in try l.spot.people(ctx, world, -1, 1, Landing.y() + UP) {
-                    try step_out(ctx, world, l, s)
+                    try step_out(ctx, world, l, s, now)
                 }
                 l.riders = []
             }
@@ -430,13 +452,14 @@ fn walk(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
     let below = l.does == OPEN or (l.does == OPENS and l.at - now < 26)
     for s in try l.spot.people(ctx, world, -1, 1, Landing.y() + UP) {
         let was = l.riders.find(|r| r.who == s.who)
-        let goes_out = s.deep < 0.12 or (s.deep < 0.45 and s.deep < (if let r = was { r.deep } else { s.deep }) - 0.01)
-        if goes_out and (below or l.does == CLOSES) {
+        // out before its doors, where there's no wall to be in down there
+        let goes_out = s.deep < -0.68 or (s.deep < -0.32 and s.deep < (if let r = was { r.deep } else { s.deep }) - 0.01)
+        if goes_out and below {
             // back into the room
-            try put(ctx, world, s, l.spot, l.spot, s.right, -0.42, 0)
+            try ctx.player_move_by(try ctx.player_by_uuid(s.who), Vec3 { x: 0.0, y: f64(-UP), z: 0.0 })
             try left(ctx, s.who, none)
         } else if goes_out and (l.does == THERE or l.does == ARRIVES) {
-            try step_out(ctx, world, l, s)
+            try step_out(ctx, world, l, s, now)
         } else {
             var image = if let r = was { r.image.copy() } else { Image {} }
             if s.seen {
@@ -458,11 +481,11 @@ fn walk(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
     }
     if below {
         for s in try l.spot.people(ctx, world, -1, -1, Landing.y()) {
-            // up against what's drawn as a hole
-            if s.deep > -0.36 and s.right.abs() < DOORS - 0.12 and s.y < f64(Landing.y()) + 1.3 {
-                try put(ctx, world, s, l.spot, l.spot, s.right, 0.2, UP)
-                aboard.push(Rider { who: s.who, deep: 0.2 })
+            // before they'd bump into what's drawn as a hole
+            if s.deep > -0.52 and s.right.abs() < DOORS - 0.12 and s.y < f64(Landing.y()) + 1.3 {
                 let p = try ctx.player_by_uuid(s.who)
+                try ctx.player_move_by(p, Vec3 { x: 0.0, y: f64(UP), z: 0.0 })
+                aboard.push(Rider { who: s.who, deep: s.deep })
                 try (Ride { rides: true, spot: l.spot }).put(ctx, p)
                 var ears = try Ears.of(ctx, p)
                 try quiet(ctx, p, mut ears)
@@ -544,13 +567,38 @@ fn before(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
 }
 
 /// Takes someone out of a car that's there, to where that is.
-fn step_out(ctx: RegionCtx, world: World, l: Lift, s: Someone) ! AbiError {
-    let to = if l.found { l.to } else { l.spot }
-    try put(ctx, world, s, l.spot, to, s.right, -0.45, 0)
-    try left(ctx, s.who, some(to))
-    // they come out of the dark, which also hides that it takes their game a moment to have what's there
-    let ok(dark) = parse_snbt("\{text:\"\u{E000}\",font:\"nowhere:dark\"\}") else return
-    try ctx.player_send_title(try ctx.player_by_uuid(s.who), to_bytes(dark), to_bytes(Tag.String("")), 0, 7, 14)
+fn step_out(ctx: RegionCtx, world: World, l: Lift, s: Someone, now: i64) ! AbiError {
+    let p = try ctx.player_by_uuid(s.who)
+    // it takes their game a while to have what's there
+    try cover(ctx, p, now, 160)
+    if s.deep < -0.3 {
+        let (dx, dz) = l.way()
+        try ctx.player_move_by(p, Vec3 { x: f64(dx), y: f64(-UP), z: f64(dz) })
+    } else {
+        // whoever stayed in there is put out
+        try put(ctx, world, s, l.spot, l.goes(), s.right, -0.45, 0)
+    }
+    try left(ctx, s.who, some(l.goes()))
+}
+
+/// Has the rooms of where a car is show in its doors, while they open or after.
+fn view(ctx: RegionCtx, world: World, l: Lift, opens: bool) ! AbiError {
+    try unseen(ctx, world, l.spot)
+    let (dx, dz) = l.way()
+    let at = l.spot.block(0, 0, Landing.y() + UP + 1)
+    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
+    let ok(spec) = parse_snbt("\{Rotation:[{l.spot.faces * 90}f,0f],view_range:2f,brightness:\{block:{if opens { 3 } else { 2 }},sky:2\},item:\{id:\"minecraft:paper\",count:1,components:\{\"minecraft:custom_model_data\":\{colors:[{shift_bits(dx, dz)}]\},\"minecraft:item_model\":\"nowhere:car_view\"\}\}\}") else fail AbiError { code: -1 }
+    _ = try ctx.entity_spawn(world, kind, Vec3 { x: f64(at.x) + 0.5, y: f64(at.y) + 0.5, z: f64(at.z) + 0.5 }, to_bytes(spec))
+}
+
+fn unseen(ctx: RegionCtx, world: World, spot: Spot) ! AbiError {
+    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
+    let at = spot.block(0, 0, Landing.y() + UP + 1)
+    for e in try ctx.entities_in_box(world, BlockBox { min_x: at.x, min_y: at.y, min_z: at.z, max_x: at.x, max_y: at.y, max_z: at.z }) {
+        if e.kind == kind.raw {
+            try ctx.entity_remove(Entity { raw: e.entity })
+        }
+    }
 }
 
 /// Notes that someone isn't in the car any more, and which lift they came out of if that's another one.
@@ -611,6 +659,7 @@ fn build(ctx: RegionCtx, world: World, spot: Spot, name: str, open: bool) ! AbiE
 
 /// Takes the car away again, and whoever is in its mirror.
 fn clear(ctx: RegionCtx, world: World, spot: Spot) ! AbiError {
+    try unseen(ctx, world, spot)
     let (a, b) = (spot.block(-1, 1, Landing.y() + UP - 1), spot.block(2, 5, Landing.y() + UP + 2))
     try wipe(ctx, world, BlockBox { min_x: a.x.min(b.x), min_y: a.y, min_z: a.z.min(b.z), max_x: a.x.max(b.x), max_y: b.y, max_z: a.z.max(b.z) })
     for deep in -2..3 {

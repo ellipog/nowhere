@@ -32,7 +32,8 @@ layout(location = 4) out vec3 eye;
 layout(location = 5) out vec3 normal;
 layout(location = 6) out vec2 area;
 // How bright the lamps are, the light there, and what it is: something in the level, 1 for what's on the screen, 2 for a sheet that someone
-// reads, 3 for a thing that's of the level itself, and 4 for the rooms
+// reads, 3 for a thing that's of the level itself, 4 for the rooms, 5 for rooms somewhere else, and 6 for those behind the open doors of a
+// lift's car, or 7 while they open
 layout(location = 7) flat out vec4 lit;
 layout(location = 8) out float plain;
 // What makes a depth of a place, for the rooms
@@ -52,7 +53,9 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     }
     bool sign_ = is_color(1.0);
-    bool rooms = is_color(7.0);
+    // one that's for rooms somewhere else has its way there for a color, and light of its own
+    bool shifted = UV2 == ivec2(16, 32) && Color.rgb != vec3(1.0);
+    bool rooms = is_color(7.0) || shifted;
     bool thing = is_color(253.0);
     if (sign_) {
         // someone holds a sheet of paper, which the camcorder has to know: a few pixels in a corner, right before the camera
@@ -80,6 +83,9 @@ void main() {
     vec2 place = Position.xz - CameraOffset.xz;
     area = area_at(CameraBlockPos.xz + ivec2(floor(place)), fract(place));
     plain = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, vec4(1.0)).r;
+    if (UV2.y == 32 && Color.rgb != vec3(1.0) && (UV2.x == 32 || UV2.x == 48)) {
+        lit.w = UV2.x == 32 ? 6.0 : 7.0;
+    }
     deep = vec4(0.0);
     wide = vec4(0.0);
     mat4 all_ = ProjMat * ModelViewMat;
@@ -101,6 +107,6 @@ void main() {
         eye = there.xyz / there.w;
         deep = vec4(all_[0][2], all_[1][2], all_[2][2], all_[3][2]);
         wide = vec4(all_[0][3], all_[1][3], all_[2][3], all_[3][3]);
-        lit.w = 4.0;
+        lit.w = shifted ? 5.0 : 4.0;
     }
 }

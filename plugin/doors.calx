@@ -33,8 +33,14 @@ const LESS: f64 = 85.0
 /// How high up its items are: the frame and the doorway, and the door.
 const DOORWAY_Y: f64 = 64.5
 const LEAF_Y: f64 = 65.39
-/// How far out from the middle of its block someone is taken on, a little before the wall's face for the time that takes.
-const TAKEN: f64 = 0.80
+/// How far out from the middle of its block someone is taken on, a little before the wall's face for the time that takes. By then the
+/// doorway is all they see.
+const TAKEN: f64 = 0.62
+/// How far from its middle someone still fits through, and where they bump into the wall beside it otherwise.
+const FITS: f64 = 0.17
+const BUMPS: f64 = 0.83
+/// How fast those are slid in.
+const SLIDES: f64 = 0.09
 /// Ticks without anything looking after a door that's open, until it gets something new for that.
 const LOST: i64 = 8
 
@@ -120,7 +126,7 @@ pub fn try_door(ctx: RegionCtx, world: World, x: i32, z: i32, state: String, now
     let (cx, cz) = d.at(0.0, 0.0)
     let bright = try light_before(ctx, world, d)
     try show(ctx, world, "door_frame", cx, DOORWAY_Y, cz, yaw, "", bright)
-    try show(ctx, world, "doorway", cx, DOORWAY_Y, cz, yaw, "\"minecraft:custom_model_data\":\{colors:[{color_of(d, to)}]\},", 0)
+    try show(ctx, world, "doorway", cx, DOORWAY_Y, cz, yaw, "\"minecraft:custom_model_data\":\{colors:[{color_of(d, to)}]\},", 7)
     // its hinges are on the left. door_leaf in backrooms/tools/things.calx has them in the middle
     let (hx, hz) = d.at(-0.409, 0.494)
     try show(ctx, world, "door_leaf", hx, LEAF_Y, hz, yaw, "", bright)
@@ -213,16 +219,38 @@ fn width(ctx: RegionCtx, world: World, d: Door) -> f64 ! AbiError {
     return WIDE
 }
 
-/// Everyone who's in the doorway or right before it, with how far out from the middle of its block they are.
-fn inside(ctx: RegionCtx, world: World, d: Door, far: f64) -> List<(Uuid, f64)> ! AbiError {
-    var out: List<(Uuid, f64)> = []
+/// Someone before it or in it: how far to the right of its middle they are and how far out, and how much they look into it, up to 1.
+struct Guest {
+    who: Uuid
+    entity: u64
+    right: f64
+    out_: f64
+    looks: f64
+}
+
+/// Everyone who's in the doorway or up to so far before it.
+fn inside(ctx: RegionCtx, world: World, d: Door, far: f64) -> List<Guest> ! AbiError {
+    var out: List<Guest> = []
+    let (dx, dz) = d.out()
     for e in try ctx.entities_in_box(world, d.box(1)) {
         let (right, out_) = d.within(e.x, e.z)
         if e.flags & 128 != 0 and right.abs() < 0.5 and out_ < far and out_ > -0.9 and e.y < 65.3 {
-            out.push((Uuid { most: e.uuid_most, least: e.uuid_least }, out_))
+            let yaw = f64(e.yaw) * PI / 180.0
+            out.push(Guest { who: Uuid { most: e.uuid_most, least: e.uuid_least }, entity: e.entity, right: right, out_: out_, looks: sin(yaw) * dx - cos(yaw) * dz })
         }
     }
     return out
+}
+
+/// Slides whoever walks into the wall right beside the doorway over into it. It's hardly wider than they are.
+fn guide(ctx: RegionCtx, world: World, d: Door) ! AbiError {
+    let (dx, dz) = d.out()
+    for g in try inside(ctx, world, d, BUMPS) {
+        if g.right.abs() > FITS and g.looks > 0.5 {
+            let over = if g.right > 0.0 { -SLIDES } else { SLIDES }
+            try ctx.entity_set_velocity(Entity { raw: g.entity }, Vec3 { x: dz * over - dx * SLIDES, y: 0.0, z: -dx * over - dz * SLIDES })
+        }
+    }
 }
 
 fn sound(ctx: RegionCtx, world: World, d: Door, name: str, pitch: f64) ! AbiError {
@@ -277,10 +305,13 @@ pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             changed = true
         }
         if now % 5 == 0 and not d.back {
-            for (id, _) in try near(ctx, world, d) {
+            for id in try near(ctx, world, d) {
                 let p = try ctx.player_by_uuid(id)
-                try cover(ctx, p, try ctx.player_location(p), now, 12)
+                try cover(ctx, p, now, 12)
             }
+        }
+        if d.open and not d.back {
+            try guide(ctx, world, d)
         }
         if d.open and not d.back and (try pass(ctx, world, d, now)) and not d.shut {
             // it doesn't stay open behind the last of them for long
@@ -319,11 +350,11 @@ pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
 }
 
 /// Everyone a few steps from it.
-fn near(ctx: RegionCtx, world: World, d: Door) -> List<(Uuid, f64)> ! AbiError {
-    var out: List<(Uuid, f64)> = []
+fn near(ctx: RegionCtx, world: World, d: Door) -> List<Uuid> ! AbiError {
+    var out: List<Uuid> = []
     for e in try ctx.entities_in_box(world, d.box(4)) {
         if e.flags & 128 != 0 {
-            out.push((Uuid { most: e.uuid_most, least: e.uuid_least }, 0.0))
+            out.push(Uuid { most: e.uuid_most, least: e.uuid_least })
         }
     }
     return out
@@ -338,9 +369,9 @@ fn pass(ctx: RegionCtx, world: World, d: Door, now: i64) -> bool ! AbiError {
     let to = leads(d.x, d.z, d.faces) else return false
     // two blocks further than the wall there, as doorway.glsl has it
     let by = Vec3 { x: f64(to.x - d.x + 2 * to.dx), y: 0.0, z: f64(to.z - d.z + 2 * to.dz) }
-    for (id, _) in who {
-        let p = try ctx.player_by_uuid(id)
-        try cover(ctx, p, try ctx.player_location(p), now, LOADS)
+    for g in who {
+        let p = try ctx.player_by_uuid(g.who)
+        try cover(ctx, p, now, LOADS)
         try ctx.player_move_by(p, by)
     }
     return true

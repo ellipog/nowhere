@@ -38,7 +38,7 @@ const HUNG: [str; 32] = ["door", "door_top", "clock", "exit", "board", "white_le
 /// And what there was no cap left for: stems with skin above and below.
 pub const HUNG_TOO: [str; 4] = ["window", "radiator", "camera", "fan"]
 /// Those of them that are down where the skirting is.
-const LOW: [str; 7] = ["door", "door_frame", "room_door", "extinguisher", "sink", "depth", "radiator"]
+const LOW: [str; 6] = ["door", "room_door", "extinguisher", "sink", "depth", "radiator"]
 /// Half as high as a block: the lower slabs of all sorts of things. A bench has the two after these.
 const SLABBED: [str; 7] = ["bed", "bed_foot", "wheelchair", "lounger", "lounger_foot", "big_bed", "big_bed_foot"]
 const SLABS: [str; 30] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak", "bamboo", "crimson", "warped", "andesite", "diorite", "granite", "tuff", "polished_andesite", "polished_diorite", "polished_granite", "dark_prismarine", "sandstone", "red_sandstone", "cut_sandstone", "cut_red_sandstone", "smooth_sandstone", "smooth_red_sandstone", "stone", "blackstone", "cobblestone", "mossy_cobblestone"]
@@ -318,7 +318,7 @@ pub fn furniture_models(models: str, states: str) ! Error {
         } else if name == "desk" or name == "booth" or name == "table" or name == "bench" or SLABBED.contains(name) {
             parts.push(carpet.copy())
         } else if LOW.contains(name) {
-            parts.extend(foot(name != "door" and name != "door_frame" and name != "room_door"))
+            parts.extend(foot(name != "door" and name != "room_door"))
         } else if name == "lift_foot" {
             // there's wall on both sides of it
             parts = [cube(0.0, 0.0), skirting()[0].copy()]

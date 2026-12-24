@@ -166,7 +166,7 @@ pub struct Looks {
     pub into: f64 = 0.0
 }
 
-fn put_text(out: mut List<u8>, text: String) {
+pub fn put_text(out: mut List<u8>, text: String) {
     let bytes = text.to_bytes()
     varint(mut out, bytes.len())
     out.extend(bytes)
