@@ -50,9 +50,9 @@ float wanders(float one, float time) {
     return mix(was, to, smoothstep(0.0, 1.0, (time - slot * 24.0) / max(abs(to - was) * 2.2, 0.1)));
 }
 
-// One of the two doors, by how far a place is from where they meet and from the floor. `shows` is how much of what's in front of it
-// comes back from there.
-vec3 lift_door(sampler2D atlas, ivec2 corner, vec2 at, float w, vec3 metal, vec3 light, out vec3 shows) {
+// One of the two doors, by how far a place is from where they meet and from the floor. It's brushed, so what's in front of it comes back
+// only as a sheen, most of it at a slant. `straight` is 1 for whoever looks right at it.
+vec3 lift_door(sampler2D atlas, ivec2 corner, vec2 at, float w, vec3 metal, vec3 light, float straight) {
     vec3 brushed = stain(atlas, corner, vec2(at.x * 2.3, at.y * 0.045));
     vec3 worn = stain(atlas, corner, at * 0.31);
     // two panels that are pressed into it, and rays in the upper one
@@ -72,8 +72,10 @@ vec3 lift_door(sampler2D atlas, ivec2 corner, vec2 at, float w, vec3 metal, vec3
     // hands and trolleys
     c *= 1.0 - 0.45 * smoothstep(0.55, 0.85, worn.g) * smoothstep(1.4, 0.0, at.y);
     c *= 1.0 - 0.75 * line_cover(at.x, 0.007, w);
-    shows = metal * 1.7 * (0.7 + 0.6 * brushed.b) * (1.0 + 0.6 * relief);
-    return c * light;
+    // the lamps over it draw it out into upright streaks, brighter towards the top
+    float sheen = 0.10 + 0.22 * smoothstep(0.3, 2.2, at.y) + 0.55 * pow(1.0 - straight, 3.0);
+    sheen *= 0.55 + 0.9 * smoothstep(0.30, 0.75, brushed.r) * (0.7 + 0.6 * brushed.b);
+    return (c + metal * sheen * (1.0 + 0.6 * relief)) * light;
 }
 
 // The plate with the buttons. `at` is from its upper left corner.
@@ -171,9 +173,7 @@ vec3 car_wall(sampler2D atlas, ivec2 corner, vec3 q, int side, float w, int stat
         return c * light * 1.4;
     }
     if (side == 1) {
-        vec3 shows;
-        vec3 c = lift_door(atlas, corner, vec2(abs(q.x), q.y), w, BRONZE, light, shows);
-        return abs(q.x) > LIFT_DOOR.x || q.y > LIFT_DOOR.y ? BRONZE * light * (0.7 + 0.5 * stain(atlas, corner, vec2(q.x * 0.1, q.y * 2.0)).b) : c + shows * light * 0.12;
+        return abs(q.x) > LIFT_DOOR.x || q.y > LIFT_DOOR.y ? BRONZE * light * (0.7 + 0.5 * stain(atlas, corner, vec2(q.x * 0.1, q.y * 2.0)).b) : lift_door(atlas, corner, vec2(abs(q.x), q.y), w, BRONZE, light, 1.0);
     }
     float along = side == 0 ? q.x : side == 2 ? q.z - 0.99 : 0.99 - q.z;
     if (side == 3) {
@@ -245,8 +245,8 @@ vec3 car_inside(sampler2D atlas, ivec2 corner, vec3 q, int side, float w, int st
 }
 
 // The front of a lift, at a place `u` from its middle along the wall and `y` over the floor. `way` is how one looks at it: to the right, up
-// and in. `one` tells it from others, `light` is what there is in the room and `shows` how much of it one sees in the metal. In the mirror
-// in the car one sees it from `further` behind there.
+// and in. `one` tells it from others, `light` is what there is in the room and `shows` how much of it one sees in the dial's glass. In the
+// mirror in the car one sees it from `further` behind there.
 vec3 lift_front(sampler2D atlas, ivec2 corner, int state, float u, float y, vec3 way, float grain, float more, vec3 light, float one, Now now, out vec3 shows, out float further) {
     shows = vec3(0.0);
     further = 0.0;
@@ -260,7 +260,7 @@ vec3 lift_front(sampler2D atlas, ivec2 corner, int state, float u, float y, vec3
         vec3 c = BRONZE * (0.7 + 0.5 * stain(atlas, corner, vec2(u, y * 0.2)).b) * light;
         vec3 face = vec3(0.60, 0.53, 0.38) * (0.75 + 0.35 * stain(atlas, corner, q * 0.9 + one).g) * light;
         float on = clamp(min(0.395 - r, q.y) / grain + 0.5, 0.0, 1.0);
-        shows = mix(BRONZE * 0.8, vec3(0.03), on);
+        shows = vec3(0.03) * on;
         float a = atan(q.x, max(q.y, 1e-4));
         // five floors, 40 degrees apart
         float n = clamp(floor(a / 0.6632 + 2.5), 0.0, 4.0);
@@ -295,9 +295,8 @@ vec3 lift_front(sampler2D atlas, ivec2 corner, int state, float u, float y, vec3
         // in the shade of the frame
         float shade = 1.0 - 0.45 * exp(-(LIFT_DOOR.y - at.y) * 14.0) - 0.25 * exp(-(LIFT_DOOR.x - abs(at.x)) * 20.0);
         // and lit from the side, as they part
-        vec3 c = lift_door(atlas, corner, vec2(abs(at.x) - gap, at.y), w, metal, light * shade, shows);
+        vec3 c = lift_door(atlas, corner, vec2(abs(at.x) - gap, at.y), w, metal, light * shade, way.z);
         float rim = open > 0.0 ? line_cover(abs(at.x) - gap, 0.006, w) : 0.0;
-        shows *= shade * (1.0 - rim);
         return mix(c, vec3(1.0, 0.80, 0.52) * 0.8, rim);
     }
     vec3 way_ = vec3(s, 1.0);
@@ -330,9 +329,7 @@ vec3 in_the_car(sampler2D atlas, ivec2 corner, int state, int side, vec3 q, vec3
     float gap = open * LIFT_DOOR.x;
     if (abs(q.x) > gap || open <= 0.0) {
         vec3 light = car_light(q, vec3(0.0, 0.0, 1.0), state, now);
-        vec3 shows;
-        vec3 c = lift_door(atlas, corner, vec2(abs(q.x) - gap, q.y), w, BRONZE, light, shows);
-        return (c + shows * light * 0.10) * 1.25;
+        return lift_door(atlas, corner, vec2(abs(q.x) - gap, q.y), w, BRONZE, light, -way.z) * 1.25;
     }
     if (state <= CAR_LEAVES) {
         through = true;

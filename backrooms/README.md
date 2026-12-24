@@ -18,9 +18,14 @@ From this folder:
 
 - `calx run --release tools/build.calx` makes the level, its blocks, their models and the light. The rooms are in `tools/level.calx`, what's in them in `tools/furnish.calx` and the furniture itself in `tools/things.calx`. With `-- furniture` at the end it leaves the light as it is, which is quicker, and with `-- models` the whole texture.
 - `calx run --release tools/look.calx -- desk phone` draws furniture by itself, eight variations of each, into `shots/look.png`. `-- all` draws everything.
-- `calx run --release tools/view.calx` draws the rooms as they are in the pack, from the places in `tools/views.txt`. `-- near desk shelf:2` finds the first desk and the second shelf and draws those, into `shots/near.png`.
+- `calx run --release tools/view.calx` draws the rooms as they are in the pack, from the places in `tools/views.txt`. `-- near desk shelf:2` finds the first desk and the second shelf and draws those, into `shots/near.png`, and `-- at X Y Z YAW PITCH` draws a place, or several after each other. What else it can do is at the top of the file: film, put the lamps out, move a lift, say how long the graphics card takes, and draw it as it looks without the pack's shaders.
+- `calx run --release tools/compile.calx` builds every shader with the game's own compiler, for each set of features the game does. It takes two seconds and finds what the game would refuse.
+- `calx run --release tools/find.calx -- desk 20 30` lists the nearest desks to a place in the level.
+- `calx run --release tools/swatches.calx -- rust drum` draws some of the furniture's materials, three times as big. `tools/laid.calx` writes commands that ask a server whether the level is laid as it should be.
+- `calx run --release tools/paper.calx` makes the sheet a book opens as and the fonts. `calx run --release print_papers.calx -- papers 20` in `plugin/` writes what papers say, and `tools/note.calx` draws that the way the game lays it out. It says which don't fit or have letters the fonts lack.
 - `calx run --release tools/hud.calx` makes the empty HUD pictures, and `tools/font.calx` the camcorder's letters.
 - `tools/sounds.sh` cuts the sounds. It needs ffmpeg and bash.
+- `calx run --release tools/synth.calx` makes the sounds there are no recordings of.
 - `calx run --release tools/package.calx` only zips the pack, into `plugin/pack.zip`.
 
 The camcorder's picture is 4:3. To make it 16:9, set `VIDEO` in `pack/assets/camcorder/shaders/include/camera.glsl` to `854.0, 480.0` and change the widths in `pack/assets/minecraft/post_effect/end_of_frame.json` to match (640 to 854, 320 to 427, 160 to 213, 80 to 107, 40 to 54).

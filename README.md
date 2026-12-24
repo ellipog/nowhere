@@ -27,6 +27,12 @@ The settings are in `plugins/nowhere/config.toml`:
 | `dying` | `"stay"` | `"stay"` puts you back where you came in, `"leave"` takes you out, `"normal"` is a death |
 | `items` | `"keep"` | `"wait"` has you come in with nothing on you, and gives it all back when you're out |
 | `building` | `false` | everyone can break and place blocks in there |
+| `lights_out_minutes` | `40.0` | the lamps go out for up to 75 seconds, about once in this many minutes |
+| `figure_minutes` | `15.0` | someone stands far off, about once in this many minutes |
+| `almond_water` | `true` | the machines sell a bottle to each player every five minutes |
+| `computers` | `true` | people can use the computers that are on |
+| `papers` | `true` | papers, boards, drawers and beds have something to read |
+| `lifts` | `true` | people can call the lifts and ride them |
 | `ask_at_join` | `true` | ask for the resource pack at join, not at the first slip |
 | `question` | | what the question says |
 
@@ -39,13 +45,27 @@ The settings are in `plugins/nowhere/config.toml`:
 | `/nowhere unmark [x y z]`, `/nowhere marks` | `nowhere.admin` | takes that away again, and lists the marked blocks around you |
 | `/nowhere spot <name>` | `nowhere.admin` | names the wall you stand in front of in the level |
 | `/nowhere spots`, `/nowhere unspot <name>` | `nowhere.admin` | lists the names, and takes one away |
+| `/nowhere dark [seconds]` | `nowhere.admin` | puts the lamps out in all of the level, or on again with 0 |
+| `/nowhere figure [player]` | `nowhere.admin` | has the figure turn up for someone |
+| `/nowhere wipe` | `nowhere.admin` | empties the message board on the computers |
 | `/mywalls <true\|false>` | everyone | whether others can use the walls you came in through |
 
-Operators have `nowhere.admin`. The console can run `in`, `out`, `who`, `spots` and `unspot`.
+Operators have `nowhere.admin`. The console can run `in`, `out`, `who`, `spots`, `unspot`, `dark`, `figure` and `wipe`.
 
 Marked blocks with the same spot lead to the same place in the level. That's the wall somebody named, or one of its own if nobody did.
 
 `stuck_in_a_block` and `dying` need a Calcite nightly from 2026-12-24 or later. Older ones don't tell plugins about damage.
+
+## What's in there
+
+The level is offices for the most part. Some way in there are places with dead lamps, standing water, pools, hospital wards, a hotel and a cellar.
+
+- **Computers** that are on open a prompt. `HELP` lists what it knows, such as a map of the walls around, where the nearest way out is, a message board that everyone in there shares, and the lamps.
+- **Papers, boards, drawers and beds** open as something to read: memos, time sheets, letters, photographs and maps. The same one always says the same.
+- **Lifts** come when someone presses the button beside them. Inside there's a button for the hotel, the ward, the pools, the offices and the cellar, and the doors open on another lift of that kind somewhere else in the level.
+- **Phones, machines, doors and valves** answer a click.
+
+The pack draws the level with its own terrain shaders. Mods that draw terrain themselves, such as Sodium, don't use those. The furniture and the rooms are still there with one, but the light, the reflections, and what's on screens and behind windows are not.
 
 ## Building it
 
