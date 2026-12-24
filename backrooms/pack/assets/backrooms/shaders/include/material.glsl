@@ -58,6 +58,8 @@ float by_lamps(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, ivec2 cell, ve
     vec3 tint = mix(vec3(1.0), look.color / max(max(look.color.r, max(look.color.g, look.color.b)), 0.02), of.metal);
     // as bright as the light there, which has been through a curve, and somewhat more, as a camera has it
     shine = 2.2 * tint * edge * sum * keeps * light / before;
+    // painted metal right under a lamp would burn out
+    shine /= 1.0 + 1.6 * max(shine.r, shine.g);
     return more;
 }
 
