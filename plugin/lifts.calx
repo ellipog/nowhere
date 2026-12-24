@@ -4,7 +4,7 @@
 /// lift.glsl draws the doors as they move, by the time of day. So all that changes does it as one of its rounds begins.
 module lifts
 
-import calcite.{AbiError, BlockBox, BlockPos, Chunk, Location, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, Uuid, Vec3, World}
+import calcite.{AbiError, BlockBox, BlockPos, Chunk, Location, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, Task, Uuid, Vec3, World}
 import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import config.{Config}
@@ -140,7 +140,13 @@ pub struct Lift {
 @session(per: Owner.Chunk)
 pub struct Lifts {
     pub all: List<Lift> = []
+    /// What looks after them every tick, and when it last did.
+    pub task: u64 = 0
+    pub seen: i64 = 0
 }
+
+/// Ticks without anything looking after a lift that does something, until it gets somebody new for that.
+const LOST: i64 = 30
 
 /// The lift someone rides in, or has just come out of.
 @session(per: Owner.Player)
@@ -220,8 +226,7 @@ pub fn call(ctx: RegionCtx, world: World, p: Player, x: i32, z: i32, now: i64) -
     }
     try sound(ctx, world, "lift_comes", bx, 65.1, bz, 1.0)
     lifts.all.push(Lift { spot: spot, does: CALLED, at: round_from(now, 6) })
-    try lifts.put(ctx, chunk)
-    try go_on(ctx, chunk, spot, now)
+    try go_on(ctx, chunk, mut lifts, now)
     return true
 }
 
@@ -279,11 +284,28 @@ fn sound(ctx: RegionCtx, world: World, name: str, x: f64, y: f64, z: f64, loud: 
 
 // ---- what comes next
 
-fn go_on(ctx: RegionCtx, chunk: Chunk, spot: Spot, now: i64) ! AbiError {
-    _ = try Turn.after(ctx, TaskOn.Chunk(chunk), u32.wrap(STEP - now % STEP), 0, to_bytes(spot.to_nbt()))
+/// Keeps a chunk's lifts, and has something look after them if nothing does. It's a task that repeats. One that starts itself again every
+/// tick got lost now and then, and left people in a car that didn't go anywhere.
+fn go_on(ctx: RegionCtx, chunk: Chunk, lifts: mut Lifts, now: i64) ! AbiError {
+    if not lifts.all.is_empty() and (lifts.task == 0 or now - lifts.seen > LOST) {
+        stop(ctx, lifts.task)
+        lifts.task = (try Turn.after(ctx, TaskOn.Chunk(chunk), 1, u32.wrap(STEP), to_bytes(lifts.all[0].spot.to_nbt()))).raw
+        lifts.seen = now
+    }
+    try lifts.put(ctx, chunk)
 }
 
-/// Looks at a lift that does something, until it's done.
+fn stop(ctx: RegionCtx, raw: u64) {
+    if raw != 0 {
+        match ctx.task_cancel(Task { raw: raw }) {
+            ok => {},
+            // it's gone already
+            err(_) => {},
+        }
+    }
+}
+
+/// Looks at the lifts of a chunk that do something, until they're done. It's given a place in the chunk.
 @task
 pub fn turn(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(spot) = Spot.from_nbt(try from_bytes(captures)) else return
@@ -292,16 +314,15 @@ pub fn turn(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let chunk = try ctx.chunk_at(world, spot.x >> 4, spot.z >> 4)
     var lifts = try Lifts.of(ctx, chunk)
     for l in mut lifts.all {
-        if l.spot.x == spot.x and l.spot.z == spot.z {
-            try next(ctx, world, mut l, now)
-        }
+        try next(ctx, world, mut l, now)
     }
-    let busy = lifts.all.any(|l| l.does != IDLE and l.spot.x == spot.x and l.spot.z == spot.z)
     lifts.all.retain(|l| l.does != IDLE)
-    try lifts.put(ctx, chunk)
-    if busy {
-        try go_on(ctx, chunk, spot, now)
+    lifts.seen = now
+    if lifts.all.is_empty() {
+        stop(ctx, lifts.task)
+        lifts.task = 0
     }
+    try lifts.put(ctx, chunk)
 }
 
 fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
@@ -573,7 +594,11 @@ pub fn ride_on(ctx: RegionCtx, world: World, p: Player, at: Location, now: i64) 
             // they can still be on their way out
             return ride.out
         }
-        let lifts = try Lifts.of(ctx, try ctx.chunk_at(world, ride.spot.x >> 4, ride.spot.z >> 4))
+        let chunk = try ctx.chunk_at(world, ride.spot.x >> 4, ride.spot.z >> 4)
+        var lifts = try Lifts.of(ctx, chunk)
+        if not lifts.all.is_empty() and now - lifts.seen > LOST {
+            try go_on(ctx, chunk, mut lifts, now)
+        }
         return lifts.all.any(|l| l.spot.x == ride.spot.x and l.spot.z == ride.spot.z)
     }
     if ride.rides or ride.out {
@@ -586,8 +611,7 @@ pub fn ride_on(ctx: RegionCtx, world: World, p: Player, at: Location, now: i64) 
                 try show(ctx, world, spot, "lift_open")
                 try build(ctx, world, spot, "car_waiting", true)
                 lifts.all.push(Lift { spot: spot, does: OPEN, at: round_from(now, 40) })
-                try lifts.put(ctx, chunk)
-                try go_on(ctx, chunk, spot, now)
+                try go_on(ctx, chunk, mut lifts, now)
             }
         }
         try Ride.clear(ctx, p)
@@ -603,7 +627,11 @@ pub fn ride_on(ctx: RegionCtx, world: World, p: Player, at: Location, now: i64) 
             continue
         }
         let ok(chunk) = ctx.chunk_at(world, s.x >> 4, s.z >> 4) else continue
-        if (try Lifts.of(ctx, chunk)).all.any(|l| l.spot.x == s.x and l.spot.z == s.z) {
+        var lifts = try Lifts.of(ctx, chunk)
+        if not lifts.all.is_empty() and now - lifts.seen > LOST {
+            try go_on(ctx, chunk, mut lifts, now)
+        }
+        if lifts.all.any(|l| l.spot.x == s.x and l.spot.z == s.z) {
             continue
         }
         let is_ = try ctx.block_state_name(try ctx.block_get(world, s.block(0, 0, Landing.y() + 1)))

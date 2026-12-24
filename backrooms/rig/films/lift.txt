@@ -2,7 +2,7 @@ crouch off
 attribute @s minecraft:step_height base set 0.6
 attribute @s minecraft:movement_speed base set 0.07
 fear 0.2
-tp @s 24.6 64 40.2 140 2
+tp @s 22.7 64 39.0 178 2
 wait 10
 chunks
 film film/lift.mp4

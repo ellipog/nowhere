@@ -20,6 +20,19 @@ vec3 light_of(vec3 c) {
     return l;
 }
 
+// Whether there's nothing in the picture yet, as the level is still on its way to someone who got somewhere far off. All of it is the
+// color of the game's fog then, which has nothing to do with this place.
+bool nothing_yet(ivec2 size) {
+    const vec2 AT[8] = vec2[8](vec2(0.10, 0.50), vec2(0.25, 0.80), vec2(0.50, 0.50), vec2(0.40, 0.15), vec2(0.60, 0.90), vec2(0.10, 0.90), vec2(0.50, 0.70), vec2(0.30, 0.35));
+    vec3 first = texelFetch(InSampler, ivec2(AT[0] * vec2(size)), 0).rgb;
+    for (int i = 1; i < 8; i++) {
+        if (texelFetch(InSampler, ivec2(AT[i] * vec2(size)), 0).rgb != first) {
+            return false;
+        }
+    }
+    return true;
+}
+
 vec2 bend(vec2 p, float by) {
     float r2 = dot(p, p);
     return p * (1.0 + by * r2);
@@ -28,6 +41,10 @@ vec2 bend(vec2 p, float by) {
 void main() {
     float t = seconds();
     vec2 size = vec2(textureSize(InSampler, 0));
+    if (nothing_yet(ivec2(size))) {
+        fragColor = pack_light(vec3(0.0));
+        return;
+    }
     float screen = size.x / size.y;
     float wide = VIDEO.x / VIDEO.y;
     vec2 p = (texCoord * 2.0 - 1.0) * vec2(wide, 1.0);
