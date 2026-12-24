@@ -1,0 +1,176 @@
+/// The letters on the computers' screens: 5 by 9 dots in a cell of 6 by 10, the last two rows for what hangs under the line.
+module glyphs
+
+import letters.{SHAPES}
+
+pub const WIDE: usize = 6
+pub const HIGH: usize = 10
+/// How many there are, and in a row of the texture.
+pub const COUNT: usize = 160
+pub const IN_ROW: usize = 32
+
+const SMALL: [(str, str); 58] = [
+    ("a", "           ###     # #####   # ####"),
+    ("b", "#    #    #### #   ##   ##   ##### "),
+    ("c", "           ### #    #    #   # ### "),
+    ("d", "    #    # #####   ##   ##   # ####"),
+    ("e", "           ### #   #######     ### "),
+    ("f", "  ##  #   ###   #    #    #    #   "),
+    ("g", "           #####   ##   ##   # ####    # ### "),
+    ("h", "#    #    #### #   ##   ##   ##   #"),
+    ("i", "  #        ##    #    #    #   ### "),
+    ("j", "   #        ##    #    #    #    # #  #  ##  "),
+    ("k", "#    #    #  # # #  ##   # #  #  # "),
+    ("l", " ##    #    #    #    #    #   ### "),
+    ("m", "          ## # # # ## # ## # ## # #"),
+    ("n", "          #### #   ##   ##   ##   #"),
+    ("o", "           ### #   ##   ##   # ### "),
+    ("p", "          #### #   ##   ##   ##### #    #    "),
+    ("q", "           #####   ##   ##   # ####    #    #"),
+    ("r", "          # ## ##  ##    #    #    "),
+    ("s", "           #####     ###     ##### "),
+    ("t", " #    #   ###   #    #    #  #  ## "),
+    ("u", "          #   ##   ##   ##  ## ## #"),
+    ("v", "          #   ##   ##   # # #   #  "),
+    ("w", "          #   ## # ## # ## # # # # "),
+    ("x", "          #   # # #   #   # # #   #"),
+    ("y", "          #   ##   ##   ##   # ####    # ### "),
+    ("z", "          #####   #   #   #   #####"),
+    ("!", "  #    #    #    #    #         #  "),
+    ("'", "  #    #   #                       "),
+    ("#", " # #  # # ##### # # ##### # #  # # "),
+    ("$", "  #   ##### #   ###   # #####   #  "),
+    ("%", "##   ##  #   #   #   #   #  ##   ##"),
+    ("&", " ##  #  # # #   #   # # ##  #  ## #"),
+    ("(", "   #   #   #    #    #     #     # "),
+    (")", " #     #     #    #    #   #   #   "),
+    ("*", "       #  # # # ### # # #  #       "),
+    ("+", "       #    #  #####  #    #       "),
+    (",", "                       ##   #   #  "),
+    (";", "       #    #         #    #   #   "),
+    ("<", "   #   #   #   #     #     #     # "),
+    ("=", "          #####     #####          "),
+    (">", " #     #     #     #   #   #   #   "),
+    ("?", " ### #   #    #   #   #         #  "),
+    ("@", " ### #   # #### # ## ## #     ### "),
+    ("[", " ###  #    #    #    #    #    ### "),
+    ("]", " ###    #    #    #    #    #  ### "),
+    ("^", "  #   # # #   #                    "),
+    ("_", "                              #####"),
+    ("`", " #     #                           "),
+    ("|", "  #    #    #    #    #    #    #  "),
+    ("~", "           #   # # #   #           "),
+    ("●", "           ### ############### ### "),
+    ("►", "#    ###  ##### #######  ###  #    "),
+    ("◄", "    #  ### ########## ####  ##    #"),
+    ("▲", "       #    #   ###  ### ##########"),
+    ("▼", "#####  ### ###   #    #            "),
+    ("☺", " ### #   ### ###   ### ###   # ### "),
+    ("♥", "      # # ############### ###   #  "),
+    ("√", "    #    #   #    # # #   #        "),
+]
+
+/// The number of a letter's place, from its character.
+pub fn glyph(c: String) -> u8 {
+    if c.len() == 1 {
+        let b = c.byte_at(0)
+        return if b >= 32 and b < 127 { b } else { 32 }
+    }
+    for (k, all) in [LINES, DOUBLE].enumerate() {
+        for (bits, line) in all {
+            if line == c {
+                return u8.wrap(k * 128) + bits
+            }
+        }
+    }
+    for (k, name) in BLOCKS.enumerate() {
+        if name == c {
+            return u8.wrap(16 + k)
+        }
+    }
+    for (k, name) in OTHERS.enumerate() {
+        if name == c {
+            return u8.wrap(144 + k)
+        }
+    }
+    panic("no letter for {c}")
+}
+
+/// Lines by where they go: 1 up, 2 right, 4 down, 8 left.
+const LINES: [(u8, str); 11] = [(10, "─"), (5, "│"), (6, "┌"), (12, "┐"), (3, "└"), (9, "┘"), (7, "├"), (13, "┤"), (14, "┬"), (11, "┴"), (15, "┼")]
+const DOUBLE: [(u8, str); 11] = [(10, "═"), (5, "║"), (6, "╔"), (12, "╗"), (3, "╚"), (9, "╝"), (7, "╠"), (13, "╣"), (14, "╦"), (11, "╩"), (15, "╬")]
+/// From 16 on. The last eight are as high as their place.
+const BLOCKS: [str; 16] = ["░", "▒", "▓", "█", "▀", "▄", "▌", "▐", "▁", "▂", "▃", "▅", "▆", "▇", "▔", "▕"]
+/// From 144 on.
+const OTHERS: [str; 8] = ["●", "►", "◄", "▲", "▼", "☺", "♥", "√"]
+
+/// Whether a dot of one is lit.
+pub fn is_lit(code: usize, x: usize, y: usize) -> bool {
+    if (code > 0 and code < 16) or (code > 128 and code < 144) {
+        let bits = code & 15
+        // a line a dot wide goes through the middle, and a double one leaves the middle out
+        let (mx, my) = (2usize, 4usize)
+        if code < 16 {
+            return (x == mx and ((y <= my and bits & 1 != 0) or (y >= my and bits & 4 != 0))) or (y == my and ((x >= mx and bits & 2 != 0) or (x <= mx and bits & 8 != 0)))
+        }
+        // what's between its two lines, and then the lines are all around that
+        if between(bits, x, y) {
+            return false
+        }
+        for (dx, dy) in [(0usize, 1usize), (0, 2), (1, 0), (1, 2), (2, 1), (2, 0), (0, 0), (2, 2)] {
+            if x + dx >= 1 and y + dy >= 1 and between(bits, x + dx - 1, y + dy - 1) {
+                return true
+            }
+        }
+        return false
+    }
+    if code >= 16 and code < 32 {
+        return match code - 16 {
+            0 => (x + y * 2) % 4 == 0,
+            1 => (x + y) % 2 == 0,
+            2 => (x + y * 2) % 4 != 0,
+            3 => true,
+            4 => y < 5,
+            5 => y >= 5,
+            6 => x < 3,
+            7 => x >= 3,
+            14 => y == 0,
+            15 => x == 5,
+            _ => y + [1usize, 2, 4, 6, 7, 9][code - 24] >= HIGH and x < 5,
+        }
+    }
+    if x >= 5 or y >= 9 {
+        return false
+    }
+    let name = name_of(code)
+    for (c, shape) in SHAPES {
+        if c == name {
+            return y < 7 and shape.byte_at(y * 5 + x) == b'#'
+        }
+    }
+    for (c, shape) in SMALL {
+        if c == name {
+            return y * 5 + x < shape.len() and shape.byte_at(y * 5 + x) == b'#'
+        }
+    }
+    if name == "\"" {
+        return y < 2 and (x == 1 or x == 3)
+    }
+
+    if name == "\\" {
+        return y > 0 and y < 6 and x == y - 1
+    }
+    return false
+}
+
+/// The middle of a double line, which its two halves go around.
+fn between(bits: usize, x: usize, y: usize) -> bool {
+    return (x == 2 and y == 4) or (x == 2 and y < 4 and bits & 1 != 0) or (x == 2 and y > 4 and bits & 4 != 0) or (y == 4 and x < 2 and bits & 8 != 0) or (y == 4 and x > 2 and bits & 2 != 0)
+}
+
+fn name_of(code: usize) -> String {
+    if code >= 144 and code < 152 {
+        return String(OTHERS[code - 144])
+    }
+    return String.from_utf8([u8.wrap(code)]) ?? String()
+}

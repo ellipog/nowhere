@@ -17,6 +17,7 @@
 //   zoom=3    this much closer
 //   dark=1    with the lamps this far out, from 0 to 1
 //   area=2    as if the place were of this kind: 1 dead lamps, 2 water, 3 tiles, 4 a ward
+//   program=5   every computer runs this one of tools/programs.calx. With `all` it's each of them, on the first computer
 //   timing    says how long the graphics card takes, with what's behind the walls drawn too
 //   count     says how many faces each kind of block has around there
 
@@ -38,6 +39,7 @@ import models.{blocks}
 import picks.{pick, seed_at}
 import pieces.{SIDE, chair_at, hole_at, piece_at, set_at}
 import place.{enter}
+import programs.{programs}
 import shaders.{game, shader}
 import sheet.{LAYERS, Sheet, WITH_CHAIR, WITH_HOLE, lay}
 
@@ -489,6 +491,7 @@ fn main() ! Error {
     var zoom = 1.0
     var (film, walk, turn_by, lights) = (0.0, 0.0, 0.0, 1.0e9)
     var area = String()
+    var runs = String()
     for a in args() {
         if a == "cam" {
             cam = true
@@ -513,6 +516,8 @@ fn main() ! Error {
             dark = f64.parse(s) ?? dark
         } else if let ("area", s) = a.split_once("=") {
             area = s.copy()
+        } else if let ("program", s) = a.split_once("=") {
+            runs = s.copy()
         } else {
             given.push(a.copy())
         }
@@ -571,7 +576,12 @@ fn main() ! Error {
     if area.len() > 0 {
         places = places.replace("AREAS[int(pick(nearest, 79u) % 16u)]", area)
     }
-    let program = try g.program(places, try terrain("fsh", jar))
+    var surface = try terrain("fsh", jar)
+    if runs.len() > 0 {
+        let which = if runs == "all" { String("int(now.time / 1000.0)") } else { runs.copy() }
+        surface = surface.replace("int which = ward ?", "int which = {which}; int unused_ = ward ?")
+    }
+    let program = try g.program(places, surface)
     let camera = if cam { some(try Camcorder.open(g, jar)) } else { none }
     g.use_again(program)
     let level = (try Image.open("pack/assets/backrooms/textures/block/level.png")).to(Kind.Rgba)
@@ -591,7 +601,16 @@ fn main() ! Error {
 
     let by_name = given.len() > 0 and given[0] == "near"
     var sheet_: List<List<u8>> = []
-    for v in if by_name { close_to(world, given[1..].copy()) } else { try views(given) } {
+    var all_views = if by_name { close_to(world, given[1..].copy()) } else { try views(given) }
+    if runs == "all" {
+        let one = all_views[0].copy()
+        all_views = programs().map(|p| View { name: String(p.name), x: one.x, y: one.y, z: one.z, yaw: one.yaw, pitch: one.pitch })
+        seconds -= 1000.0
+    }
+    for v in all_views {
+        if runs == "all" {
+            seconds += 1000.0
+        }
         let eye = v.y + 1.62
         let (bx, by, bz) = (i32.saturate(v.x.floor()), i32.saturate(eye.floor()), i32.saturate(v.z.floor()))
         numbers.truncate(atlas_start)
@@ -733,7 +752,7 @@ fn main() ! Error {
             g.use_again(program)
         }
         try g.check()
-        if by_name {
+        if by_name or runs == "all" {
             sheet_.push(halved(g.pixels()))
             println("{v.name}: {(v.x * 10.0).floor() / 10.0} 64 {(v.z * 10.0).floor() / 10.0} {v.yaw.floor()} {v.pitch.floor()}")
             continue

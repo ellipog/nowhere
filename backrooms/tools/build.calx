@@ -8,7 +8,7 @@ import std.env.{args}
 import std.fs.{make_dir_all, read_text, write, write_text}
 import std.image.{Image, Kind}
 
-import art.{Atlas, TALL, WIDE, atlas}
+import art.{Atlas, SCREENS, TALL, WIDE, WRITTEN, WRITTEN_DOWN, atlas, places_of}
 import bake.{bake}
 import place.{enter}
 import furnish.{Furniture, furnish}
@@ -16,6 +16,7 @@ import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
 import patches.{patches}
 import pieces.{ACROSS, DOWN, SIDE}
+import programs.{AMBER, CAMERA, COLOR, DEFRAG, EYE, GREEN, HALL, HEART, LOGO, MAP, PAPER, PONG, Program, STARS, WHITE, programs}
 import sheet.{LAYERS, WITH_CHAIR, WITH_HOLE, lay}
 
 const ROOT: str = "."
@@ -34,6 +35,52 @@ fn places() ! Error {
     }
     out.push_str("\nbool within(vec2 texel, vec4 place) \{\n    return all(greaterThan(texel, place.xy - 2.0)) && all(lessThan(texel, place.xy + place.zw + 2.0));\n\}\n")
     try write_text("{ROOT}/pack/assets/backrooms/shaders/include/places.glsl", out)
+}
+
+/// One of 64 numbers for each time a program is picked, by the shares they have.
+fn picks(all: List<Program>, ward: bool) -> String {
+    var wanted: List<i32> = []
+    for p in all {
+        wanted.push(if p.ward and not ward { 0 } else if p.ward { p.share * 14 } else { p.share })
+    }
+    var sum = 0
+    for w in wanted {
+        sum += w
+    }
+    var out: List<String> = []
+    for k in 0..64 {
+        // the one whose share the middle of this 64th is in
+        var at = (k * 2 + 1) * sum / 128
+        for (n, w) in wanted.enumerate() {
+            if at < w {
+                out.push("{n}")
+                break
+            }
+            at -= w
+        }
+    }
+    return out.join(", ")
+}
+
+/// Writes for the shader where each of the computers' programs is.
+fn terminals() ! Error {
+    let all = programs()
+    var out = "// The computers' programs. Made by tools/build.calx.\n\nconst ivec2 PROGRAM_SHEET = ivec2({SCREENS.0}, {SCREENS.1});\nconst int ROWS_FROM = {WRITTEN};\nconst int ROWS_DOWN = {WRITTEN_DOWN};\n\n"
+    for (name, n) in [("GREEN", GREEN), ("AMBER", AMBER), ("WHITE", WHITE), ("COLOR", COLOR), ("PAPER", PAPER)] {
+        out.push_str("const int LOOK_{name} = {n};\n")
+    }
+    for (name, n) in [("MAP", MAP), ("CAMERA", CAMERA), ("DEFRAG", DEFRAG), ("PONG", PONG), ("HEART", HEART), ("HALL", HALL), ("EYE", EYE), ("STARS", STARS), ("LOGO", LOGO)] {
+        out.push_str("const int SHOWS_{name} = {n};\n")
+    }
+    out.push_str("\n// Each one's first row, the first of when it shows what, how many tenths of a second it takes, and how it looks.\n")
+    let starts = places_of(all)
+    var rows: List<String> = []
+    for (p, at) in all.zip(starts) {
+        rows.push("ivec4({at.0}, {at.1}, {p.steps.len()}, {p.look + p.behind * 16})")
+    }
+    out.push_str("const ivec4 PROGRAMS[{all.len()}] = ivec4[{all.len()}]({rows.join(", ")});\n\n// Which one a computer runs, in an office and in the ward.\n")
+    out.push_str("const int OFFICE[64] = int[64]({picks(all, false)});\nconst int WARD[64] = int[64]({picks(all, true)});\n")
+    try write_text("{ROOT}/pack/assets/backrooms/shaders/include/programs.glsl", out)
 }
 
 // ---- the level, for the plugin
@@ -88,6 +135,7 @@ fn main() ! Error {
     let l = make(SEED)
     try models()
     try places()
+    try terminals()
     let sets = furnish(l, SEED)
     try plugin(l, sets)
     try write_text("{ROOT}/plan.txt", draw(l))

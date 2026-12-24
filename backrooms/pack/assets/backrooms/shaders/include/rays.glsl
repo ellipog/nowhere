@@ -46,8 +46,8 @@ float to_thing(int thing, vec3 at, vec3 inv) {
     return to_box(at, inv, vec3(0.1, 0.0, 0.1), vec3(0.9, more == 0 ? 0.4 : 0.9, 0.9));
 }
 
-// The light that comes back from where a ray ends. `r` goes away from `p`, and `rough` blurs what's far off.
-vec3 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r, float rough, Now now) {
+// The light that comes back from where a ray ends, and how far off that is. `r` goes away from `p`, and `rough` blurs what's far.
+vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r, float rough, Now now) {
     r = mix(r, vec3(1e-4), lessThan(abs(r), vec3(1e-4)));
     vec3 inv = 1.0 / r;
     ivec2 go = ivec2(sign(r.xz));
@@ -132,7 +132,7 @@ vec3 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
     }
     seen += camera_lamp(eye + r * t, n, now) * (met ? 0.3 : 0.2);
     // it's a long way, with the same stale air
-    return mix(seen, vec3(0.30, 0.26, 0.13) * min(seen.r * 2.0, 1.0), 1.0 - exp(-t * 0.02));
+    return vec4(mix(seen, vec3(0.30, 0.26, 0.13) * min(seen.r * 2.0, 1.0), 1.0 - exp(-t * 0.02)), t);
 }
 
 // What metal and glass on the furniture show, which is small: the ceiling and its lamps, a little blurred.

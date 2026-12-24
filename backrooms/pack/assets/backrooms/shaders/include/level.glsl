@@ -6,7 +6,9 @@
 #include <backrooms:rays.glsl>
 #include <backrooms:stuff.glsl>
 #include <backrooms:places.glsl>
-#include <backrooms:moving.glsl>
+#include <backrooms:clocks.glsl>
+#include <backrooms:programs.glsl>
+#include <backrooms:terminal.glsl>
 
 // Where the furniture's pictures are, the same as in tools/patches.calx: all below the last, what's below the third in the
 // left two thirds, and to the right first what shines and then what gives light.
@@ -221,7 +223,8 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
             light = vec3(1.25, 1.2, 1.08);
             if (within(texel, SCREEN_ON)) {
                 look.color = vec3(0.0);
-                gleam = screen((texel - SCREEN_ON.xy) / SCREEN_ON.zw, wide / SCREEN_ON.z, one, now.dark > 0.5, now.time);
+                Glass glass = Glass((texel - SCREEN_ON.xy) / SCREEN_ON.zw, wide / SCREEN_ON.z, p, base, p - eye, facing, one);
+                gleam = screen(atlas, corner, glass, now);
                 gleam += mirrored(atlas, corner, p, base, reflect(way, facing), now) * (0.030 + 0.6 * edge) * min(lit * 1.6 + 0.1, 1.0);
             } else if (!within(texel, EXIT)) {
                 // the machines are on the same wires as the lamps. The signs have batteries
@@ -345,7 +348,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         vec3 r = reflect(way, look.n);
         // never into the wall it comes from
         r += n * max(0.004 - dot(r, n), 0.0) * 2.0;
-        c = mix(c, traced(atlas, corner, out_, base, eye, r, look.rough, now) * mix(1.0, corner_dark, 0.6), much);
+        c = mix(c, traced(atlas, corner, out_, base, eye, r, look.rough, now).rgb * mix(1.0, corner_dark, 0.6), much);
         c += torch * look.gloss * 6.0 * pow(straight, 1.0 / (look.rough * look.rough * 4.0 + 0.0008));
     }
     // light off damp carpet, and a little off everything seen from low down

@@ -1,0 +1,930 @@
+/// What the computers in the level are doing. Each program is written here as someone at the keyboard, and the machine that
+/// answers. The texture gets every letter that's ever on the screen, and for each tenth of a second which of them are.
+module programs
+
+import glyphs.{glyph}
+import std.random.{Random}
+
+/// Letters across the screen, and down it.
+pub const ACROSS: usize = 40
+pub const DOWN: usize = 17
+/// How many times a second it changes.
+pub const RATE: f64 = 10.0
+/// The most times one can change before it starts again.
+pub const LONGEST: usize = 1536
+
+/// What the screen's glass is coated with.
+pub const GREEN: i32 = 0
+pub const AMBER: i32 = 1
+pub const WHITE: i32 = 2
+pub const COLOR: i32 = 3
+pub const PAPER: i32 = 4
+
+/// What the shader draws behind the letters.
+pub const NOTHING: i32 = 0
+pub const MAP: i32 = 1
+pub const CAMERA: i32 = 2
+pub const DEFRAG: i32 = 3
+pub const PONG: i32 = 4
+pub const HEART: i32 = 5
+pub const HALL: i32 = 6
+pub const EYE: i32 = 7
+pub const STARS: i32 = 8
+pub const LOGO: i32 = 9
+
+/// Letters that change by themselves.
+const DIGIT: u8 = 1
+const HEX: u8 = 2
+const CLOCK: u8 = 3
+const BLINK: u8 = 9
+const SPIN: u8 = 10
+const BAR: u8 = 11
+/// Digits that say how far the program behind the letters is, or how far away the one who reads them stands.
+const DONE: u8 = 12
+const NEAR: u8 = 15
+/// The numbers of the block the screen is at, east and south.
+const EAST: u8 = 18
+const SOUTH: u8 = 23
+
+/// A letter: which, its colour and the one behind it, and whether it changes by itself.
+pub struct Cell {
+    pub code: u8 = 32
+    pub color: u8 = 7
+    pub live: u8 = 0
+}
+
+/// What's on the screen at a time: the first row, how far down and across the cursor is, and what else goes for it.
+pub struct Step {
+    pub top: u8
+    pub row: u8
+    pub col: u8
+}
+
+/// The cursor isn't there.
+pub const HIDDEN: u8 = 32
+/// All rows are there, not only what's before the cursor.
+pub const WHOLE: u8 = 64
+
+pub struct Program {
+    pub name: str
+    pub look: i32
+    pub behind: i32
+    /// How many of a hundred computers run it.
+    pub share: i32
+    /// It's for the ward.
+    pub ward: bool = false
+    pub rows: List<List<Cell>> = []
+    pub steps: List<Step> = []
+    top: usize = 0
+    row: usize = 0
+    col: usize = 0
+    color: u8 = 7
+    flags: u8 = 0
+    luck: Random
+}
+
+fn program(name: str, look: i32, behind: i32, share: i32) -> Program {
+    var p = Program { name: name, look: look, behind: behind, share: share, luck: Random.new(u64(name.byte_at(0)) * 131 + u64(name.byte_at(1)) * 7 + u64(name.len())) }
+    p.rows.push(empty())
+    return p
+}
+
+fn empty() -> List<Cell> {
+    var out: List<Cell> = []
+    for _ in 0usize..ACROSS {
+        out.push(Cell {})
+    }
+    return out
+}
+
+impl Program {
+    /// Lets time go by.
+    fn tick(mut self, n: i32) {
+        for _ in 0..n {
+            assert(self.steps.len() < LONGEST)
+            self.steps.push(Step { top: u8.wrap(self.top), row: u8.wrap(self.row - self.top) | self.flags, col: u8.wrap(self.col) })
+        }
+    }
+
+    fn wait(mut self, seconds: f64) {
+        self.tick(i32.saturate(seconds * RATE))
+    }
+
+    fn at_least(mut self, row: usize) {
+        while self.rows.len() <= row {
+            self.rows.push(empty())
+        }
+    }
+
+    fn put(mut self, code: u8, live: u8) {
+        if self.col >= ACROSS {
+            return
+        }
+        self.rows[self.row][self.col] = Cell { code: code, color: self.color, live: live }
+        self.col += 1
+    }
+
+    /// Writes at once. A ` and a letter does something: `9 any digit, `x any letter of a number, `s what turns, `b a bar,
+    /// `t the time, `p how far it is, `n how far away you are, `e and `u the block it's at, and `( and `) go around what blinks.
+    fn write(mut self, text: String) {
+        var escaped = false
+        var blinks = false
+        for ch in text.chars() {
+            let c = "{ch}"
+            if escaped {
+                escaped = false
+                match c {
+                    "9" => self.put(b'0', DIGIT),
+                    "x" => self.put(b'0', HEX),
+                    "s" => self.put(b'|', SPIN),
+                    "b" => self.put(b'|', BAR),
+                    "(" => blinks = true,
+                    ")" => blinks = false,
+                    "t" => {
+                        for k in 0u8..8 {
+                            if k == 2 or k == 5 {
+                                self.put(b':', 0)
+                            } else {
+                                self.put(b'0', CLOCK + k - k / 3)
+                            }
+                        }
+                    },
+                    "p" => {
+                        for k in 0u8..3 {
+                            self.put(b'0', DONE + k)
+                        }
+                    },
+                    "n" => {
+                        for k in 0u8..3 {
+                            self.put(b'0', NEAR + k)
+                        }
+                    },
+                    "e" => {
+                        for k in 0u8..5 {
+                            self.put(b'0', EAST + k)
+                        }
+                    },
+                    _ => {
+                        for k in 0u8..5 {
+                            self.put(b'0', SOUTH + k)
+                        }
+                    },
+                }
+                continue
+            }
+            if c == "`" {
+                escaped = true
+                continue
+            }
+            self.put(glyph(c.copy()), if blinks { BLINK } else { 0 })
+        }
+    }
+
+    fn newline(mut self) {
+        self.row += 1
+        self.col = 0
+        let row = self.row
+        self.at_least(row)
+        if self.row - self.top >= DOWN {
+            self.top += 1
+        }
+    }
+
+    /// A line the machine writes.
+    fn say(mut self, text: String) {
+        self.write(text)
+        self.newline()
+        self.tick(1)
+    }
+
+    /// The same at the speed of a slow line.
+    fn slow(mut self, text: String, each: i32) {
+        var n = 0
+        var held = String()
+        for ch in text.chars() {
+            held.push_str("{ch}")
+            n += 1
+            if n % each == 0 and ch != '`' {
+                self.write(held.copy())
+                held = String()
+                self.tick(1)
+            }
+        }
+        self.write(held)
+        self.newline()
+        self.tick(1)
+    }
+
+    /// What someone types, not evenly.
+    fn typed(mut self, text: String) {
+        for ch in text.chars() {
+            self.write("{ch}")
+            let r = self.luck.next_u64() % 12
+            self.tick(if r < 7 { 1 } else if r < 11 { 2 } else { 5 })
+        }
+    }
+
+    fn enter(mut self) {
+        self.wait(0.3)
+        self.newline()
+        self.tick(1)
+    }
+
+    /// Takes back what was typed.
+    fn erase(mut self, letters: i32) {
+        for _ in 0..letters {
+            self.col -= 1
+            self.tick(1)
+        }
+        self.again()
+    }
+
+    /// Goes on in a copy of what's on the screen, as what's written further on would otherwise be there before.
+    fn again(mut self) {
+        let from = self.top
+        let to = self.rows.len()
+        for k in 0usize..self.row - from + 1 {
+            var line = self.rows[from + k].copy()
+            if from + k == self.row {
+                for i in self.col..ACROSS {
+                    line[i] = Cell {}
+                }
+            }
+            self.rows.push(line)
+        }
+        self.row = to + self.row - from
+        self.top = to
+    }
+
+    fn clear(mut self) {
+        if self.rows.len() > 1 or self.col > 0 {
+            self.rows.push(empty())
+        }
+        self.row = self.rows.len() - 1
+        self.top = self.row
+        self.col = 0
+    }
+
+    /// A whole screen, there all at once. It's 17 rows that begin with their colours: two letters of 0 to f for a row.
+    fn page(mut self, lines: List<String>, seconds: f64) {
+        self.clear()
+        let from = self.row
+        self.at_least(from + DOWN - 1)
+        for (k, line) in lines.enumerate() {
+            self.row = from + k
+            self.col = 0
+            self.write(line)
+        }
+        self.row = from
+        self.col = 0
+        self.flags = WHOLE | HIDDEN
+        self.wait(seconds)
+        self.flags = 0
+        self.row = from + DOWN - 1
+    }
+
+    /// Colours part of the page just made: a row, from where, how many, and the colour.
+    fn paint(mut self, row: usize, from: usize, n: usize, color: u8) {
+        for i in from..(from + n).min(ACROSS) {
+            self.rows[self.top + row][i].color = color
+        }
+    }
+
+    fn hide(mut self) {
+        self.flags = self.flags | HIDDEN
+    }
+
+    fn show(mut self) {
+        self.flags = self.flags & WHOLE
+    }
+}
+
+/// How many letters a text has.
+fn wide(text: str) -> usize {
+    var n = 0usize
+    for _ in text.chars() {
+        n += 1
+    }
+    return n
+}
+
+/// A row as wide as the screen with a text in its middle.
+fn middle(text: str) -> String {
+    let n = wide(text)
+    return "{" ".repeat((ACROSS - n) / 2)}{text}{" ".repeat(ACROSS - n - (ACROSS - n) / 2)}"
+}
+
+// ---- what they do
+
+/// Somebody looks for where they are.
+fn listing() -> Program {
+    var p = program("listing", GREEN, NOTHING, 8)
+    for (what, seconds) in [("C:\\>", 1.5)] {
+        p.write(String(what))
+        p.wait(seconds)
+    }
+    p.typed(String("dir"))
+    p.enter()
+    p.say(String(" Volume in drive C has no label"))
+    p.say(String(" Directory of C:\\"))
+    p.say(String(""))
+    for line in ["LEVEL0       <DIR>   02-11-91   8:00a", "LEVEL0       <DIR>   02-11-91   8:00a", "LEVEL0       <DIR>   02-11-91   8:00a", "HALL     TXT  41,022  02-11-91   8:00a", "HALL     BAK  41,022  02-11-91   8:00a", "HUM      SYS 600,000  --------   -----", "YOU      TXT       0  today      now"] {
+        p.say(String(line))
+        p.tick(1)
+    }
+    p.say(String("     7 File(s)          0 bytes free"))
+    p.say(String(""))
+    p.write(String("C:\\>"))
+    p.wait(2.0)
+    p.typed(String("cd level0"))
+    p.enter()
+    for depth in 1..6 {
+        p.write("C:{"\\LEVEL0".repeat(usize.wrap(depth))}>"[..].copy())
+        p.wait(0.7)
+        if depth < 5 {
+            p.typed(String(if depth < 4 { "cd level0" } else { "cd .." }))
+            p.enter()
+            if depth == 4 {
+                p.say(String("There is no way back up"))
+            }
+        }
+    }
+    p.wait(1.0)
+    p.enter()
+    p.write(String("C:\\>"))
+    p.typed(String("type you.txt"))
+    p.enter()
+    p.wait(2.5)
+    p.say(String(""))
+    p.say(String("still typing..."))
+    p.wait(6.0)
+    return p
+}
+
+/// A log of the doors, by the machine that locks them.
+fn doors() -> Program {
+    var p = program("doors", GREEN, NOTHING, 7)
+    p.hide()
+    p.say(String("DOOR CONTROL                 NODE 04"))
+    p.say(String("────────────────────────────────────────"))
+    var luck = Random.new(5)
+    for k in 0..46 {
+        let r = luck.next_u64()
+        let door = 100 + r % 60
+        let what = if r % 7 < 3 { "OPEN" } else if r % 7 < 6 { "CLOSED" } else { "HELD OPEN" }
+        let when = "03:{(11 + k / 12)}:{(k * 5 + 7) % 60 / 10}{(k * 5 + 7) % 10}"
+        p.say(if k == 40 { "{when}  DOOR 114  OPEN" } else { "{when}  DOOR {door}  {what}" })
+        p.wait(0.2 + f64.nearest((r >> 20) % 20) / 10.0)
+    }
+    p.wait(1.0)
+    p.say(String(""))
+    p.say(String("DOOR 114 IS NOT ON THE LIST OF DOORS"))
+    p.wait(5.0)
+    return p
+}
+
+/// How many people are on the floor.
+fn count_() -> Program {
+    var p = program("count", AMBER, NOTHING, 7)
+    p.say(String("NIGHT COUNT"))
+    p.say(String(""))
+    for (n, said) in [("0", "FLOOR IS EMPTY"), ("0", "FLOOR IS EMPTY"), ("0", "FLOOR IS EMPTY"), ("1", "PLEASE LEAVE THE FLOOR"), ("1", "PLEASE LEAVE THE FLOOR"), ("2", "")] {
+        p.write(String("COUNTING "))
+        for _ in 0..14 {
+            p.write(String("."))
+            p.tick(2)
+        }
+        p.say(" {n}")
+        p.wait(0.6)
+        if said != "" {
+            p.say(String(said))
+            p.say(String(""))
+        }
+        p.wait(1.6)
+    }
+    p.wait(2.0)
+    p.say(String(""))
+    p.write(String("COUNTING AGAIN "))
+    for _ in 0..9 {
+        p.write(String("."))
+        p.wait(0.8)
+    }
+    p.wait(3.0)
+    return p
+}
+
+/// An old game nobody gets anywhere in.
+fn adventure() -> Program {
+    var p = program("adventure", WHITE, NOTHING, 8)
+    p.say(String("You are in a yellow room."))
+    p.say(String("There is a hum here."))
+    p.say(String("Exits: north, south, east, west."))
+    let moves = [("go north", "You are in a yellow room.", "There is a hum here."), ("go north", "You are in a yellow room.", "There is a chair here."), ("sit on chair", "You sit for a while.", "Nothing happens."), ("go east", "You are in a yellow room.", "There is a chair here. It is warm."), ("go west", "You are in a yellow room.", "The chair is gone."), ("look", "The carpet is wet.", "There are footprints. They are yours."), ("follow footprints", "They stop in the middle of the room.", ""), ("help", "You can say HELP.", "Nobody comes."), ("quit", "You are in a yellow room.", "")]
+    for (what, one, two) in moves {
+        p.say(String(""))
+        p.write(String("> "))
+        p.wait(1.4)
+        p.typed(String(what))
+        p.enter()
+        p.wait(0.4)
+        p.say(String(one))
+        if two != "" {
+            p.wait(0.5)
+            p.say(String(two))
+        }
+    }
+    p.say(String("Exits: north, south, east, west."))
+    p.say(String(""))
+    p.write(String("> "))
+    p.wait(5.0)
+    return p
+}
+
+/// Somebody writes, and thinks again.
+fn letter() -> Program {
+    var p = program("letter", PAPER, NOTHING, 7)
+    p.color = 0x07
+    p.typed(String("To whoever reads this,"))
+    p.enter()
+    p.enter()
+    p.typed(String("I have been here for two"))
+    p.wait(0.8)
+    p.erase(3)
+    p.typed(String("nine"))
+    p.wait(1.0)
+    p.erase(4)
+    p.typed(String("some time now."))
+    p.enter()
+    p.typed(String("The lamps are always on. I am fine."))
+    p.wait(1.5)
+    p.erase(10)
+    p.wait(1.2)
+    p.typed(String(" I do not"))
+    p.enter()
+    p.typed(String("sleep much. The others are well too."))
+    p.wait(2.0)
+    p.erase(25)
+    p.typed(String(" There are no others."))
+    p.enter()
+    p.enter()
+    p.typed(String("Someone keeps moving the chairs"))
+    p.wait(3.5)
+    for _ in 0..5 {
+        p.typed(String("."))
+        p.wait(0.4)
+    }
+    p.enter()
+    p.enter()
+    p.wait(1.0)
+    p.typed(String("it is behind you"))
+    p.wait(0.5)
+    p.erase(16)
+    p.wait(1.5)
+    p.typed(String("Yours sincerely,"))
+    p.wait(6.0)
+    return p
+}
+
+/// A machine that starts, and finds less than it should.
+fn start() -> Program {
+    var p = program("start", WHITE, NOTHING, 7)
+    p.wait(1.5)
+    p.say(String("BIOS 2.04   (C) 1989"))
+    p.say(String(""))
+    p.wait(0.8)
+    for k in 1..11 {
+        p.col = 0
+        p.write("MEMORY TEST  {k * 64} KB")
+        p.tick(2)
+        if k < 10 {
+            p.again()
+            p.col = 0
+        }
+    }
+    p.say(String("  OK"))
+    p.wait(0.5)
+    for (name, what) in [("KEYBOARD", "OK"), ("CLOCK", "STOPPED"), ("FLOPPY A", "OK"), ("DISK C", "NOT FOUND"), ("DOOR", "NOT FOUND"), ("WINDOW", "NOT FOUND")] {
+        p.write("{name}{" ".repeat(12 - name.len())}")
+        p.wait(0.8)
+        p.say(" {what}")
+    }
+    p.wait(1.2)
+    p.say(String(""))
+    p.say(String("STARTING ANYWAY"))
+    p.wait(1.6)
+    p.clear()
+    for k in 0..4 {
+        p.say("LOADING {["HUM", "LAMPS", "CARPET", "HALLS"][usize.wrap(k)]}.SYS")
+        p.wait(0.6)
+    }
+    p.say(String(""))
+    p.write(String("BUILDING HALLS "))
+    for _ in 0..22 {
+        p.write(String("█"))
+        p.tick(3)
+    }
+    p.newline()
+    p.say(String("HALLS BUILT: MORE THAN CAN BE COUNTED"))
+    p.wait(3.0)
+    p.say(String(""))
+    p.say(String("SYSTEM HALTED"))
+    p.wait(4.0)
+    return p
+}
+
+/// The lamps, as the building sees them.
+fn lamps() -> Program {
+    var p = program("lamps", AMBER, NOTHING, 7)
+    p.hide()
+    var luck = Random.new(12)
+    p.say(String("LAMP    AT       HOURS   STATE"))
+    for k in 0..70 {
+        let r = luck.next_u64()
+        let what = if r % 11 == 0 { "FLICKERS" } else if r % 11 == 1 { "OUT" } else if k == 57 { "WATCHES" } else { "ON" }
+        p.say("{10400 + k * 7 + i32.wrap(i64.wrap(r % 5))}   {(r >> 8) % 90 + 10} {(r >> 16) % 90 + 10}   {200000 + (r >> 24) % 99999}   {what}")
+        p.wait(0.1 + f64.nearest((r >> 44) % 6) / 10.0)
+    }
+    p.wait(3.0)
+    return p
+}
+
+/// Somebody still tries to log in.
+fn login() -> Program {
+    var p = program("login", GREEN, NOTHING, 6)
+    for (name, word, said) in [("admin", "********", "Wrong password."), ("admin", "***********", "Wrong password."), ("admin", "*****", "Wrong password. Who is this?"), ("me", "**", "That was yesterday's password."), ("let me out", "", "")] {
+        p.write(String("login: "))
+        p.wait(1.0)
+        p.typed(String(name))
+        p.enter()
+        if word == "" {
+            continue
+        }
+        p.write(String("password: "))
+        p.wait(0.8)
+        p.typed(String(word))
+        p.enter()
+        p.wait(0.9)
+        p.say(String(said))
+        p.say(String(""))
+        p.wait(0.8)
+    }
+    p.wait(1.0)
+    p.say(String(""))
+    p.slow(String("Welcome back."), 1)
+    p.wait(1.0)
+    p.slow(String("You were never logged out."), 1)
+    p.wait(6.0)
+    return p
+}
+
+/// Numbers, and what somebody finds among them.
+fn dump() -> Program {
+    var p = program("dump", GREEN, NOTHING, 6)
+    p.hide()
+    var luck = Random.new(77)
+    let words = ["........", "....hum.", "..hum...", "hum.hum.", ".....who", ".is.ther", "e......."]
+    for k in 0..90 {
+        var line = "{hex(u64.wrap(i64(k)) * 8 + 0x4a00, 4)}  "
+        for _ in 0..8 {
+            line.push_str(hex(luck.next_u64() % 256, 2))
+            line.push_str(" ")
+        }
+        line.push_str(if k >= 60 and k < 67 { words[usize.wrap(k - 60)] } else if luck.next_u64() % 9 == 0 { "..?.x..." } else { "........" })
+        p.say(line)
+        p.tick(if k >= 66 and k < 69 { 15 } else { 2 })
+    }
+    p.wait(2.0)
+    return p
+}
+
+fn hex(v: u64, digits: usize) -> String {
+    var out = String()
+    for k in 0usize..digits {
+        let d = usize.wrap((v >> u32.wrap((digits - 1 - k) * 4)) & 15)
+        out.push_str("0123456789ABCDEF"[d..d + 1])
+    }
+    return out
+}
+
+/// Two people, or one.
+fn chat() -> Program {
+    var p = program("chat", COLOR, NOTHING, 8)
+    let talk = [("ANNA", "are you still on this floor", 2.0), ("", "yes", 1.6), ("ANNA", "good. dont turn the lamps off", 2.4), ("", "i cant find the switch", 1.8), ("ANNA", "there isnt one", 3.0), ("ANNA", "i can hear you typing", 1.6), ("", "where are you", 2.0), ("ANNA", "at your desk", 3.2), ("", "im at my desk", 3.6), ("ANNA", "i know", 5.0)]
+    p.color = 0x0b
+    p.say(String("─ line 2 ──────────────────────────────"))
+    for (who, what, after) in talk {
+        if who == "" {
+            p.color = 0x0f
+            p.write(String("> "))
+            p.wait(0.9)
+            p.typed(String(what))
+            p.enter()
+        } else {
+            p.color = 0x0e
+            p.write("{who} ")
+            p.color = 0x07
+            p.slow(String(what), 2)
+        }
+        p.wait(after)
+    }
+    p.color = 0x08
+    p.say(String(""))
+    p.say(String("ANNA left 11,204 days ago"))
+    p.wait(6.0)
+    return p
+}
+
+/// A table that adds itself up.
+fn table() -> Program {
+    var p = program("table", COLOR, NOTHING, 6)
+    let bar = "│"
+    var rows: List<String> = []
+    rows.push(String(" File  Edit  Room  Exit         HOURS.WK"))
+    rows.push(String("     A       B       C       D       E  "))
+    for (k, name) in ["ROOM", "LAMPS", "CHAIRS", "DOORS", "PEOPLE", "WALLS", "HOURS", "STEPS", "HUM", "YOU", "", "TOTAL"].enumerate() {
+        let lead = if k < 9 { " " } else { "" }
+        let rest = match name {
+            "" => String("        │       │       "),
+            "DOORS" => String("    0   │    0  │    0  "),
+            "PEOPLE" => String("    1   │    1  │    `9  "),
+            "YOU" => String(" HERE   │ HERE  │ HERE  "),
+            "TOTAL" => String("`9`9`9`9`9   │`9`9`9`9`9  │`9`9`9`9`9  "),
+            _ => " {k * 137 + 21}   │  `9`9`9  │   `9`9  ",
+        }
+        rows.push("{lead}{k + 1} {name}{" ".repeat(7 - name.len())}{bar}{rest}")
+    }
+    rows.push(String("────────────────────────────────────────"))
+    rows.push(String(" E10: =HERE+HERE                        "))
+    rows.push(String(" READY                          `t"))
+    for round in 0..4 {
+        p.page(rows.copy(), 6.0)
+        for r in 0usize..DOWN {
+            p.paint(r, 0, ACROSS, if r == 0 or r == 16 { 0x70 } else if r == 1 { 0x3f } else { 0x1f })
+        }
+        // a cell somebody goes through
+        let at = usize.wrap(round) * 3 + 2
+        p.paint(at, 11, 7, 0x70)
+        p.paint(13, 0, 10, 0x1e)
+    }
+    return p
+}
+
+/// The machine gives up, and starts it all again when somebody presses a key. Somebody does.
+fn halted() -> Program {
+    var p = program("halted", COLOR, NOTHING, 5)
+    for k in 0..3 {
+        let code = ["0E", "0D", "00"][usize.wrap(k)]
+        let rows = [middle(""), middle(""), middle(""), middle(" ERROR "), middle(""), "  A wall was found at 0028:C0{code}1E36 in  ", String("  a room where there was none. The room  "), String("  has been closed.                       "), middle(""), String("  ●  Press any key to try the room again."), String("  ●  Do not press any key if you are in "), String("     the room.                          "), middle(""), middle("Press any key to continue `(_`)"), middle(""), middle(""), middle("")]
+        p.page(rows.to_list(), 7.0 + f64(k) * 3.0)
+        for r in 0usize..DOWN {
+            p.paint(r, 0, ACROSS, 0x1f)
+        }
+        p.paint(3, 16, 7, 0x71)
+        p.clear()
+        p.hide()
+        p.wait(0.6)
+        p.show()
+    }
+    return p
+}
+
+/// What the machine is busy with.
+fn busy() -> Program {
+    var p = program("busy", COLOR, NOTHING, 7)
+    var rows: List<String> = [String(" 1 BUSY          up 11204 days  `t"), String(""), String(" WHO       WHAT       SHARE   LOAD      ")]
+    for (who, what, load) in [("system", "hum", "99."), ("system", "lamps", "41."), ("system", "carpet", " 7."), ("nobody", "steps", " 3."), ("nobody", "door", " 0."), ("you", "breath", " 1."), ("you", "heart", " 2.")] {
+        rows.push(" {who}{" ".repeat(10 - who.len())}{what}{" ".repeat(11 - what.len())}{load}`9   `b`b`b`b`b`b`b`b`b`b")
+    }
+    rows.push(String(""))
+    rows.push(String(" LAST HOUR"))
+    for _ in 0..1 {
+        rows.push(" {"`b".repeat(38)}")
+    }
+    rows.push(String(""))
+    rows.push(String(" 7 things run. 2 of them are you.       "))
+    p.page(rows, 60.0)
+    p.paint(0, 0, ACROSS, 0x2f)
+    p.paint(2, 0, ACROSS, 0x70)
+    for r in 3usize..10 {
+        p.paint(r, 0, 30, if r < 6 { 0x0a } else if r < 8 { 0x0e } else { 0x0b })
+        p.paint(r, 30, 10, 0x0c)
+    }
+    p.paint(12, 0, ACROSS, 0x0a)
+    p.paint(14, 0, ACROSS, 0x08)
+    return p
+}
+
+/// The post, which goes out to nobody and comes back.
+fn post() -> Program {
+    var p = program("post", COLOR, NOTHING, 6)
+    let frame = "────────────────────────────────────────"
+    let list = [(" ", "FACILITIES", "Lamps on every floor"), (" ", "FACILITIES", "Re: Lamps on every floor"), (" ", "HR", "You have 11204 days left"), ("►", "YOU", "do not answer the phone"), ("►", "YOU", "Re: do not answer the p"), (" ", "HALL 4", "(no subject)"), (" ", "HALL 4", "(no subject)"), (" ", "HALL 4", "come back")]
+    for pick in [0usize, 3, 4, 7] {
+        var rows = ["{middle("POST").copy()}", String(frame)].to_list()
+        for (new, from, what) in list {
+            rows.push(" {new} {from}{" ".repeat(12 - from.len())}{what}")
+        }
+        rows.push(String(frame))
+        p.page(rows, 0.1)
+        for r in 0usize..DOWN {
+            p.paint(r, 0, ACROSS, 0x07)
+        }
+        p.paint(0, 0, ACROSS, 0x4f)
+        p.paint(5, 0, ACROSS, 0x0f)
+        p.paint(6, 0, ACROSS, 0x0f)
+        p.paint(pick + 2, 0, ACROSS, 0x30)
+        // what's in it gets written below the list
+        p.row = p.top + 11
+        p.col = 0
+        p.color = 0x0e
+        p.wait(1.6)
+        for line in [["All lamps are to stay on. If one goes", "out, stay where you are until it is on.", "", ""], ["", "", "", ""], ["", "", "", ""], ["When it rings, let it. It stops when it", "knows that you are not there.", "", ""], ["I picked up.", "", "", ""], ["", "", "", ""], ["", "", "", ""], ["come back come back come back come back", "come back come back come back come back", "come back come back come back come back", ""]][pick] {
+            if line != "" {
+                p.slow(String(line), 3)
+            }
+        }
+        p.wait(3.4)
+    }
+    return p
+}
+
+/// A line to somewhere else.
+fn dial() -> Program {
+    var p = program("dial", GREEN, NOTHING, 6)
+    for (number, said, after) in [("0", "NO DIALTONE", 1.0), ("0", "RINGING", 2.5), ("0", "BUSY", 1.2)] {
+        p.typed("ATDT {number}")
+        p.enter()
+        p.wait(1.6)
+        for k in 0..2 {
+            if said == "RINGING" or k == 1 {
+                p.say(String(said))
+                p.wait(after)
+            }
+        }
+        if said == "RINGING" {
+            p.say(String("NO ANSWER"))
+        }
+        p.wait(0.8)
+    }
+    p.typed(String("ATDT 1"))
+    p.enter()
+    p.wait(1.6)
+    p.say(String("RINGING"))
+    p.wait(2.4)
+    p.say(String("CONNECT 1200"))
+    p.wait(1.2)
+    var luck = Random.new(3)
+    for _ in 0..5 {
+        var line = String()
+        for _ in 0..38 {
+            let r = luck.next_u64() % 90 + 33
+            line.push_str(if r == 96 { String(".") } else { String.from_utf8([u8.wrap(r)]) ?? String(".") })
+        }
+        p.slow(line, 4)
+    }
+    p.slow(String("hello"), 1)
+    p.wait(1.4)
+    p.slow(String("hello"), 1)
+    p.wait(2.0)
+    p.write(String(""))
+    p.typed(String("who is this"))
+    p.enter()
+    p.wait(2.0)
+    p.slow(String("who is this"), 1)
+    p.wait(2.0)
+    p.typed(String("stop"))
+    p.enter()
+    p.wait(1.0)
+    p.slow(String("stop"), 1)
+    p.wait(3.0)
+    p.say(String(""))
+    p.say(String("NO CARRIER"))
+    p.wait(4.0)
+    return p
+}
+
+// ---- and those with a picture behind them
+
+/// Where you are. And what else is.
+fn map() -> Program {
+    var p = program("map", GREEN, MAP, 9)
+    var rows: List<String> = [String(" FLOOR PLAN  LEVEL 0        `e `u ")]
+    for _ in 0..14 {
+        rows.push(String(""))
+    }
+    rows.push(String(" ► YOU                 `(ONE OTHER PERSON`)"))
+    rows.push(String(" `n BLOCKS AWAY               `t"))
+    p.page(rows, 60.0)
+    return p
+}
+
+fn camera() -> Program {
+    var p = program("camera", WHITE, CAMERA, 9)
+    for (name, seconds) in [("CAM 01", 10.0), ("CAM 07", 7.0), ("CAM 01", 10.0), ("CAM 12", 7.0)] {
+        var rows: List<String> = [" {name}                       `t"]
+        for _ in 0..14 {
+            rows.push(String(""))
+        }
+        rows.push(String(" `(●`) REC"))
+        p.page(rows, seconds)
+    }
+    return p
+}
+
+fn defrag() -> Program {
+    var p = program("defrag", COLOR, DEFRAG, 7)
+    var rows: List<String> = [middle("OPTIMIZING HALLS")]
+    for _ in 0..12 {
+        rows.push(String(""))
+    }
+    rows.push(String(" Hall 04-`x`x`x`x                  `p% done "))
+    rows.push(String(" █ in use  █ moving  █ empty  █ sealed  "))
+    rows.push(String(" Do not walk while halls are being moved"))
+    rows.push(String(" `s                              `t"))
+    p.page(rows, 120.0)
+    for r in 0usize..DOWN {
+        p.paint(r, 0, ACROSS, 0x1f)
+    }
+    p.paint(0, 0, ACROSS, 0x3f)
+    p.paint(14, 1, 1, 0x1b)
+    p.paint(14, 11, 1, 0x1e)
+    p.paint(14, 21, 1, 0x18)
+    p.paint(14, 30, 1, 0x1c)
+    p.paint(15, 0, ACROSS, 0x1e)
+    return p
+}
+
+fn pong() -> Program {
+    var p = program("pong", WHITE, PONG, 5)
+    p.page([String("                0       0               ")], 120.0)
+    return p
+}
+
+fn heart() -> Program {
+    var p = program("heart", COLOR, HEART, 3)
+    p.ward = true
+    var rows: List<String> = [String(" BED 7                          `t"), String("")]
+    for k in 0..13 {
+        rows.push(String(if k == 1 { "                                ♥  6`9" } else if k == 5 { "                                O2 9`9" } else if k == 9 { "                                RR 1`9" } else { "" }))
+    }
+    rows.push(String(" NO NAME          ADMITTED --.--.--"))
+    rows.push(String(" `(PATIENT IS NOT IN BED`)"))
+    p.page(rows, 60.0)
+    p.paint(0, 0, ACROSS, 0x30)
+    p.paint(3, 0, ACROSS, 0x0a)
+    p.paint(7, 0, ACROSS, 0x0b)
+    p.paint(11, 0, ACROSS, 0x0e)
+    p.paint(16, 0, ACROSS, 0x0c)
+    return p
+}
+
+fn beds() -> Program {
+    var p = program("beds", AMBER, NOTHING, 3)
+    p.ward = true
+    p.hide()
+    p.say(String("WARD 0                NIGHT ROUND"))
+    p.say(String("────────────────────────────────────────"))
+    for (bed, who, how) in [("1", "EMPTY", ""), ("2", "EMPTY", ""), ("3", "EMPTY", "SLEPT WELL"), ("4", "EMPTY", ""), ("5", "EMPTY", "ASKED FOR WATER"), ("6", "EMPTY", ""), ("7", "TAKEN", "STANDING"), ("8", "FOR YOU", "")] {
+        p.write("BED {bed}   ")
+        p.wait(1.5)
+        p.write("{who}{" ".repeat(10 - who.len())}")
+        p.wait(0.7)
+        p.say(String(how))
+    }
+    p.wait(2.0)
+    p.say(String(""))
+    p.say(String("LAMPS TO BE LEFT ON"))
+    p.wait(8.0)
+    return p
+}
+
+fn hall() -> Program {
+    var p = program("hall", GREEN, HALL, 5)
+    p.page([String("")], 60.0)
+    return p
+}
+
+fn eye() -> Program {
+    var p = program("eye", WHITE, EYE, 4)
+    p.page([String("")], 60.0)
+    return p
+}
+
+fn stars() -> Program {
+    var p = program("stars", WHITE, STARS, 3)
+    p.page([String("")], 60.0)
+    return p
+}
+
+fn logo() -> Program {
+    var p = program("logo", COLOR, LOGO, 5)
+    p.page([String("╔════════════╗"), String("║ GO BACK TO ║"), String("║    WORK    ║"), String("╚════════════╝")], 60.0)
+    for r in 0usize..4 {
+        p.paint(r, 0, 14, 0x0f)
+    }
+    return p
+}
+
+pub fn programs() -> List<Program> {
+    return [listing(), doors(), count_(), adventure(), letter(), start(), lamps(), login(), dump(), chat(), table(), halted(), busy(), post(), dial(), map(), camera(), defrag(), pong(), hall(), eye(), stars(), logo(), heart(), beds()]
+}

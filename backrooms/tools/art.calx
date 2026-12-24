@@ -13,8 +13,10 @@ import std.random.{Random}
 import bake.{Baked, Light, PER, Rgb, TILE_H, TILE_W, middle, slot_at}
 import furnish.{Furniture}
 import level.{D, FLICKER, HEAD, LIT, Level, NO_LAMP, OFF, W, filled}
+import glyphs.{COUNT, is_lit}
 import noise.{clamp, clouds, hash, int, mix, smooth}
-import patches.{ROUND, develop, patches}
+import patches.{LIT as LIT_PART, PLAIN, ROUND, SHINY as SHINY_PART, develop, patches}
+import programs.{Program, programs}
 
 pub const WIDE: usize = 3072
 pub const TALL: usize = 3584
@@ -26,6 +28,11 @@ const FLOOR: (i32, i32) = (2064, 16)
 const CEILING: (i32, i32) = (2064, 1776)
 const PLAN: (i32, i32) = (2480, 1776)
 const WALLS: i32 = 1024
+/// What the computers show: their letters, then what's there when, then all that's written.
+pub const SCREENS: (i32, i32) = (2560, 3328)
+pub const TIMES: i32 = 50
+pub const WRITTEN: i32 = 96
+pub const WRITTEN_DOWN: i32 = 160
 /// Tiles of wall in a row.
 const ROW: i32 = 170
 
@@ -403,8 +410,45 @@ impl Atlas {
         }
     }
 
+    /// What the computers do. programs.glsl says where each program is in it.
+    pub fn screens(mut self, all: List<Program>) {
+        for code in 0..i32.wrap(u32.wrap(COUNT)) {
+            var lit = 0
+            for y in 0..10 {
+                for x in 0..6 {
+                    lit += if is_lit(usize.wrap(code), usize.wrap(x), usize.wrap(y)) { 1 } else { 0 }
+                }
+            }
+            for y in 0..10 {
+                for x in 0..6 {
+                    let on = is_lit(usize.wrap(code), usize.wrap(x), usize.wrap(y))
+                    self.raw(SCREENS.0 + code % 32 * 6 + x, SCREENS.1 + code / 32 * 10 + y, if on { 255 } else { 0 }, u8.wrap(lit * 255 / 60), 0)
+                }
+            }
+        }
+        let places = places_of(all)
+        for (p, at) in all.zip(places) {
+            for (k, s) in p.steps.enumerate() {
+                let i = i32.wrap(u32.wrap(k))
+                self.raw(SCREENS.0 + i % 512, SCREENS.1 + at.1 + i / 512, s.top, s.row, s.col)
+            }
+            for (k, row) in p.rows.enumerate() {
+                let n = at.0 + i32.wrap(u32.wrap(k))
+                for (i, c) in row.enumerate() {
+                    self.raw(SCREENS.0 + n / WRITTEN_DOWN * 40 + i32.wrap(u32.wrap(i)), SCREENS.1 + WRITTEN + n % WRITTEN_DOWN, c.code, c.color, c.live)
+                }
+            }
+        }
+    }
+
     /// The pictures of the furniture, and in the plan the shade each set of it casts.
     pub fn furnish(mut self, sets: List<Furniture>) ! Error {
+        for (x, y, w, h) in [LIT_PART, SHINY_PART, PLAIN[0], PLAIN[1], PLAIN[2]] {
+            for k in 0..w * h {
+                self.raw(x + k % w, y + k / w, 0, 0, 0)
+            }
+        }
+        self.screens(programs())
         for p in patches() {
             let wide = p.w + 2 * ROUND
             for (i, c) in (try develop(p)).enumerate() {
@@ -421,6 +465,19 @@ impl Atlas {
             }
         }
     }
+}
+
+/// The first row of what each program writes, and the first of when.
+pub fn places_of(all: List<Program>) -> List<(i32, i32)> {
+    var out: List<(i32, i32)> = []
+    var (row, time) = (0, TIMES)
+    for p in all {
+        out.push((row, time))
+        row += i32.wrap(u32.wrap(p.rows.len()))
+        time += i32.wrap(u32.wrap((p.steps.len() + 511) / 512))
+    }
+    assert(row <= WRITTEN_DOWN * 12 and time <= WRITTEN)
+    return out
 }
 
 /// Light as the texture has it: how much, how yellow, and what the flickering lamps add. The shader undoes this.

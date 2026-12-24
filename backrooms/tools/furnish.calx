@@ -343,7 +343,7 @@ impl Room {
     /// What's on a desk.
     fn top(mut self, r: mut Random, at: (i32, i32), facing: String) {
         if r.chance(0.55) {
-            self.put(at, 1, "computer{if r.chance(0.12) { "_on" } else { "" }}{facing}")
+            self.put(at, 1, "computer{if r.chance(0.55) { "_on" } else { "" }}{facing}")
         } else if r.chance(0.6) {
             self.put(at, 1, String(if r.chance(0.6) { "papers" } else { "phone" }))
         }
