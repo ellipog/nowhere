@@ -65,7 +65,7 @@ const GLOWING: [Row; 13] = [
     ("led", 12, 12, "", EVERY),
     ("lens", 48, 48, "", EVERY),
     ("lift", 160, 72, "chrome", EVERY),
-    ("car_walls", 80, 96, "", EVERY),
+    ("car_walls", 80, 112, "", EVERY),
 ]
 
 const GLOSSY: [Row; 13] = [
@@ -451,7 +451,7 @@ fn lift_front(what: f64, u: f64, v: f64) -> f64 {
 /// The colour of a side of its car, for the same.
 fn car_side(what: i32, side: i32, u: f64) -> Color {
     let open = side == 1 and (what == 1 or what == 4) and (u - 0.5).abs() < 0.32
-    return named(if open { "#050403" } else { ["#5a2f18", "#8a6a34", "#4c2714", "#4c2714", "#5a1512", "#d8c49a"][usize.wrap(side.max(0).min(5))] })
+    return named(if open { "#050403" } else { ["#5a2f18", "#8a6a34", "#4c2714", "#4c2714", "#5a1512", "#d8c49a", "#5a2f18"][usize.wrap(side.max(0).min(6))] })
 }
 
 /// A lamp behind ribbed glass, with its mirror around it.
@@ -486,7 +486,7 @@ fn painted(name: str, x: i32, y: i32, w: i32, h: i32, c: Color) -> Color {
         "led" => named("#ff1a08"),
         "lens" => lens(u - 0.5, v - 0.5),
         "lift" => times(c, lift_front((u * 5.0).floor(), u * 5.0 - (u * 5.0).floor(), v)),
-        "car_walls" => car_side(i32.saturate(u * 5.0), i32.saturate(v * 6.0), u * 5.0 - (u * 5.0).floor()),
+        "car_walls" => car_side(i32.saturate(u * 5.0), i32.saturate(v * 7.0), u * 5.0 - (u * 5.0).floor()),
         // an overcast day, through dirt
         "sky" => mixed(named("#c9d6dc"), named("#8f9c9c"), 0.8 * clouds(u, v, 3, 3, 4, 67)),
         // embers, which level.glsl makes burn

@@ -6,6 +6,12 @@ const float SWAYS = 0.125;
 const float TURNS = 0.1875;
 const float SPINS = 0.0625;
 const float LOOKS = 0.8125;
+const float BACKS = 0.875;
+
+// How much further in than its place the back of what a lift's mirror shows is, and how much bigger. It has to be behind whoever
+// stands in there, from wherever one looks.
+const float MIRROR_IN = 2.1;
+const float MIRROR_WIDER = 12.0;
 
 bool is_moving(vec2 off) {
     return off.x > 0.04 && off.x < 0.23 || off.x > 0.77 && off.x < 0.96;

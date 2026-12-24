@@ -215,26 +215,41 @@ vec4 car_meets(vec3 q, vec3 way) {
     return vec4(q + way * least, float(side));
 }
 
-// The same place with what the mirror at its back shows, which is the car without anyone in it.
-vec3 car_inside(sampler2D atlas, ivec2 corner, vec3 q, int side, vec3 way, float w, int state, Now now) {
-    vec2 rim = vec2(0.255, 0.60) - abs(vec2(q.x, q.y - 1.63));
-    float edge = min(rim.x, rim.y);
-    if (side != 0 || edge < -0.03) {
+// The mirror at its back: where its middle is and half its size. For whoever is in the car it's a hole, with the car the other way around
+// behind it, so the plugin can have someone stand in there who does as they do. What's behind it is one side that far in, which is
+// all drawn by what one would see in the glass.
+const vec4 GLASS = vec4(0.0, 1.625, 0.84, 0.575);
+const float BEHIND = 4.10;
+const vec3 GLASS_TINT = vec3(0.86, 0.90, 0.85);
+
+// How far within the mirror's rim a place on the back is.
+float in_glass(vec2 at) {
+    vec2 rim = GLASS.zw - abs(at - GLASS.xy);
+    return min(rim.x, rim.y);
+}
+
+// How much of its silver has gone there, which is mostly in the corners.
+float worn_off(sampler2D atlas, ivec2 corner, vec2 at) {
+    vec2 rim = GLASS.zw - abs(at - GLASS.xy);
+    return smoothstep(0.76, 0.90, stain(atlas, corner, at * 0.55 + 0.3).g * 0.8 + 0.42 * exp(-min(rim.x, rim.y) * 26.0) + 0.20 * exp(-length(rim) * 9.0));
+}
+
+// The same place, and the mirror's frame.
+vec3 car_inside(sampler2D atlas, ivec2 corner, vec3 q, int side, float w, int state, Now now) {
+    float edge = side == 0 ? in_glass(q.xy) : -1.0;
+    if (edge < -0.035) {
         return car_wall(atlas, corner, q, side, w, state, now);
     }
-    if (edge < 0.0) {
-        return BRONZE * car_light(q, vec3(0.0, 0.0, -1.0), state, now) * (1.0 + 0.8 * line_cover(edge + 0.012, 0.004, w));
-    }
-    vec4 there = car_meets(q - vec3(0.0, 0.0, 0.001), vec3(way.xy, -abs(way.z)));
-    vec3 c = car_wall(atlas, corner, there.xyz, int(there.w), w * 2.0, state, now) * vec3(0.72, 0.76, 0.70);
-    float gone = smoothstep(0.60, 0.80, stain(atlas, corner, q.xy * 0.45).g * 0.8 + 0.5 * exp(-edge * 22.0));
-    return mix(c, vec3(0.055, 0.045, 0.030) * car_light(q, vec3(0.0, 0.0, -1.0), state, now), 0.85 * gone);
+    vec3 light = car_light(q, vec3(0.0, 0.0, -1.0), state, now);
+    return edge < 0.0 ? BRONZE * light * (1.0 + 0.8 * line_cover(edge + 0.012, 0.004, w) - 0.5 * line_cover(edge + 0.001, 0.003, w)) : vec3(0.055, 0.045, 0.030) * light;
 }
 
 // The front of a lift, at a place `u` from its middle along the wall and `y` over the floor. `way` is how one looks at it: to the right, up
-// and in. `one` tells it from others, `light` is what there is in the room and `shows` how much of it one sees in the metal.
-vec3 lift_front(sampler2D atlas, ivec2 corner, int state, float u, float y, vec3 way, float grain, float more, vec3 light, float one, Now now, out vec3 shows) {
+// and in. `one` tells it from others, `light` is what there is in the room and `shows` how much of it one sees in the metal. In the mirror
+// in the car one sees it from `further` behind there.
+vec3 lift_front(sampler2D atlas, ivec2 corner, int state, float u, float y, vec3 way, float grain, float more, vec3 light, float one, Now now, out vec3 shows, out float further) {
     shows = vec3(0.0);
+    further = 0.0;
     float since = lift_since(now.time);
     if (y > LIFT_DOOR.y) {
         // a dial over the doors, that says where it is
@@ -288,7 +303,20 @@ vec3 lift_front(sampler2D atlas, ivec2 corner, int state, float u, float y, vec3
     vec3 way_ = vec3(s, 1.0);
     vec3 q = vec3(at + s * (CAR_DOOR - from), CAR_DOOR + 1e-3);
     vec4 there = car_meets(q, way_);
-    return car_inside(atlas, corner, there.xyz, int(there.w), way_, grain + more * there.z, CAR_WAITS, now) * 1.25;
+    float deep_ = there.z;
+    vec3 tint = vec3(1.25);
+    if (int(there.w) == 0 && in_glass(there.xy) > 0.0 && worn_off(atlas, corner, there.xy) < 0.5) {
+        there = car_meets(there.xyz - vec3(0.0, 0.0, 0.001), vec3(s, -1.0));
+        deep_ = 2.0 * CAR.z - there.z;
+        tint *= GLASS_TINT;
+        if (int(there.w) == 1 && abs(there.x) < gap && there.y < LIFT_DOOR.y) {
+            // back out through the doors, and into the room
+            shows = GLASS_TINT;
+            further = 2.0 * CAR.z;
+            return vec3(0.0);
+        }
+    }
+    return car_inside(atlas, corner, there.xyz, int(there.w), grain + more * deep_, CAR_WAITS, now) * tint;
 }
 
 // The inside of the car, for whoever is in it. `q` is a place in it and `way` how one looks at it, as the car has it. `through` is whether
@@ -297,7 +325,7 @@ vec3 in_the_car(sampler2D atlas, ivec2 corner, int state, int side, vec3 q, vec3
     through = false;
     float open = state == CAR_WAITS || state == CAR_THERE ? 1.0 : state == CAR_LEAVES ? 1.0 - opening(now.time) : state == CAR_ARRIVES ? opening(now.time) : 0.0;
     if (side != 1 || abs(q.x) > LIFT_DOOR.x || q.y > LIFT_DOOR.y) {
-        return car_inside(atlas, corner, q, side, way, w, state, now) * 1.25;
+        return car_inside(atlas, corner, q, side, w, state, now) * 1.25;
     }
     float gap = open * LIFT_DOOR.x;
     if (abs(q.x) > gap || open <= 0.0) {

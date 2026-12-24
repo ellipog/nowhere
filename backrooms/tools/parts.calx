@@ -106,6 +106,8 @@ pub const SWAYS: f64 = 0.125
 pub const TURNS: f64 = 0.1875
 pub const SPINS: f64 = 0.0625
 pub const LOOKS: f64 = 0.8125
+/// And what goes behind the mirror in a lift, far in and much bigger.
+pub const BACKS: f64 = 0.875
 
 /// One side of a box, and the part of the texture on it in pixels.
 struct Face {

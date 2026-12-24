@@ -290,32 +290,55 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                 float middle = floor(along - (fract(q.x) - 0.5) * 2.11 + 0.5);
                 float grain = max(length(px), length(py));
                 float which = hash(vec2(lamp_of(base + ivec2(floor(side * middle + ahead * floor(dot(p.xz, ahead) + 0.5))))) + 63.0);
-                gleam = lift_front(atlas, corner, int(q.x), along - middle, p.y, vec3(dot(way.xz, side), way.y, -dot(way.xz, ahead)), grain, grain / max(dist, 0.3), around + camera_lamp(eye, facing, now), which, now, ray_seen);
-                ray_rough = 0.05;
+                float further;
+                vec3 way_ = vec3(dot(way.xz, side), way.y, -dot(way.xz, ahead));
+                gleam = lift_front(atlas, corner, int(q.x), along - middle, p.y, way_, grain, grain / max(dist, 0.3), around + camera_lamp(eye, facing, now), which, now, ray_seen, further);
+                ray_at += vec3(side * way_.x, way_.y).xzy * further / max(way_.z, 0.02);
+                ray_rough = further > 0.0 ? 0.004 : 0.05;
             } else if (within(texel, CAR_WALLS)) {
                 look.color = vec3(0.0);
-                vec2 q = (texel - CAR_WALLS.xy) / CAR_WALLS.zw * vec2(5.0, 6.0);
+                vec2 q = (texel - CAR_WALLS.xy) / CAR_WALLS.zw * vec2(5.0, 7.0);
                 int part_ = int(q.y);
+                // what's behind the mirror, which terrain.vsh put there, and made this much bigger
+                bool mirrored_ = part_ == 6;
                 // which way its door is: its walls say so themselves, and for the floor and the ceiling it's in how the texture lies
                 vec3 over_ = (px * ty.y - py * tx.y) * sign(tx.x * ty.y - tx.y * ty.x);
-                vec2 side = part_ >= 4 ? (abs(over_.x) > abs(over_.z) ? vec2(sign(over_.x), 0.0) : vec2(0.0, sign(over_.z))) : floor(facing.xz + 0.5);
-                side = part_ == 0 ? vec2(side.y, -side.x) : part_ == 1 ? vec2(-side.y, side.x) : part_ == 3 ? -side : side;
+                vec2 side = part_ == 4 || part_ == 5 ? (abs(over_.x) > abs(over_.z) ? vec2(sign(over_.x), 0.0) : vec2(0.0, sign(over_.z))) : floor(facing.xz + 0.5);
+                side = part_ == 0 || mirrored_ ? vec2(side.y, -side.x) : part_ == 1 ? vec2(-side.y, side.x) : part_ == 3 ? -side : side;
                 vec2 ahead = vec2(-side.y, side.x);
                 vec2 f = (fract(q) - 0.5) / 0.8;
+                if (mirrored_) {
+                    // what moves has its picture on whole pixels, from the second of 16 to the fifteenth
+                    f.x = (fract(q.x) * 16.0 - 8.375) / 13.0 * MIRROR_WIDER;
+                }
                 float along = dot(p.xz, side);
                 float to_door = -dot(p.xz, ahead);
                 float u = part_ == 2 ? -CAR.x : part_ == 3 ? CAR.x : along - floor(along - (part_ == 1 ? -f.x : f.x) * 2.0 * CAR.x + 0.5);
                 float mid = 0.5 * (CAR.z + CAR_DOOR);
                 float half_ = 0.5 * (CAR.z - CAR_DOOR);
-                float in_ = part_ == 0 ? CAR.z : part_ == 1 ? CAR_DOOR : to_door - floor(to_door - mid - 2.0 * half_ * (part_ == 2 ? f.x : part_ == 3 ? -f.x : part_ == 4 ? -f.y : f.y) + 0.5);
+                float in_ = part_ == 0 ? CAR.z : part_ == 1 ? CAR_DOOR : mirrored_ ? BEHIND : to_door - floor(to_door - mid - 2.0 * half_ * (part_ == 2 ? f.x : part_ == 3 ? -f.x : part_ == 4 ? -f.y : f.y) + 0.5);
                 vec3 way_ = vec3(dot(way.xz, side), way.y, -dot(way.xz, ahead));
-                float which = hash(floor(p.xz / 4.0) + 63.0);
+                float which = hash(vec2(lamp_of(base + ivec2(floor(side * (along - u) - ahead * (to_door - in_) + 0.5)))) + 63.0);
+                vec3 there = vec3(u, p.y - CAR_UP, in_);
+                vec3 seen = vec3(1.0);
+                if (mirrored_) {
+                    // from where one looks through the glass, back into the car
+                    there -= way_ * ((BEHIND - CAR.z) / max(way_.z, 0.02));
+                    way_.z = -way_.z;
+                    vec4 at = car_meets(there - vec3(0.0, 0.0, 0.001), way_);
+                    there = at.xyz;
+                    part_ = int(at.w);
+                    seen = GLASS_TINT;
+                } else if (part_ == 0 && in_glass(there.xy) > 0.0 && worn_off(atlas, corner, there.xy) < 0.5) {
+                    discard;
+                }
                 bool through;
-                gleam = in_the_car(atlas, corner, int(q.x), part_, vec3(u, p.y - CAR_UP, in_), way_, max(length(px), length(py)), which, now, through);
+                gleam = in_the_car(atlas, corner, int(q.x), part_, there, way_, max(length(px), length(py)), which, now, through) * seen;
                 if (through) {
-                    ray_at = p + way * ((CAR_DOOR + 0.01) / max(-way_.z, 0.02)) - vec3(0.0, CAR_UP, 0.0);
-                    ray_way = way;
-                    ray_seen = vec3(1.0);
+                    ray_at = p + vec3(side * (there.x - u) - ahead * (there.z - in_), there.y - p.y).xzy;
+                    ray_way = vec3(side * way_.x - ahead * way_.z, way_.y).xzy;
+                    ray_at += ray_way * ((CAR_DOOR + 0.01) / max(-way_.z, 0.02));
+                    ray_seen = seen;
                 }
             } else if (within(texel, FIRE)) {
                 look.color = burning(atlas, corner, (texel - FIRE.xy) / FIRE.zw, one, now.time);

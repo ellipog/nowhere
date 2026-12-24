@@ -1,0 +1,139 @@
+/// Whoever one sees in the mirror of a lift's car. The glass is a hole, lift.glsl draws the car behind it the other way around, and someone
+/// stands in there who looks like the one in front of it and does as they do.
+module mirror
+
+import calcite.{AbiError, BlockBox, Entity, Location, Player, REGISTRY_ENTITY_TYPE, RegionCtx, Vec3, VirtualObject, World}
+import calcite.attrs.{nbt}
+import calcite.kit.{from_bytes, to_bytes}
+import figure.{part as part_of}
+import std.nbt.{Tag, parse_snbt}
+
+/// Someone behind the glass, or nobody while it's 0.
+@nbt
+pub struct Image {
+    pub entity: u64 = 0
+    /// Whether they crouch, and what they hold and wear.
+    pub low: bool = false
+    pub wears: String = ""
+}
+
+fn part(of: Tag, name: str) -> Tag {
+    return if let Tag.Compound(all) = of { if let one = all.find(name) { one.copy() } else { Tag.End } } else { Tag.End }
+}
+
+fn words(of: Tag, name: str) -> String {
+    return if let Tag.String(s) = part(of, name) { s.copy() } else { String() }
+}
+
+/// What a player has in their hands and wears, with their right hand on the left.
+fn worn(ctx: RegionCtx, p: Player) -> String ! AbiError {
+    let all = try from_bytes(try ctx.entity_nbt_read(try ctx.player_entity(p)))
+    let on = part(all, "equipment")
+    var out: List<String> = []
+    for (name, what) in [("mainhand", part(all, "SelectedItem")), ("offhand", part(on, "offhand")), ("head", part(on, "head")), ("chest", part(on, "chest")), ("legs", part(on, "legs")), ("feet", part(on, "feet"))] {
+        if let Tag.Compound(_) = what {
+            out.push("{name}:{what}")
+        }
+    }
+    return "\{{out.join(",")}\}"
+}
+
+/// Puts someone's image at a place behind the glass, turned as `at` has it.
+pub fn stand(ctx: RegionCtx, p: Player, at: Location, low: bool, slow: bool, image: mut Image) ! AbiError {
+    let pose = if low { "crouching" } else { "standing" }
+    if image.entity != 0 {
+        let entity = Entity { raw: image.entity }
+        if let ok(_) = ctx.entity_snapshot(entity) {
+            try ctx.entity_teleport(entity, at)
+            if low != image.low {
+                image.low = low
+                try ctx.entity_nbt_merge(entity, to_bytes(try made("\{pose:\"{pose}\"\}")))
+            }
+            if slow {
+                let now = try worn(ctx, p)
+                if now != image.wears {
+                    try ctx.entity_nbt_merge(entity, to_bytes(try made("\{equipment:{now}\}")))
+                    image.wears = now
+                }
+            }
+            return
+        }
+    }
+    let skin = try from_bytes(try ctx.player_skin(p))
+    let (value, signature) = (words(skin, "value"), words(skin, "signature"))
+    let by = if signature.is_empty() { String() } else { ",signature:\"{signature}\"" }
+    let looks = if value.is_empty() { String() } else { ",properties:[\{name:\"textures\",value:\"{value}\"{by}\}]" }
+    let who = try ctx.player_uuid(p)
+    let id = "[I;{half(who.most >> 32)},{half(who.most)},{half(who.least >> 32)},{half(who.least)}]"
+    let wears = try worn(ctx, p)
+    let spec = try made("\{profile:\{id:{id},name:\"{try ctx.player_name(p)}\"{looks}\},main_hand:\"left\",pose:\"{pose}\",equipment:{wears},Rotation:[{at.yaw}f,{at.pitch}f],immovable:1b,hide_description:1b,NoGravity:1b,Invulnerable:1b,Silent:1b\}")
+    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:mannequin")
+    image.entity = (try ctx.entity_spawn(World { raw: at.world }, kind, Vec3 { x: at.x, y: at.y, z: at.z }, to_bytes(spec))).raw
+    image.low = low
+    image.wears = wears
+}
+
+fn half(n: u64) -> i32 {
+    return i32.wrap(u32.wrap(n))
+}
+
+fn made(text: String) -> Tag ! AbiError {
+    let ok(tag) = parse_snbt(text) else fail AbiError { code: -1 }
+    return tag
+}
+
+/// Takes it away.
+pub fn leave(ctx: RegionCtx, image: Image) ! AbiError {
+    if image.entity != 0 {
+        match ctx.entity_remove(Entity { raw: image.entity }) {
+            ok => {},
+            // it's gone already
+            err(_) => {},
+        }
+    }
+}
+
+/// Takes all of them away that are in a box, such as those a server left there that went down.
+pub fn wipe(ctx: RegionCtx, world: World, box: BlockBox) ! AbiError {
+    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:mannequin")
+    for e in try ctx.entities_in_box(world, box) {
+        if e.kind == kind.raw {
+            try leave(ctx, Image { entity: e.entity })
+        }
+    }
+}
+
+/// Someone in a yellow suit who's in the mirror, behind whoever looks into it, and not in the car.
+@nbt
+pub struct Guest {
+    pub body: u64 = 0
+    pub head: u64 = 0
+    /// Ticks someone has looked into the mirror for since.
+    pub seen: i32 = 0
+}
+
+/// Has them stand at a place behind the glass, for those who can see it.
+pub fn visit(ctx: RegionCtx, x: f64, y: f64, z: f64, yaw: f64, who: List<Player>, g: mut Guest) ! AbiError {
+    g.body = (try part_of(ctx, "figure_body", x, y, z, yaw, "fixed", 0.0)).raw
+    g.head = (try part_of(ctx, "figure_head", x, y, z, 0.0, "vertical", 0.0)).raw
+    g.seen = 0
+    for p in who {
+        for raw in [g.body, g.head] {
+            try ctx.virtual_show(VirtualObject { raw: raw }, p)
+        }
+    }
+}
+
+/// And takes them away.
+pub fn go(ctx: RegionCtx, g: mut Guest) ! AbiError {
+    for raw in [g.body, g.head] {
+        if raw != 0 {
+            match ctx.virtual_destroy(VirtualObject { raw: raw }) {
+                ok => {},
+                err(_) => {},
+            }
+        }
+    }
+    g.body = 0
+    g.head = 0
+}

@@ -7,6 +7,8 @@ module lifts
 import calcite.{AbiError, BlockBox, BlockPos, Chunk, Location, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, Uuid, Vec3, World}
 import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
+import config.{Config}
+import mirror.{Guest, Image, go, leave, stand, visit, wipe}
 import noises.{AHEAD, EYES, Ears, floor, quiet}
 import pack.{hush}
 import pieces.{CELLAR, HOTEL, SIDE, TILES, WARD, kind_at}
@@ -14,7 +16,7 @@ import place.{WORLD}
 import plan.{lift_in}
 import slips.{Landing}
 import sounds.{chance, play}
-import std.math.{PI, cos, sin}
+import std.math.{PI, atan2, cos, sin}
 
 /// How long one of the shader's rounds takes, and how much earlier a block changes, so every client has it by then.
 const ROUND: i64 = 64
@@ -22,11 +24,13 @@ const EARLY: i64 = 2
 /// Ticks until the doors are as open as they get.
 const OPENED: i64 = 40
 /// Ticks between two looks at who walks in and out.
-const STEP: i64 = 2
+const STEP: i64 = 1
 /// How far over a lift its car is.
 pub const UP: i32 = 136
 /// Half as wide as the car is, and as its doors are.
 const WIDE: f64 = 0.95
+/// And how deep it is, where its mirror is.
+const DEEP: f64 = 1.9
 const DOORS: f64 = 0.75
 
 // ---- what a lift does
@@ -90,7 +94,7 @@ impl Spot {
         for e in try ctx.entities_in_box(world, box) {
             if e.flags & 128 != 0 {
                 let (right, deep) = self.within(e.x, e.z)
-                out.push(Someone { who: Uuid { most: e.uuid_most, least: e.uuid_least }, right: right, deep: deep, y: e.y, yaw: f64(e.yaw), pitch: f64(e.pitch) })
+                out.push(Someone { who: Uuid { most: e.uuid_most, least: e.uuid_least }, right: right, deep: deep, y: e.y, yaw: f64(e.yaw), pitch: f64(e.pitch), low: e.flags & 2 != 0, seen: e.flags & 16 == 0 })
             }
         }
         return out
@@ -105,13 +109,17 @@ struct Someone {
     y: f64
     yaw: f64
     pitch: f64
+    /// Whether they crouch, and whether anyone can see them.
+    low: bool
+    seen: bool
 }
 
-/// Someone in the car, and how far in they were a moment ago.
+/// Someone in the car, how far in they were a moment ago, and who does as they do in its mirror.
 @nbt
 pub struct Rider {
     pub who: Uuid = Uuid {}
     pub deep: f64 = 0.0
+    pub image: Image = Image {}
 }
 
 @nbt
@@ -124,6 +132,7 @@ pub struct Lift {
     pub to: Spot = Spot {}
     pub found: bool = false
     pub riders: List<Rider> = []
+    pub guest: Guest = Guest {}
 }
 
 /// The lifts in a chunk that do something.
@@ -349,10 +358,14 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
                     }
                 }
                 try sound(ctx, world, "lift_way", x, high, z, 1.0)
+                if (try Config.get(ctx)).figure_minutes > 0.0 and (try chance(ctx)) < 0.3 {
+                    try somebody(ctx, world, mut l)
+                }
                 l.does = RIDES
                 l.at += ROUND * (2 + i64.saturate(1.9 * try chance(ctx)))
             }
             RIDES => {
+                try go(ctx, mut l.guest)
                 try build(ctx, world, l.spot, "car_arriving", true)
                 try sound(ctx, world, "lift_ding", x, high + 0.6, z, 1.0)
                 try sound(ctx, world, "lift_doors", x, high, z, 1.0)
@@ -374,7 +387,9 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
         }
     }
     try walk(ctx, world, mut l, now)
+    try while_there(ctx, world, mut l)
     if (l.does == THERE or l.does == RIDES or l.does == ARRIVES) and l.riders.is_empty() {
+        try go(ctx, mut l.guest)
         try clear(ctx, world, l.spot)
         l.does = IDLE
     }
@@ -397,7 +412,22 @@ fn walk(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
         } else if goes_out and (l.does == THERE or l.does == ARRIVES) {
             try step_out(ctx, world, l, s)
         } else {
-            aboard.push(Rider { who: s.who, deep: s.deep })
+            var image = if let r = was { r.image.copy() } else { Image {} }
+            if s.seen {
+                let (x, z) = l.spot.outside(s.right, 2.0 * DEEP - s.deep)
+                // north and south change places in the mirror, or east and west
+                let yaw = if l.spot.faces % 2 == 0 { 180.0 - s.yaw } else { -s.yaw }
+                try stand(ctx, try ctx.player_by_uuid(s.who), Location { world: world.raw, x: x, y: s.y, z: z, yaw: f32.nearest(yaw), pitch: f32.nearest(s.pitch) }, s.low, now % 10 == 0, mut image)
+            } else {
+                try leave(ctx, image)
+                image = Image {}
+            }
+            aboard.push(Rider { who: s.who, deep: s.deep, image: image })
+        }
+    }
+    for r in l.riders {
+        if not aboard.any(|a| a.who == r.who) {
+            try leave(ctx, r.image)
         }
     }
     if below {
@@ -418,6 +448,38 @@ fn walk(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
         }
     }
     l.riders = aboard
+}
+
+/// Puts someone in the mirror, behind whoever is in the car, by its doors.
+fn somebody(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
+    var who: List<Player> = []
+    var side = 0.42
+    for s in try l.spot.people(ctx, world, -1, 1, Landing.y() + UP) {
+        who.push(try ctx.player_by_uuid(s.who))
+        side = if s.right > 0.0 { -0.42 } else { 0.42 }
+    }
+    let (x, z) = l.spot.outside(side, 2.0 * DEEP - 0.40)
+    let (dx, dz) = l.spot.ahead()
+    try visit(ctx, x, f64(Landing.y() + UP), z, atan2(-dx, dz) * 180.0 / PI, who, mut l.guest)
+}
+
+/// They're gone once someone has seen them and looks away, or has looked for long enough.
+fn while_there(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
+    if l.guest.body == 0 {
+        return
+    }
+    let (dx, dz) = l.spot.ahead()
+    var looked = false
+    for s in try l.spot.people(ctx, world, -1, 1, Landing.y() + UP) {
+        let yaw = s.yaw * PI / 180.0
+        looked = looked or sin(yaw) * dx - cos(yaw) * dz > 0.6
+    }
+    if looked {
+        l.guest.seen += i32.wrap(STEP)
+    }
+    if l.guest.seen > 45 or (l.guest.seen > 6 and not looked) {
+        try go(ctx, mut l.guest)
+    }
 }
 
 /// Takes someone out of a car that's there, to where that is.
@@ -483,8 +545,10 @@ fn build(ctx: RegionCtx, world: World, spot: Spot, name: str, open: bool) ! AbiE
     try car(ctx, world, spot, name)
 }
 
-/// Takes the car away again.
+/// Takes the car away again, and whoever is in its mirror.
 fn clear(ctx: RegionCtx, world: World, spot: Spot) ! AbiError {
+    let (a, b) = (spot.block(-1, 1, Landing.y() + UP - 1), spot.block(2, 5, Landing.y() + UP + 2))
+    try wipe(ctx, world, BlockBox { min_x: a.x.min(b.x), min_y: a.y, min_z: a.z.min(b.z), max_x: a.x.max(b.x), max_y: b.y, max_z: a.z.max(b.z) })
     for deep in -2..3 {
         for right in -1..3 {
             for up in -1..3 {

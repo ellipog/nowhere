@@ -95,7 +95,10 @@ void main() {
             vec3 a = point_of(shape, 0).xyz;
             vec3 b = point_of(shape, 1).xyz;
             vec3 c = point_of(shape, 2).xyz;
-            if (off.x > 0.5) {
+            if (abs(off.x - BACKS) < 0.02) {
+                vec3 mid = (a + c) * 0.5 + vec3(block - ChunkPosition);
+                place = mid + (place - mid) * MIRROR_WIDER - normalize(cross(b - a, c - b)) * MIRROR_IN;
+            } else if (off.x > 0.5) {
                 // it hangs in front of its wall, which says which way that is
                 vec3 out_ = (a + c) * 0.5 - 0.5;
                 vec3 front = abs(out_.x) > abs(out_.z) ? vec3(sign(out_.x), 0.0, 0.0) : vec3(0.0, 0.0, sign(out_.z));

@@ -3,7 +3,7 @@
 module lifts
 
 import std.math.{PI, cos, sin}
-import parts.{Layer, Part, Thing, thing}
+import parts.{BACKS, Layer, Part, STANDS, Thing, thing}
 
 /// What a lift does, in the order lift.glsl has them.
 pub const LIFTS: [str; 5] = ["lift", "lift_coming", "lift_opening", "lift_open", "lift_closing"]
@@ -52,12 +52,16 @@ fn car(what: i32) -> Thing {
     var t = thing(none, -16.0)
     let (x0, x1, y0, y1, z0, z1) = (0.8, 31.2, -16.0, 22.4, -14.4, 14.72)
     let e = 0.01
-    t.only("south", (x0, y0, z0 - e), (x1, y1, z0), "car_walls", part_of(what, 5, 0, 6))
-    t.only("north", (x0, y0, z1), (x1, y1, z1 + e), "car_walls", part_of(what, 5, 1, 6))
-    t.only("east", (x0 - e, y0, z0), (x0, y1, z1), "car_walls", part_of(what, 5, 2, 6))
-    t.only("west", (x1, y0, z0), (x1 + e, y1, z1), "car_walls", part_of(what, 5, 3, 6))
-    t.only("up", (x0, y0 - e, z0), (x1, y0, z1), "car_walls", part_of(what, 5, 4, 6))
-    t.only("down", (x0, y1, z0), (x1, y1 + e, z1), "car_walls", part_of(what, 5, 5, 6))
+    t.only("south", (x0, y0, z0 - e), (x1, y1, z0), "car_walls", part_of(what, 5, 0, 7))
+    t.only("north", (x0, y0, z1), (x1, y1, z1 + e), "car_walls", part_of(what, 5, 1, 7))
+    t.only("east", (x0 - e, y0, z0), (x0, y1, z1), "car_walls", part_of(what, 5, 2, 7))
+    t.only("west", (x1, y0, z0), (x1 + e, y1, z1), "car_walls", part_of(what, 5, 3, 7))
+    t.only("up", (x0, y0 - e, z0), (x1, y0, z1), "car_walls", part_of(what, 5, 4, 7))
+    t.only("down", (x0, y1, z0), (x1, y1 + e, z1), "car_walls", part_of(what, 5, 5, 7))
+    // all one sees in the mirror. It goes behind that, where terrain.vsh has more room for it than a model does
+    t.moves = BACKS
+    t.only("south", (x0, y0, -16.0), (x1, y1, -15.99), "car_walls", part_of(what, 5, 6, 7))
+    t.moves = STANDS
     return t
 }
 

@@ -171,8 +171,8 @@ fn stand(ctx: RegionCtx, p: Player, at: Location, least: f64, most: f64, anywher
         // its body is turned some other way, and only its head follows them
         let to_them = atan2(x - at.x, at.z - z) * 180.0 / PI
         let yaw = to_them + (if (try chance(ctx)) < 0.25 { 180.0 } else { 0.0 }) + 150.0 * (try chance(ctx)) - 75.0
-        f.body = (try part(ctx, "figure_body", x, z, yaw, "fixed", 0.42)).raw
-        f.head = (try part(ctx, "figure_head", x, z, 0.0, "vertical", 0.0)).raw
+        f.body = (try part(ctx, "figure_body", x, 64.0, z, yaw, "fixed", 0.42)).raw
+        f.head = (try part(ctx, "figure_head", x, 64.0, z, 0.0, "vertical", 0.0)).raw
         for raw in [f.body, f.head] {
             try ctx.virtual_show(VirtualObject { raw: raw }, p)
         }
@@ -186,11 +186,11 @@ fn stand(ctx: RegionCtx, p: Player, at: Location, least: f64, most: f64, anywher
 }
 
 /// One of its two parts, as something shown that nobody holds.
-fn part(ctx: RegionCtx, name: str, x: f64, z: f64, yaw: f64, turns: str, shade: f64) -> VirtualObject ! AbiError {
+pub fn part(ctx: RegionCtx, name: str, x: f64, y: f64, z: f64, yaw: f64, turns: str, shade: f64) -> VirtualObject ! AbiError {
     let item = "\{id:\"minecraft:paper\",count:1,components:\{\"minecraft:item_model\":\"nowhere:{name}\"\}\}"
     // from the middle of its model, which is a block over its feet
     let shape = "transformation:\{translation:[0f,0.95f,0f],scale:[0.95f,0.95f,0.95f],left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f]\}"
-    let text = "\{world:\"{WORLD}\",type:\"item_display\",pos:[{x}d,64.0d,{z}d],rotation:[{yaw}f,0f],nbt:\{item:{item},{shape},billboard:\"{turns}\",view_range:2f,shadow_radius:{shade}f,shadow_strength:0.7f\}\}"
+    let text = "\{world:\"{WORLD}\",type:\"item_display\",pos:[{x}d,{y}d,{z}d],rotation:[{yaw}f,0f],nbt:\{item:{item},{shape},billboard:\"{turns}\",view_range:2f,shadow_radius:{shade}f,shadow_strength:0.7f\}\}"
     let ok(spec) = parse_snbt(text) else fail AbiError { code: -1 }
     return try ctx.virtual_create(VIRTUAL_KIND_FAKE_ENTITY, to_bytes(spec))
 }
