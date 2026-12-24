@@ -9,6 +9,9 @@ import faces.{V, sides_of}
 import gl.{Gl}
 import shaders.{shader}
 
+/// The texture unit with how bright each level of light is.
+pub const LIGHT: u32 = 22
+
 pub struct Stands {
     program: u32
     corners: i32
@@ -51,14 +54,15 @@ impl Stands {
         }
         let program = try g.program(places.replace("LIT * 16", "{lit * 16}"), try shader("minecraft:core/item", "fsh", "#define ALPHA_CUTOUT 0.1", jar))
         let skin = (try Image.open("pack/assets/nowhere/textures/item/figure.png")).to(Kind.Rgba)
-        g.picture(program, "Sampler0", 10, 64, 64, skin.pixels.copy())
-        g.sharp(10)
+        // over the units the camcorder uses
+        g.picture(program, "Sampler0", 20, 64, 64, skin.pixels.copy())
+        g.sharp(20)
         var none_: List<u8> = []
         for _ in 0..256 * 4 {
             none_.push(255)
         }
-        g.picture(program, "Sampler1", 11, 16, 16, none_)
-        g.picture(program, "Sampler2", 12, 16, 16, light_map)
+        g.picture(program, "Sampler1", 21, 16, 16, none_)
+        g.picture(program, "Sampler2", LIGHT, 16, 16, light_map)
         return Stands { program: program, corners: 0 }
     }
 
@@ -86,7 +90,7 @@ impl Stands {
             }
         }
         g.use_again(self.program)
-        g.floats(self.program, "Corners", 13, numbers)
+        g.floats(self.program, "Corners", 23, numbers)
     }
 
     /// Draws it, seen as the rest was: `globals`, `lens` and `turned` are what those shaders were given.

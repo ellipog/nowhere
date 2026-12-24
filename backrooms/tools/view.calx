@@ -12,7 +12,7 @@
 //   film=8    films it for this many seconds, into shots/NAME.mp4. Takes ffmpeg
 //   walk=3    walks this far ahead while filming
 //   turn=40   and turns this much to the right
-//   out=2     and after so many seconds the lights go out, for 5
+//   out=2     and after so many seconds the lights go out, for 5. Whoever stands there is gone after that
 //   time=60   so many seconds after the camcorder went on
 //   zoom=3    this much closer
 //   dark=1    with the lamps this far out, from 0 to 1
@@ -40,7 +40,7 @@ import place.{enter}
 import programs.{programs}
 import shaders.{game, shader}
 import sheet.{LAYERS, lay}
-import stands.{Stands}
+import stands.{LIGHT, Stands}
 import world.{World}
 
 const ACROSS: i32 = 1600
@@ -511,6 +511,9 @@ fn main() ! Error {
                 // as the game does it: a second to go out and four to come back
                 let gone = ((t - lights).min(1.0) - ((t - lights - 5.0) / 4.0).max(0.0)).max(dark)
                 g.renew(1, 16, 16, light_map(gone, dead))
+                if stood.len() == 3 {
+                    g.renew(LIGHT, 16, 16, light_map(gone, dead))
+                }
                 let part = t / film
                 let ease = part * part * (3.0 - 2.0 * part)
                 let (yaw, far) = (v.yaw + turn_by * ease, walk * ease)
@@ -519,10 +522,12 @@ fn main() ! Error {
                 let theirs = aim(g, program, there, seconds + t, zoom, (bx, by, bz))
                 draw(g, ready)
                 if let s = mut someone {
-                    let at = (stood[0] - there.x, there.y - (there.y + 1.62), stood[1] - there.z)
-                    try s.stand(g, at, stood[2], atan2(at.0, -at.2) * 180.0 / PI)
-                    s.draw(g, theirs.globals, theirs.lens, theirs.turned)
-                    g.use_again(program)
+                    if t < lights + 1.3 {
+                        let at = (stood[0] - there.x, -1.62 - (there.y - v.y), stood[1] - there.z)
+                        try s.stand(g, at, stood[2], atan2(at.0, -at.2) * 180.0 / PI)
+                        s.draw(g, theirs.globals, theirs.lens, theirs.turned)
+                        g.use_again(program)
+                    }
                 }
                 c.film(g, theirs.globals)
                 let all = g.pixels()
