@@ -1,0 +1,337 @@
+/// The doors that aren't locked. One in a few opens, always the same ones, onto a place somewhere else in the level. One sees that place
+/// through it, and comes out of a wall there by walking through.
+///
+/// What's to see is drawn by doorway.glsl. The doorway and the door itself are items that stand there while it's open.
+module doors
+
+import calcite.{AbiError, BlockBox, BlockPos, Chunk, Entity, Location, REGISTRY_ENTITY_TYPE, RegionCtx, SOUND_CATEGORY_AMBIENT, Task, Uuid, Vec3, World}
+import calcite.attrs.{Owner, nbt, save, session, task}
+import calcite.kit.{TaskOn, from_bytes, to_bytes}
+import noises.{AHEAD, floor}
+import pieces.{SIDE}
+import place.{WORLD}
+import plan.{leads}
+import slips.{Landing}
+import std.math.{PI, atan2, cos, sin}
+import std.nbt.{parse_snbt}
+
+/// Ticks it stays open for, and takes to swing.
+const STAYS: i64 = 260
+const SWING: i64 = 14
+/// How far it opens, in degrees.
+const WIDE: f64 = 104.0
+/// How high up its two items are.
+const DOORWAY_Y: f64 = 64.5
+const LEAF_Y: f64 = 65.39
+/// Half as wide as the doorway is.
+const HALF: f64 = 0.41
+/// Ticks without anything looking after a door that's open, until it gets something new for that.
+const LOST: i64 = 40
+
+/// One that's open.
+@nbt
+pub struct Door {
+    pub x: i32 = 0
+    pub z: i32 = 0
+    /// Which way it faces, from north around by the east.
+    pub faces: i32 = 0
+    pub since: i64 = 0
+    pub until: i64 = 0
+    /// Whether it swung open, and shut again.
+    pub open: bool = false
+    pub shut: bool = false
+}
+
+/// It's saved, so one that was open as the server went down is shut after that.
+@save(per: Owner.Chunk)
+pub struct Doors {
+    pub all: List<Door> = []
+}
+
+/// What looks after the open doors of a chunk, and when it last did.
+@session(per: Owner.Chunk)
+pub struct Hinges {
+    pub task: u64 = 0
+    pub seen: i64 = 0
+}
+
+impl Door {
+    fn out(self) -> (f64, f64) {
+        return AHEAD[usize.wrap(self.faces)]
+    }
+
+    /// A place by how far to the right of its middle it is, for someone before it, and how far out from the middle of its block.
+    fn at(self, right: f64, out_: f64) -> (f64, f64) {
+        let (dx, dz) = self.out()
+        return (f64(self.x) + 0.5 + dz * right + dx * out_, f64(self.z) + 0.5 - dx * right + dz * out_)
+    }
+
+    /// And back.
+    fn within(self, x: f64, z: f64) -> (f64, f64) {
+        let (dx, dz) = self.out()
+        let (ox, oz) = (x - f64(self.x) - 0.5, z - f64(self.z) - 0.5)
+        return (ox * dz - oz * dx, ox * dx + oz * dz)
+    }
+
+    fn box(self, far: i32) -> BlockBox {
+        return BlockBox { min_x: self.x - far, min_y: 63, min_z: self.z - far, max_x: self.x + far, max_y: 66, max_z: self.z + far }
+    }
+}
+
+fn yaw_of(way: (f64, f64)) -> f64 {
+    return atan2(-way.0, way.1) * 180.0 / PI
+}
+
+/// The same as the color of the doorway, for doorway.glsl to know.
+fn color_of(d: Door, to: Landing) -> i32 {
+    let (px, pz) = (to.x.floor_div(SIDE), to.z.floor_div(SIDE))
+    let (a, b) = (px - d.x.floor_div(SIDE) + 32, pz - d.z.floor_div(SIDE) + 32)
+    let way = if to.dz < 0 { 0 } else if to.dx > 0 { 1 } else if to.dz > 0 { 2 } else { 3 }
+    return a << 18 | b << 12 | to.x.floor_mod(SIDE) << 7 | to.z.floor_mod(SIDE) << 2 | way
+}
+
+// ---- opening and shutting it
+
+/// Opens a door for someone who tried it. False if it's locked.
+pub fn try_door(ctx: RegionCtx, world: World, x: i32, z: i32, state: String, now: i64) -> bool ! AbiError {
+    let chunk = try ctx.chunk_at(world, x >> 4, z >> 4)
+    var doors = try Doors.of(ctx, chunk)
+    if doors.all.any(|d| d.x == x and d.z == z) {
+        try push_shut(ctx, world, x, z, now)
+        return true
+    }
+    let to = leads(x, z) else return false
+    let d = Door { x: x, z: z, faces: facing(state), since: now, until: now + STAYS }
+    // the level there can come along meanwhile
+    try ctx.terrain_request(world, to.x, to.z)
+    try wipe(ctx, world, d)
+    try block(ctx, world, d, "door_open")
+    let yaw = yaw_of(d.out()) + 180.0
+    let (cx, cz) = d.at(0.0, 0.0)
+    let bright = try light_before(ctx, world, d)
+    try show(ctx, world, "doorway", cx, DOORWAY_Y, cz, yaw, "\"minecraft:custom_model_data\":\{colors:[{color_of(d, to)}]\},", 0)
+    // its hinges are on the left. door_leaf in backrooms/tools/things.calx has them in the middle
+    let (hx, hz) = d.at(-0.409, 0.494)
+    try show(ctx, world, "door_leaf", hx, LEAF_Y, hz, yaw, "", bright)
+    try sound(ctx, world, d, "minecraft:block.wooden_door.open", 0.72)
+    doors.all.push(d)
+    try doors.put(ctx, chunk)
+    try go_on(ctx, chunk, d, now)
+    return true
+}
+
+/// Which way the state of a door has it face.
+fn facing(state: String) -> i32 {
+    for (i, way) in ["north", "east", "south", "west"].enumerate() {
+        if state.contains("facing={way}") {
+            return i32.wrap(u32.wrap(i))
+        }
+    }
+    return 0
+}
+
+/// Shuts one before its time.
+pub fn push_shut(ctx: RegionCtx, world: World, x: i32, z: i32, now: i64) ! AbiError {
+    let chunk = try ctx.chunk_at(world, x >> 4, z >> 4)
+    var doors = try Doors.of(ctx, chunk)
+    for d in mut doors.all {
+        if d.x == x and d.z == z and not d.shut and now > d.since + SWING {
+            d.until = d.until.min(now + 1)
+        }
+    }
+    try doors.put(ctx, chunk)
+}
+
+fn show(ctx: RegionCtx, world: World, name: str, x: f64, y: f64, z: f64, yaw: f64, more: String, bright: i32) ! AbiError {
+    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
+    let light = if bright > 0 { ",brightness:\{block:{bright},sky:0\}" } else { "" }
+    let ok(spec) = parse_snbt("\{Tags:[\"nowhere_{name}\"],Rotation:[{yaw}f,0f],view_range:2f{light},item:\{id:\"minecraft:paper\",count:1,components:\{{more}\"minecraft:item_model\":\"nowhere:{name}\"\}\}\}") else fail AbiError { code: -1 }
+    _ = try ctx.entity_spawn(world, kind, Vec3 { x: x, y: y, z: z }, to_bytes(spec))
+}
+
+/// How bright the level's air is before a door.
+fn light_before(ctx: RegionCtx, world: World, d: Door) -> i32 ! AbiError {
+    let (x, z) = d.at(0.0, 1.0)
+    let state = try ctx.block_state_name(try ctx.block_get(world, BlockPos { x: floor(x), y: 65, z: floor(z) }))
+    let found = state.find("level=") else return 8
+    let from = found + 6
+    return i32.parse(state[from..].split("]")[0]) ?? 8
+}
+
+/// Has the door swing to so many degrees.
+fn swing(ctx: RegionCtx, world: World, d: Door, to: f64) ! AbiError {
+    let half = -to * PI / 360.0
+    let ok(spec) = parse_snbt("\{interpolation_duration:{SWING},start_interpolation:0,transformation:\{translation:[0f,0f,0f],scale:[1f,1f,1f],right_rotation:[0f,0f,0f,1f],left_rotation:[0f,{sin(half)}f,0f,{cos(half)}f]\}\}") else return
+    for e in try shown(ctx, world, d) {
+        let (right, _) = d.within(e.1, e.2)
+        // the doorway is in the middle, and the door to the left of that
+        if right < -0.2 {
+            try ctx.entity_nbt_merge(Entity { raw: e.0 }, to_bytes(spec))
+        }
+    }
+}
+
+/// The items there are for a door, and where.
+fn shown(ctx: RegionCtx, world: World, d: Door) -> List<(u64, f64, f64)> ! AbiError {
+    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
+    var out: List<(u64, f64, f64)> = []
+    for e in try ctx.entities_in_box(world, d.box(1)) {
+        let (right, out_) = d.within(e.x, e.z)
+        if e.kind == kind.raw and right.abs() < 0.6 and out_.abs() < 0.6 {
+            out.push((e.entity, e.x, e.z))
+        }
+    }
+    return out
+}
+
+fn wipe(ctx: RegionCtx, world: World, d: Door) ! AbiError {
+    for e in try shown(ctx, world, d) {
+        try ctx.entity_remove(Entity { raw: e.0 })
+    }
+}
+
+fn block(ctx: RegionCtx, world: World, d: Door, name: str) ! AbiError {
+    let state = "nowhere:{name}[facing={["north", "east", "south", "west"][usize.wrap(d.faces)]}]"
+    // seen by clients, with no neighbour updated
+    try ctx.block_set(world, BlockPos { x: d.x, y: 64, z: d.z }, try ctx.block_state_resolve(state), 18)
+}
+
+fn sound(ctx: RegionCtx, world: World, d: Door, name: str, pitch: f64) ! AbiError {
+    let (x, z) = d.at(0.0, 0.7)
+    try ctx.world_sound(world, String(name), SOUND_CATEGORY_AMBIENT, Vec3 { x: x, y: 65.0, z: z }, 0.9f32, f32.nearest(pitch))
+}
+
+// ---- while it's open
+
+fn go_on(ctx: RegionCtx, chunk: Chunk, d: Door, now: i64) ! AbiError {
+    var h = try Hinges.of(ctx, chunk)
+    if h.task == 0 or now - h.seen > LOST {
+        stop(ctx, h.task)
+        h.task = (try Creak.after(ctx, TaskOn.Chunk(chunk), 1, 1, to_bytes(d.to_nbt()))).raw
+        h.seen = now
+        try h.put(ctx, chunk)
+    }
+}
+
+fn stop(ctx: RegionCtx, raw: u64) {
+    if raw != 0 {
+        match ctx.task_cancel(Task { raw: raw }) {
+            ok => {},
+            // it's gone already
+            err(_) => {},
+        }
+    }
+}
+
+/// Looks after the open doors of a chunk, every tick until they're shut.
+@task
+pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    let ok(one) = Door.from_nbt(try from_bytes(captures)) else return
+    let world = try ctx.world_by_name(String(WORLD))
+    let now = try ctx.server_tick()
+    let chunk = try ctx.chunk_at(world, one.x >> 4, one.z >> 4)
+    var doors = try Doors.of(ctx, chunk)
+    let had = doors.all.len()
+    var changed = false
+    var left: List<Door> = []
+    for d in mut doors.all {
+        if d.since > now {
+            // the server counts from the start again
+            d.since = now - STAYS
+            d.until = now
+        }
+        if not d.open and now >= d.since + 2 {
+            // those near have the items by now
+            try swing(ctx, world, d, WIDE)
+            d.open = true
+            changed = true
+        }
+        if now >= d.since + 5 and now < d.until and (try pass(ctx, world, d)) {
+            // it doesn't stay open behind them for long
+            let soon = d.until.min(now + 24)
+            changed = changed or soon != d.until
+            d.until = soon
+        }
+        if not d.shut and now >= d.until {
+            try swing(ctx, world, d, 0.0)
+            d.until = now
+            d.shut = true
+            changed = true
+        }
+        if d.shut and now > d.until + SWING {
+            try wipe(ctx, world, d)
+            try block(ctx, world, d, "door")
+            try sound(ctx, world, d, "minecraft:block.wooden_door.close", 0.72)
+        } else {
+            left.push(d)
+        }
+    }
+    if changed or left.len() != had {
+        doors.all = left.copy()
+        try doors.put(ctx, chunk)
+    }
+    var h = try Hinges.of(ctx, chunk)
+    h.seen = now
+    if left.is_empty() {
+        stop(ctx, h.task)
+        h.task = 0
+    }
+    try h.put(ctx, chunk)
+}
+
+/// Takes whoever walks into the doorway to where it leads, and says whether anyone did.
+fn pass(ctx: RegionCtx, world: World, d: Door) -> bool ! AbiError {
+    var any = false
+    for e in try ctx.entities_in_box(world, d.box(1)) {
+        if e.flags & 128 == 0 {
+            continue
+        }
+        let (right, out_) = d.within(e.x, e.z)
+        // up against what's drawn as a hole
+        if out_ > 0.86 or out_ < 0.0 or right.abs() > HALF - 0.1 or e.y > 65.3 {
+            continue
+        }
+        let to = leads(d.x, d.z) else continue
+        let (ox, oz) = (f64(to.dx), f64(to.dz))
+        // to their right as they come out is to their right as they go in
+        let (x, z) = (f64(to.x) + 0.5 + ox * 0.88 - oz * right, f64(to.z) + 0.5 + oz * 0.88 + ox * right)
+        let (dx, dz) = d.out()
+        let yaw = f64(e.yaw) + yaw_of((ox, oz)) - yaw_of((-dx, -dz))
+        let p = try ctx.player_by_uuid(Uuid { most: e.uuid_most, least: e.uuid_least })
+        try ctx.player_teleport(p, Location { world: world.raw, x: x, y: f64(Landing.y()) + (e.y - e.y.floor()).min(0.15), z: z, yaw: f32.nearest(yaw), pitch: e.pitch })
+        any = true
+    }
+    return any
+}
+
+/// Goes on with the doors near someone that were open as the server went down or as everyone left, and takes away what's left of those
+/// that nothing knows of.
+pub fn mend(ctx: RegionCtx, world: World, at: Location, now: i64) ! AbiError {
+    if now % 40 >= 5 {
+        return
+    }
+    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
+    let around = Door { x: floor(at.x), z: floor(at.z) }
+    for e in try ctx.entities_in_box(world, around.box(24)) {
+        if e.kind != kind.raw or (e.y != DOORWAY_Y and e.y != LEAF_Y) {
+            continue
+        }
+        let (x, z) = (floor(e.x), floor(e.z))
+        if (try Doors.of(ctx, try ctx.chunk_at(world, x >> 4, z >> 4))).all.any(|d| d.x == x and d.z == z) {
+            continue
+        }
+        try ctx.entity_remove(Entity { raw: e.entity })
+        let state = try ctx.block_state_name(try ctx.block_get(world, BlockPos { x: x, y: 64, z: z }))
+        if state.starts_with("nowhere:door_open") {
+            try block(ctx, world, Door { x: x, z: z, faces: facing(state) }, "door")
+        }
+    }
+    let (cx, cz) = (floor(at.x) >> 4, floor(at.z) >> 4)
+    for i in 0..9 {
+        let ok(chunk) = ctx.chunk_at(world, cx + i % 3 - 1, cz + i / 3 - 1) else continue
+        let doors = try Doors.of(ctx, chunk)
+        if not doors.all.is_empty() {
+            try go_on(ctx, chunk, doors.all[0], now)
+        }
+    }
+}

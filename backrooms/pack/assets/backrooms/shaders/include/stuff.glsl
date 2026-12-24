@@ -229,3 +229,101 @@ vec2 waves(vec2 xz, vec2 me, float time) {
     }
     return lean;
 }
+
+// A floor of glazed tiles with clear water on some of it, and light playing on the bottom. `me` is where it is from the camera.
+Look flooded(sampler2D atlas, ivec2 corner, vec2 xz, vec2 me, float wide, float left, vec3 n, Now now) {
+    float deep = depth_at(atlas, corner, xz, 0.80 * now.area.z);
+    float pool = smoothstep(0.0, 0.02, deep);
+    vec2 wave = pool > 0.0 ? waves(xz, me, now.time) * (1.0 - smoothstep(0.02, 0.10, wide)) : vec2(0.0);
+    Look look = glazed(atlas, corner, xz + wave * 0.6 * pool, wide, vec3(0.46, 0.54, 0.50), left, n, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0));
+    // the edge of it dries and leaves a line
+    look.color = mostly(look.color, vec3(0.74, 0.68, 0.50), exp(-abs(deep + 0.04) * 60.0) * 0.6);
+    if (pool > 0.0) {
+        float down = 1.0 - exp(-max(deep, 0.0) * 5.0);
+        look.color = mix(look.color, look.color * vec3(0.50, 0.92, 0.88), down * pool);
+        look.bump = mix(look.bump, 1.0 + 0.62 * (web(xz + wave * 0.6, now.time, wide) - 0.85) * down, pool);
+        look.n = mix(look.n, normalize(vec3(-wave.x, 1.0, -wave.y)), pool);
+        look.gloss = mix(look.gloss, 1.0, pool);
+        look.rough = mix(look.rough, 0.002, pool);
+    }
+    return look;
+}
+
+// Carpet, with puddles where there's water. `lean` is the way the light comes from, and `shine` how much it shines where it's damp.
+Look carpeted(sampler2D atlas, ivec2 corner, vec2 xz, vec2 me, vec2 fx, vec2 fy, vec2 lean, float left, Now now, out float shine) {
+    Look look;
+    look.n = vec3(0.0, 1.0, 0.0);
+    look.gloss = 0.0;
+    look.rough = 0.1;
+    vec3 mid = stain(atlas, corner, xz.yx / 6.0);
+    float wet = max(now.area.y, 0.80 * now.area.z);
+    float deep = wet > 0.0 ? depth_at(atlas, corner, xz, wet) : -1.0;
+    float pool = smoothstep(-0.004, 0.012, deep);
+    vec2 wave = pool > 0.0 ? waves(xz, me, now.time) * (1.0 - smoothstep(0.02, 0.10, max(length(fx), length(fy)))) : vec2(0.0);
+    // what's on the bottom of a puddle moves with the water
+    vec2 at = xz + wave * 0.35 * pool;
+    look.color = to_linear(surface(atlas, corner, vec2(2.0, 0.0), at, fx, fy, vec3(155.0, 138.0, 83.0), 0.02));
+    vec3 bump = surface(atlas, corner, vec2(3.0, 0.0), at, fx, fy, vec3(128.0, 127.0, 145.0), 0.02) * 2.0 - 1.0;
+    look.bump = mix(1.0 - 0.30 * clamp(dot(bump.xy, lean), -1.0, 1.0) - 0.10 * bump.y + 0.22 * bump.z, 1.0, 0.6 * pool);
+    vec3 big = stain(atlas, corner, xz / 20.0);
+    look.color *= vec3(0.86, 0.84, 0.86) * (0.86 + 0.28 * big.r);
+    look.color = mostly(look.color, vec3(0.78, 0.71, 0.58), smoothstep(0.45, 0.95, mid.g) * mix(0.20, 0.7, left));
+    // where it's wet
+    float soak = big.g * 0.72 + mid.r * 0.30 + 0.10 * left - 0.06;
+    float damp = max(smoothstep(0.65, 0.80, soak), smoothstep(-0.35, 0.0, deep));
+    look.color = mostly(look.color, vec3(0.52, 0.47, 0.40), damp * 0.62);
+    shine = damp * 0.6 * (1.0 - pool);
+    if (deep > -0.35) {
+        // soaked, and then under water that isn't clean
+        look.color = mostly(look.color, vec3(0.42, 0.37, 0.30), smoothstep(-0.30, 0.0, deep));
+        look.color = mix(look.color, vec3(0.040, 0.032, 0.014), pool * (1.0 - exp(-max(deep, 0.0) * 2.4)));
+        look.n = normalize(vec3(-wave.x, 1.0, -wave.y));
+        look.gloss = pool;
+        look.rough = 0.002;
+    }
+    return look;
+}
+
+// Ceiling tiles, some of them turned around, with how much more light they get last.
+vec4 hung(sampler2D atlas, ivec2 corner, vec2 xz, vec2 fx, vec2 fy, vec2 lean, float left, Now now) {
+    vec2 tile = vec2(floor(xz.x * 2.0), floor(xz.y));
+    vec2 q = xz;
+    vec2 turn = vec2(1.0);
+    float r = hash(tile);
+    if (fract(r * 7.0) < 0.5) {
+        q = vec2(tile.x * 0.5 + 0.5 - (xz.x - tile.x * 0.5), tile.y + 1.0 - (xz.y - tile.y));
+        turn = vec2(-1.0);
+    }
+    q += vec2(0.5 * floor(fract(r * 31.0) * 2.0), 0.0);
+    vec2 cx = fx * turn;
+    vec2 cy = fy * turn;
+    vec3 color = to_linear(surface(atlas, corner, vec2(0.0, 1.0), q, cx, cy, vec3(212.0, 204.0, 171.0), 0.016));
+    vec3 bump = surface(atlas, corner, vec2(1.0, 1.0), q, cx, cy, vec3(127.0, 127.0, 116.0), 0.016) * 2.0 - 1.0;
+    // a tile never hangs quite straight
+    vec2 hang = vec2(hash(tile + 11.0), hash(tile + 23.0)) - 0.5;
+    float more = 1.0 + clamp(dot(bump.xy * turn, lean) * 0.6, -0.4, 0.4) + dot(hang, lean) * 0.10;
+    vec2 from = fract(vec2(xz.x * 2.0, xz.y)) - 0.5;
+    // the bars between them, a little wider far away so they don't get lost
+    vec2 to_bar = vec2(0.25 - 0.5 * abs(from.x), 0.5 - abs(from.y));
+    vec2 wide = max(abs(fx) + abs(fy), 0.0005);
+    vec2 thick = 0.0158 + 0.22 * min(wide, 0.09);
+    float metal = max(line_cover(to_bar.x, thick.x, wide.x), line_cover(to_bar.y, thick.y, wide.y));
+    color *= 1.0 + 0.13 * (r - 0.6) * (1.0 - metal);
+    // each tile sits back from its bars, in their shade
+    vec2 back = max(to_bar - 0.0158, 0.0);
+    color *= 1.0 - (0.15 * (exp(-back.x * 26.0) + exp(-back.y * 26.0))) * (1.0 - metal);
+    color = mix(color, vec3(0.80, 0.75, 0.56), metal * smoothstep(0.004, 0.03, max(wide.x, wide.y)));
+    vec3 big = stain(atlas, corner, xz / 15.0 + 0.3);
+    vec3 mid = stain(atlas, corner, xz / 4.0);
+    color = mostly(color, vec3(0.90, 0.84, 0.70), smoothstep(0.35, 0.8, big.r));
+    // where water came through and dried: brown at the edge it dried from, faint inside, and once more further in.
+    // There's more of that over water
+    float level = big.g * 0.74 + mid.g * 0.28 + 0.16 * (hash(tile + 5.0) - 0.5) + 0.17 * left + 0.14 * now.area.y - 0.200 - 0.655;
+    float wet = smoothstep(-0.012, 0.012, level);
+    float rim = wet * exp(-max(level, 0.0) * 34.0);
+    float again = smoothstep(0.045, 0.060, level) * exp(-max(level - 0.060, 0.0) * 40.0);
+    float brown = (0.24 * wet + 0.62 * rim + 0.34 * again) * (1.0 - metal * 0.75);
+    color = mostly(color, vec3(0.66, 0.47, 0.25), brown);
+    color *= 1.0 - 0.10 * smoothstep(-0.10, 0.0, level) * (1.0 - wet);
+    return vec4(color, more);
+}

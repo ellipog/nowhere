@@ -33,6 +33,8 @@ pub struct Config {
     pub papers: bool = true
     /// Lifts come when somebody presses the button beside them, and take people to another one somewhere else in there.
     pub lifts: bool = true
+    /// Some doors open, onto a place somewhere else in there that people can walk to through them.
+    pub doors: bool = true
     /// Minutes until you're back by yourself. 0 is never.
     pub time_limit: i32 = 0
     /// What dying in there does. "stay" puts you back where you came in, "leave" takes you out, both with your things and no death, and "normal" is a death as anywhere.

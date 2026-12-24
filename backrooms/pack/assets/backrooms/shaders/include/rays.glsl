@@ -42,7 +42,7 @@ vec3 side_of(vec3 at, vec3 inv, vec3 low, vec3 high) {
 
 // The light that comes back from where a ray ends, and how far off that is. `r` goes away from `p`, and `rough` blurs what's far. `faces`
 // is which way what's there faces if that's the room itself, or 0 for what stands in it.
-vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r, float rough, Now now, out vec3 faces) {
+vec4 found(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r, float rough, Now now, out vec3 faces) {
     r = mix(r, vec3(1e-4), lessThan(abs(r), vec3(1e-4)));
     vec3 inv = 1.0 / r;
     ivec2 go = ivec2(sign(r.xz));
@@ -154,8 +154,14 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
             seen += shines_at(atlas, corner, near, before, cell, base, at, n, its, now);
         }
     }
+    return vec4(seen, t);
+}
+
+// The same through the air there is on the way.
+vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r, float rough, Now now, out vec3 faces) {
+    vec4 seen = found(atlas, corner, p, base, eye, r, rough, now, faces);
     // it's a long way, with the same stale air
-    return vec4(mix(seen, vec3(0.30, 0.26, 0.13) * min(seen.r * 2.0, 1.0), 1.0 - exp(-t * 0.02)), t);
+    return vec4(mix(seen.rgb, vec3(0.30, 0.26, 0.13) * min(seen.r * 2.0, 1.0), 1.0 - exp(-seen.a * 0.02)), seen.a);
 }
 
 // What metal and glass on the furniture show, which is small: the ceiling and its lamps, a little blurred.

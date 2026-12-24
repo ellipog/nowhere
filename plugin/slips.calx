@@ -65,7 +65,7 @@ pub struct Landing {
 
 impl Landing {
     /// One of the walls of the piece at a place, counted in pieces.
-    fn of(x: i32, z: i32, which: u64) -> Landing {
+    pub fn of(x: i32, z: i32, which: u64) -> Landing {
         let (column, row) = piece_at(x, z)
         let piece = usize.wrap(row * ACROSS + column)
         let from = FIRST[piece]

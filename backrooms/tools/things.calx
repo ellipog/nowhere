@@ -361,6 +361,51 @@ fn post() -> Thing {
     return t
 }
 
+/// The top of a door, over its floor.
+const DOOR_TOP: f64 = 0.25 + 1235.0 * 13.1 / 534.0
+
+/// The frame of one that's open. What's to see through it is `doorway`, and the door itself `door_leaf`: those are shown as items.
+fn door_open() -> Thing {
+    var t = hung()
+    t.solid((1.0, 0.1, 15.9), (15.0, DOOR_TOP + 0.3, 16.02), "dark")
+    for x in [0.0, 14.7] {
+        t.soft((x, 0.0, 15.8), (x + 1.3, DOOR_TOP + 0.25, 16.8), 0.14, "alu", [])
+    }
+    t.soft((0.0, DOOR_TOP + 0.15, 15.8), (16.0, (DOOR_TOP + 1.4).min(32.0), 16.8), 0.14, "alu", [])
+    t.soft((1.2, 0.0, 15.9), (14.8, 0.22, 17.0), 0.08, "alu", [])
+    return t
+}
+
+/// The hole in it. The item's color says where that leads, and item.fsh draws what's there.
+fn doorway() -> Thing {
+    var t = loose()
+    t.front(1.3, 0.2, 14.7, DOOR_TOP + 0.15, 16.05, "doorway", ALL)
+    return t
+}
+
+/// The door by itself, with its hinges in the middle of the model, so it can be turned about them.
+fn door_leaf() -> Thing {
+    var t = loose()
+    let f = t.facing("door", 8.0, -14.0, 13.1)
+    let (low, top) = (-14.0, f.y_at(54.0))
+    t.solid((8.0, low, 7.55), (21.1, top, 8.2), "wood")
+    t.pane(f, (111.0, 54.0, 645.0, 1289.0), 8.22)
+    t.raised(f, (121.0, 1164.0, 635.0, 1284.0), 8.1, 8.3, 0.03, "chrome")
+    t.raised(f, (583.0, 655.0, 620.0, 781.0), 8.1, 8.34, 0.04, "chrome")
+    let (x, y) = (f.x_at(601.0), f.y_at(690.0))
+    for side in [1.0, -1.0] {
+        // a handle on both sides
+        let z = if side > 0.0 { 8.2 } else { 7.55 }
+        t.rod((x, y, z), (x, y, z + 1.4 * side), 0.2, 8, "chrome")
+        t.rod((x + 0.1, y, z + 1.3 * side), (x - 2.6, y - 0.05, z + 1.3 * side), 0.2, 8, "chrome")
+        t.rod((x - 2.55, y - 0.05, z + 1.35 * side), (x - 2.75, y - 0.05, z + 0.8 * side), 0.19, 8, "chrome")
+    }
+    for px in [170.0, 660.0, 1160.0] {
+        t.round("y", (8.0, 0.0, 8.3), 0.2, f.y_at(px + 40.0), f.y_at(px - 40.0), 8, "chrome")
+    }
+    return t
+}
+
 fn door() -> Thing {
     var t = hung()
     let f = t.facing("door", 1.45, 0.25, 13.1)
@@ -1362,6 +1407,9 @@ pub fn things() -> List<(str, List<Layer>)> {
         ("table", [(1, |_| table())]),
         ("panel", [(1, |_| panel())]),
         ("post", [(1, |_| post())]),
+        ("door_open", [(1, |_| door_open())]),
+        ("doorway", [(1, |_| doorway())]),
+        ("door_leaf", [(1, |_| door_leaf())]),
         ("door", [(1, |_| door()), (3, |i| taped(8.0, 21.0, 16.16, true, i))]),
         ("clock", [(1, |_| clock())]),
         ("exit", [(1, |_| exit())]),

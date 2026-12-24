@@ -5,6 +5,7 @@ import calcite.{AbiError, BlockPos, HAND_MAIN, Player, REGISTRY_ENTITY_TYPE, Reg
 import calcite.attrs.{Owner, on, session}
 import calcite.kit.{Event, to_bytes}
 import config.{Config}
+import doors.{push_shut, try_door}
 import held.{clicked}
 import lifts.{call, press}
 import noises.{AHEAD, EYES, Ears, floor}
@@ -168,7 +169,18 @@ fn answer(ctx: RegionCtx, p: Player, name: String, state: String, at: BlockPos, 
             try play(ctx, p, "tap", x, y, z, 1.0, 1.0)
             return 66
         }
+        "door_open" => {
+            try push_shut(ctx, World { raw: (try ctx.player_location(p)).world }, at.x, at.z, now)
+            return 10
+        }
         "door" | "door_top" | "room_door" => {
+            if name != "room_door" and (try Config.get(ctx)).doors {
+                let world = World { raw: (try ctx.player_location(p)).world }
+                let its = try ctx.block_state_name(try ctx.block_get(world, BlockPos { x: at.x, y: 64, z: at.z }))
+                if try try_door(ctx, world, at.x, at.z, its, now) {
+                    return 16
+                }
+            }
             try play(ctx, p, "locked", x, y, z, 1.0, 0.94 + 0.12 * luck)
             if name == "room_door" and luck < 0.3 {
                 ears.after("inside", x, y, z, 1.0, now + 40 + i64.saturate(60.0 * try chance(ctx)))

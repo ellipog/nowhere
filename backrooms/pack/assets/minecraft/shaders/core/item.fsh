@@ -4,6 +4,7 @@
 #include <minecraft:dynamictransforms.glsl>
 #include <minecraft:oit.glsl>
 #include <backrooms:alive.glsl>
+#include <backrooms:doorway.glsl>
 
 uniform sampler2D Sampler0;
 #ifdef GLINT
@@ -34,7 +35,25 @@ void main() {
 #endif
         return;
     }
+#ifndef OIT_ALPHA_ONLY
+    float grain = max(length(dFdx(eye)), length(dFdy(eye)));
+    ivec2 corner;
+    // only a doorway has a color of its own
+    if (color.rgb != vec3(1.0) && lit.w < 0.5 && find_level(Sampler0, uv, corner) && within(uv * vec2(textureSize(Sampler0, 0)) - vec2(corner), DOORWAY)) {
+        vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);
+        fragColor = vec4(through_door(Sampler0, corner, color.rgb, eye, normal, CameraOffset, CameraBlockPos, grain, lit.xy, ahead, GameTime * 1200.0), 1.0);
+#ifdef OIT_ACCUMULATE
+        fragColor = sampleColorForAccumulation(fragColor);
+#endif
+        return;
+    }
+#endif
     vec4 c = texture(Sampler0, uv);
+    ivec2 sheet;
+    if (c.a < 1.0 && find_level(Sampler0, uv, sheet)) {
+        // the see-through pixels there only tell the game how to draw furniture
+        c.a = 1.0;
+    }
 #ifdef ALPHA_CUTOUT
     if (c.a < ALPHA_CUTOUT) {
         discard;

@@ -52,7 +52,7 @@ pub const PLAIN: [(i32, i32, i32, i32); 4] = [(0, 2432, 2048, 256), (0, 2688, 25
 /// Name, width, height, file and crop.
 type Row = (str, i32, i32, str, Rect)
 
-const GLOWING: [Row; 13] = [
+const GLOWING: [Row; 14] = [
     ("window", 232, 364, "vending", (133.0, 319.0, 522.0, 929.0)),
     ("brand", 270, 64, "vending", (106.0, 128.0, 651.0, 257.0)),
     ("exit", 270, 122, "exit", (205.0, 169.0, 1139.0, 589.0)),
@@ -64,6 +64,7 @@ const GLOWING: [Row; 13] = [
     ("sky", 60, 60, "", EVERY),
     ("led", 12, 12, "", EVERY),
     ("lens", 48, 48, "", EVERY),
+    ("doorway", 24, 24, "", EVERY),
     ("lift", 160, 72, "chrome", EVERY),
     ("car_walls", 80, 112, "", EVERY),
 ]
@@ -484,6 +485,7 @@ fn painted(name: str, x: i32, y: i32, w: i32, h: i32, c: Color) -> Color {
         "shade" => times(mixed(named("#ffb163"), named("#ffe0a8"), 1.0 - (v - 0.55).abs() * 1.7), (0.55 + 0.45 * clamp(1.0 - (v - 0.55).abs() * 1.8)) * (0.80 + 0.8 * c[1])),
         "bulb" => named("#fff0d0"),
         "led" => named("#ff1a08"),
+        "doorway" => named("#050403"),
         "lens" => lens(u - 0.5, v - 0.5),
         "lift" => times(c, lift_front((u * 5.0).floor(), u * 5.0 - (u * 5.0).floor(), v)),
         "car_walls" => car_side(i32.saturate(u * 5.0), i32.saturate(v * 7.0), u * 5.0 - (u * 5.0).floor()),

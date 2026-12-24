@@ -33,6 +33,7 @@ The settings are in `plugins/nowhere/config.toml`:
 | `computers` | `true` | people can use the computers that are on |
 | `papers` | `true` | papers, boards, drawers and beds have something to read |
 | `lifts` | `true` | people can call the lifts and ride them |
+| `doors` | `true` | some doors open, onto a place somewhere else in the level |
 | `ask_at_join` | `true` | ask for the resource pack at join, not at the first slip |
 | `question` | | what the question says |
 
@@ -63,7 +64,8 @@ The level is offices for the most part. Some way in there are places with dead l
 - **Computers** that are on can be used. A click takes you up to the screen. The wheel picks, a click opens, sneaking goes back and gets you up again, and what you write in the chat is typed in. There's a map of the walls around, the nearest way out, files, telephones to ring, a message board that everyone in there shares, and the lamps.
 - **Papers, boards, drawers and beds** have something to read: memos, time sheets, letters, photographs and maps. You hold it up in front of you until you click again or walk off. The same one always says the same.
 - **Lifts** come when someone presses the button beside them. Inside there's a button for the hotel, the ward, the pools, the offices and the cellar, and the doors open on another lift of that kind somewhere else in the level.
-- **Phones, machines, doors and valves** answer a click.
+- **Doors** are locked, but for one in four. Through one of those you see another part of the level, mostly of a different kind, and you can walk there. There's only a wall behind you then. A door shuts by itself after 13 seconds, or when somebody clicks it.
+- **Phones, machines, fuse boxes and valves** answer a click.
 
 The pack draws the level with its own terrain shaders. Mods that draw terrain themselves, such as Sodium, don't use those. The furniture and the rooms are still there with one, but the light, the reflections, and what's on screens and behind windows are not.
 

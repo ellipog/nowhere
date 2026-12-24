@@ -2,10 +2,19 @@
 module plan
 
 import level.{D, LEVEL, NOISY, NOISY_FIRST, STATES, W}
-import pieces.{ACROSS, DOWN, SIDE, piece_at, set_at}
+import pieces.{ACROSS, DOWN, SIDE, kind_at, pick, piece_at, set_at}
+import slips.{Landing}
 
 /// The lift among what's noisy in a piece.
 pub const LIFT: i32 = 11
+
+/// One in so many doors opens.
+const DOOR_IN: u32 = 4
+/// Pieces each way one leads to if it can, so the way there is with those who walk through already, and how far it is otherwise. Then how
+/// near is too near.
+const REACH: i32 = 5
+const FAR: i32 = 31
+const NEAR: i32 = 2
 
 /// Whether there's wall at a place.
 pub fn is_wall(x: i32, z: i32) -> bool {
@@ -28,6 +37,36 @@ pub fn lift_in(px: i32, pz: i32) -> (i32, i32, i32)? {
         let (kind, x, _, z, faces) = NOISY[k]
         if i32(kind) == LIFT {
             return some((px * SIDE + x, pz * SIDE + z, i32.wrap(u32.wrap(faces))))
+        }
+    }
+    return none
+}
+
+/// Where a door leads, if it isn't locked: a wall somewhere that has nothing before it. It's another kind of place where there's one.
+pub fn leads(x: i32, z: i32) -> Landing? {
+    if pick(x, z, 805) % DOOR_IN != 0 {
+        return none
+    }
+    let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
+    let kind = kind_at(x, z)
+    for k in 0u32..600 {
+        let reach = if k < 300 { REACH } else { FAR }
+        let across = u32.wrap(2 * reach + 1)
+        let (a, b) = (i32.wrap(pick(x, z, 820 + 3 * k) % across) - reach, i32.wrap(pick(x, z, 821 + 3 * k) % across) - reach)
+        if (a.abs() < NEAR and b.abs() < NEAR) or set_at(px + a, pz + b) != 0 {
+            continue
+        }
+        let to = Landing.of(px + a, pz + b, u64(pick(x, z, 822 + 3 * k)))
+        let ahead = (to.x + 8 * to.dx, to.z + 8 * to.dz)
+        if set_at(ahead.0.floor_div(SIDE), ahead.1.floor_div(SIDE)) != 0 or (k < 500 and kind_at(to.x + 2 * to.dx, to.z + 2 * to.dz) == kind) {
+            continue
+        }
+        var clear = true
+        for i in 1..6 {
+            clear = clear and not is_wall(to.x + i * to.dx, to.z + i * to.dz)
+        }
+        if clear {
+            return some(to)
         }
     }
     return none

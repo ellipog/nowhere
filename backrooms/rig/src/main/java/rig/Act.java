@@ -55,11 +55,16 @@ public final class Act {
             case "fear" -> scared = n[0];
             case "go", "run" -> {
                 PATH.clear();
+                lastX = mc.player.getX();
+                lastZ = mc.player.getZ();
                 for (int i = 0; i + 1 < n.length; i += 2) PATH.add(new double[] { n[i], n[i + 1] });
                 sprint = word.equals("run");
                 stuck = 0;
             }
-            case "halt" -> PATH.clear();
+            case "halt" -> {
+                PATH.clear();
+                for (var key : new net.minecraft.client.KeyMapping[] { mc.options.keyUp, mc.options.keyDown, mc.options.keyLeft, mc.options.keyRight, mc.options.keySprint }) key.setDown(false);
+            }
             // a way to look, and how quick to turn there
             case "eyes" -> {
                 spot = null;
@@ -130,6 +135,16 @@ public final class Act {
         }
         Vec3 eye = mc.player.getEyePosition();
         double x = mc.player.getX(), z = mc.player.getZ();
+        if (Math.hypot(x - lastX, z - lastZ) > 3 && !PATH.isEmpty()) {
+            // taken somewhere else on the way: the rest of it goes on from there
+            double a = Math.toRadians(turned), cos = Math.cos(a), sin = Math.sin(a);
+            for (double[] p : PATH) {
+                double dx = p[0] - lastX, dz = p[1] - lastZ;
+                p[0] = x + dx * cos - dz * sin;
+                p[1] = z + dx * sin + dz * cos;
+            }
+            spot = null;
+        }
         double v = Math.min(8, Math.hypot(mc.player.getDeltaMovement().x, mc.player.getDeltaMovement().z) * 20);
         fear += (scared - fear) * Math.min(1, dt * (scared > fear ? 5 : 0.35));
 
