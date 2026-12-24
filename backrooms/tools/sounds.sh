@@ -1,7 +1,7 @@
 #!/bin/bash
 # Cuts and mixes the pack's sounds from recordings downloaded from Freesound (all CC0, listed in pack/CREDITS.md).
 #
-# The recordings are in source/recordings/.
+# The recordings are in source/recordings/. tools/synth.calx makes what has no recording.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,11 +11,11 @@ src=$root/source/recordings
 mkdir -p "$work" "$room"
 ff() { ffmpeg -v error -y "$@"; }
 sum() { awk "BEGIN { print $1 }"; }
-ogg="-c:a libvorbis -q:a 5 -ar 44100 -map_metadata -1"
+ogg="-c:a libvorbis -q:a 5 -ar 44100 -map_metadata -1 -fflags +bitexact -flags:a +bitexact"
 # The loops are long, quiet and dull, so they need far less.
-loop="-c:a libvorbis -q:a 1 -map_metadata -1"
+loop="-c:a libvorbis -q:a 1 -map_metadata -1 -fflags +bitexact -flags:a +bitexact"
 
-# ---- the hum of the lamps: a long wide loop, with 2 s at each end to fade over the next one
+# ---- the hum of the lamps: four wide stretches, with 2 s at each end to fade over the next one
 level() { ffmpeg -hide_banner -i "$1" -af volumedetect -f null - 2>&1 | grep -o 'mean_volume: [-0-9.]*' | cut -d' ' -f2; }
 strip() { # recording, from, how long, filter, mean level wanted, out
     ff -ss "$2" -t "$3" -i "$1" -af "aformat=channel_layouts=mono,$4" -ar 44100 "$work/strip.wav"
@@ -26,8 +26,10 @@ strip "$src/273625_152878.mp3" 130 64 "highpass=f=50,lowpass=f=9000" -32 "$work/
 strip "$src/454098_612689.mp3" 3 64 "highpass=f=90,lowpass=f=8000" -41 "$work/c.wav"
 strip "$src/454098_612689.mp3" 15 64 "highpass=f=90,lowpass=f=8000" -41 "$work/d.wav"
 ff -i "$work/a.wav" -i "$work/b.wav" -i "$work/c.wav" -i "$work/d.wav" -filter_complex \
-   "[0][2]amix=inputs=2:normalize=0[l];[1][3]amix=inputs=2:normalize=0[r];[l][r]join=inputs=2:channel_layout=stereo,afade=t=in:d=4:curve=qsin,afade=t=out:st=60:d=4:curve=qsin" \
-   $loop -ar 24000 "$room/hum.ogg"
+   "[0][2]amix=inputs=2:normalize=0[l];[1][3]amix=inputs=2:normalize=0[r];[l][r]join=inputs=2:channel_layout=stereo" "$work/hum.wav"
+for n in 1 2 3 4; do
+    ff -ss $((n * 14 - 12)) -t 10 -i "$work/hum.wav" -af "afade=t=in:d=2:curve=qsin,afade=t=out:st=8:d=2:curve=qsin" $loop -ar 24000 "$room/hum$n.ogg"
+done
 
 # ---- a lamp that's going: hum with pops
 strip "$src/871465_9839964.mp3" 3 14 "highpass=f=90,equalizer=f=3000:t=o:w=2:g=-8,lowpass=f=3200,aecho=0.8:0.5:23|41|67:0.35|0.25|0.15" -28 "$work/e.wav"
@@ -61,4 +63,48 @@ far "$src/457742_4574070.mp3" 0.25 2.1 "highpass=f=35,lowpass=f=600" thud
 # ---- the camcorder's motor
 strip "$src/447887_1637116.mp3" 48.5 24 "highpass=f=180,lowpass=f=4200" -53 "$work/t.wav"
 ff -i "$work/t.wav" -af "afade=t=in:d=2:curve=qsin,afade=t=out:st=22:d=2:curve=qsin" -ac 2 $loop -ar 16000 "$room/tape.ogg"
+
+# ---- what stands in there, near
+(cd "$root" && calx run --release tools/synth.calx)
+near() { # recording, from, how long, filter, how loud its loudest is, how long it fades at its end, out
+    ff -ss "$2" -t "$3" -i "$1" -af "aformat=channel_layouts=mono,$4" -ar 44100 "$work/near.wav"
+    ff -i "$work/near.wav" -af "volume=$(sum "$5 - ($(peak "$work/near.wav"))")dB,afade=t=in:d=0.003,afade=t=out:st=$(sum "$3 - $6"):d=$6" -ac 1 $ogg "$room/$7.ogg"
+}
+near "$src/740545_5287430.mp3" 0.997 0.18 "highpass=f=180" -4 0.08 tick1
+near "$src/740545_5287430.mp3" 1.997 0.18 "highpass=f=180" -4 0.08 tick2
+near "$src/740545_5287430.mp3" 2.998 0.18 "highpass=f=180" -4 0.08 tick3
+near "$src/345805_191884.mp3" 0.42 3.05 "highpass=f=200,aecho=0.8:0.5:31|53|89:0.22|0.16|0.10" -4 0.35 ring
+near "$src/509171_10957758.mp3" 0 5.7 "highpass=f=120" -4 0.2 typing
+near "$src/410740_7118067.mp3" 44.1 6.3 "highpass=f=140,afftdn=nr=12,lowpass=f=9000" -4 0.6 copy
+near "$work/glug.wav" 0 2.4 "lowpass=f=2600,aecho=0.8:0.4:19|37:0.3|0.15" -5 0.5 glug
+going() { # recording, from, filter, mean level, rate, out: 12 s that fade over the next 12 s
+    strip "$1" "$2" 12 "$3" "$4" "$work/going.wav"
+    ff -i "$work/going.wav" -af "afade=t=in:d=2:curve=qsin,afade=t=out:st=10:d=2:curve=qsin" -ac 1 $loop -ar "$5" "$room/$6.ogg"
+}
+going "$src/730438_12863902.mp3" 4 "highpass=f=45,lowpass=f=5000" -24 16000 cold
+going "$work/fan.wav" 0 "highpass=f=90" -27 16000 fan
+
+# ---- steps where the water stands, and drops
+n=1
+for at in 1.28 4.30 7.55 8.40; do
+    near "$src/369579_4800355.mp3" "$at" 0.48 "highpass=f=260,lowpass=f=5200,aecho=0.8:0.5:43|71:0.25|0.15" -7 0.25 "wade$n"
+    n=$((n + 1))
+done
+for n in 1 2 3 4; do
+    ff -i "$work/drip$n.wav" -af "apad=pad_dur=1.9,aecho=0.8:0.7:43|71|113|173|251|367:0.34|0.30|0.24|0.18|0.12|0.07" -ar 44100 "$work/wet.wav"
+    ff -i "$work/wet.wav" -af "volume=$(sum "-5 - ($(peak "$work/wet.wav"))")dB,afade=t=out:st=1.1:d=1.2" -t 2.3 -ac 1 $ogg "$room/drip$n.ogg"
+done
+
+# ---- all lamps go out, and on again: a breaker far off, and the tubes
+mix() { # breaker, how loud, tubes, how loud, how long, out
+    ff -i "$1" -i "$3" -filter_complex \
+       "[0]volume=$(sum "$2 - ($(peak "$1"))")dB[a];[1]volume=$(sum "$4 - ($(peak "$3"))")dB[b];[a][b]amix=inputs=2:normalize=0:duration=longest,apad=pad_dur=2,$echoes,alimiter=limit=0.8,afade=t=out:st=$(sum "$5 - 1.5"):d=1.5" \
+       -t "$5" -ac 1 $ogg "$room/$6.ogg"
+}
+ff -ss 0.18 -t 2.1 -i "$src/131599_823769.mp3" -af "aformat=channel_layouts=mono,highpass=f=35,lowpass=f=3200" -ar 44100 "$work/b1.wav"
+ff -ss 0.05 -t 1.3 -i "$src/451933_612689.mp3" -af "aformat=channel_layouts=mono,highpass=f=35,lowpass=f=2600" -ar 44100 "$work/b2.wav"
+mix "$work/b1.wav" -4 "$work/out.wav" -9 5 out
+ff -ss 0.48 -t 4.3 -i "$src/574100_97550.mp3" -af "aformat=channel_layouts=mono,highpass=f=70,lowpass=f=8000" -ar 44100 "$work/tubes.wav"
+ff -i "$work/tubes.wav" -i "$work/on.wav" -filter_complex "[0]volume=$(sum "-3 - ($(peak "$work/tubes.wav"))")dB[a];[1]volume=$(sum "-8 - ($(peak "$work/on.wav"))")dB[b];[a][b]amix=inputs=2:normalize=0:duration=longest" "$work/lit.wav"
+mix "$work/b2.wav" -11 "$work/lit.wav" -4 5.5 on
 ls -la "$room"

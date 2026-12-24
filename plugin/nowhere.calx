@@ -3,7 +3,9 @@ import blocks.{Blocks}
 import calcite.attrs.{plugin}
 import commands.{MyWalls, Nowhere, Errand}
 import config.{Admin, Config}
+import lamps.{Lamps, Watch}
 import marks.{Marks}
+import noises.{Ears}
 import pack.{Publish, Published}
 import place.{Generator, OpenLevel, Opened, Opening}
 import spots.{Spots}
@@ -29,6 +31,9 @@ pub struct NowherePlugin {
     spots: Spots
     closed: Closed
     trip: Trip
+    ears: Ears
+    lamps: Lamps
+    watch: Watch
     joined: Joined
     answered: Answered
     beat: Beat

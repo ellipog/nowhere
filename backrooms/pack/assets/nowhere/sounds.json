@@ -1,7 +1,48 @@
 {
-    "hum": { "sounds": [{ "name": "nowhere:hum", "stream": true }] },
+    "hum": {
+        "sounds": [
+            { "name": "nowhere:hum1", "stream": true },
+            { "name": "nowhere:hum2", "stream": true },
+            { "name": "nowhere:hum3", "stream": true },
+            { "name": "nowhere:hum4", "stream": true }
+        ]
+    },
     "tape": { "sounds": [{ "name": "nowhere:tape", "stream": true }] },
     "buzz": { "sounds": [{ "name": "nowhere:buzz", "attenuation_distance": 11 }] },
+    "tick": {
+        "sounds": [
+            { "name": "nowhere:tick1", "attenuation_distance": 12 },
+            { "name": "nowhere:tick2", "attenuation_distance": 12 },
+            { "name": "nowhere:tick3", "attenuation_distance": 12 }
+        ]
+    },
+    "cold": { "sounds": [{ "name": "nowhere:cold", "attenuation_distance": 9 }] },
+    "fan": { "sounds": [{ "name": "nowhere:fan", "attenuation_distance": 5 }] },
+    "ring": { "sounds": [{ "name": "nowhere:ring", "attenuation_distance": 32 }] },
+    "typing": { "sounds": [{ "name": "nowhere:typing", "attenuation_distance": 18 }] },
+    "copy": { "sounds": [{ "name": "nowhere:copy", "attenuation_distance": 20 }] },
+    "glug": { "sounds": [{ "name": "nowhere:glug", "attenuation_distance": 14 }] },
+    "drip": {
+        "sounds": [
+            { "name": "nowhere:drip1", "attenuation_distance": 16 },
+            { "name": "nowhere:drip2", "attenuation_distance": 16 },
+            { "name": "nowhere:drip3", "attenuation_distance": 16 },
+            { "name": "nowhere:drip4", "attenuation_distance": 16 }
+        ]
+    },
+    "wade": { "sounds": ["nowhere:wade1", "nowhere:wade2", "nowhere:wade3", "nowhere:wade4"] },
+    "step": {
+        "sounds": [
+            { "name": "nowhere:step1", "attenuation_distance": 24 },
+            { "name": "nowhere:step2", "attenuation_distance": 24 },
+            { "name": "nowhere:step3", "attenuation_distance": 24 },
+            { "name": "nowhere:step4", "attenuation_distance": 24 },
+            { "name": "nowhere:step5", "attenuation_distance": 24 },
+            { "name": "nowhere:step6", "attenuation_distance": 24 }
+        ]
+    },
+    "out": { "sounds": [{ "name": "nowhere:out", "attenuation_distance": 64 }] },
+    "on": { "sounds": [{ "name": "nowhere:on", "attenuation_distance": 64 }] },
     "far": {
         "sounds": [
             { "name": "nowhere:door", "volume": 0.26, "weight": 3, "attenuation_distance": 48 },

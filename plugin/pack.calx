@@ -10,10 +10,12 @@ const NAME: str = "backrooms"
 /// The pack's UUID, which a client answers with.
 pub const ID: str = "6e6f7768-6572-6500-8000-000000000001"
 const ID_BYTES: [u8; 16] = [0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, 1]
-/// Play's `game_event`, `resource_pack_pop` and `resource_pack_push` in protocol 779.
+/// Play's `boss_event`, `game_event`, `resource_pack_pop`, `resource_pack_push` and `stop_sound` in protocol 779.
+const BOSS_EVENT: u32 = 10
 const GAME_EVENT: u32 = 40
 const POP: u32 = 82
 const PUSH: u32 = 83
+const STOP_SOUND: u32 = 122
 
 @on("server_started")
 pub fn publish(ctx: GlobalCtx, _e: Event) ! AbiError {
@@ -81,4 +83,29 @@ pub fn show_mode(ctx: RegionCtx, p: Player, mode: u32) ! AbiError {
         out.push(u8.wrap(bits >> u32.wrap(shift)))
     }
     try ctx.packet_send(try ctx.player_connection(p), PROTOCOL_STATE_PLAY, GAME_EVENT, out)
+}
+
+/// The bar that has a client darken its world, as it does for some bosses. The pack draws nothing of it.
+const BAR: [u8; 16] = [0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, 2]
+
+/// Tells a player's client that the lamps are out, or that they aren't any more. The shaders draw it so.
+pub fn darken(ctx: RegionCtx, p: Player, dark: bool) ! AbiError {
+    var out: List<u8> = []
+    out.extend(BAR)
+    if dark {
+        out.push(0)
+        out.extend(try Text.plain("").component(ctx))
+        // no health, yellow, in one piece, and darkens the sky
+        out.extend([0u8, 0, 0, 0, 4, 0, 1])
+    } else {
+        out.push(1)
+    }
+    try ctx.packet_send(try ctx.player_connection(p), PROTOCOL_STATE_PLAY, BOSS_EVENT, out)
+}
+
+/// Ends one of the pack's sounds for a player, wherever it plays.
+pub fn hush(ctx: RegionCtx, p: Player, name: str) ! AbiError {
+    var out: List<u8> = [2]
+    put_text(mut out, "nowhere:{name}")
+    try ctx.packet_send(try ctx.player_connection(p), PROTOCOL_STATE_PLAY, STOP_SOUND, out)
 }

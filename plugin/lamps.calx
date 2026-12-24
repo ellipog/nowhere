@@ -1,0 +1,66 @@
+/// The lamps going out in all of the level at once, every now and then.
+module lamps
+
+import calcite.{AbiError, GlobalCtx, Location, Player, RegionCtx}
+import calcite.attrs.{Owner, every, session}
+import calcite.kit.{TickCtx}
+import config.{Config}
+import noises.{Ears, quiet}
+import pack.{darken}
+import sounds.{chance, play}
+import std.math.{PI, cos, sin}
+
+/// When the lamps are out next, or until when they are.
+@session(per: Owner.Global)
+pub struct Lamps {
+    pub next: i64 = 0
+    pub until: i64 = 0
+}
+
+fn between(ctx: GlobalCtx, low: f64, high: f64) -> i64 ! AbiError {
+    return i64.saturate(low + (high - low) * (f64.nearest((try ctx.random_u64()) >> 11) / 9007199254740992.0))
+}
+
+@every(20)
+pub fn watch(ctx: GlobalCtx) ! AbiError {
+    let every_so = (try Config.get(ctx)).lights_out_minutes
+    if every_so <= 0.0 {
+        return
+    }
+    let now = try ctx.server_tick()
+    var lamps = try Lamps.of(ctx)
+    if lamps.next == 0 {
+        lamps.next = now + try between(ctx, 0.5 * every_so * 1200.0, 1.5 * every_so * 1200.0)
+        try lamps.put(ctx)
+    } else if now >= lamps.next {
+        try lights_out(ctx, try between(ctx, 500.0, 1500.0))
+    }
+}
+
+/// Puts the lamps out for so many ticks. With 0 they come on again.
+pub fn lights_out(ctx: GlobalCtx, ticks: i64) ! AbiError {
+    try (Lamps { next: 0, until: (try ctx.server_tick()) + ticks }).put(ctx)
+}
+
+/// Shows someone in the level the lamps going out, or coming on again.
+pub fn see(ctx: RegionCtx, p: Player, at: Location, now: i64, ears: mut Ears) ! AbiError {
+    let dark = now < (try Lamps.of(ctx)).until
+    if dark == ears.dark {
+        return
+    }
+    ears.dark = dark
+    try darken(ctx, p, dark)
+    // the switch is somewhere off to a side
+    let turn = 2.0 * PI * try chance(ctx)
+    try play(ctx, p, if dark { "out" } else { "on" }, at.x + 12.0 * cos(turn), at.y + 3.0, at.z + 12.0 * sin(turn), 1.0, 1.0)
+    if dark {
+        try quiet(ctx, p, mut ears)
+        if (try chance(ctx)) < 0.6 {
+            ears.steps.start(at, try chance(ctx))
+            ears.steps.wait = 120 + i32.saturate(300.0 * try chance(ctx))
+        }
+    } else {
+        ears.steps.gap = 0.0
+        ears.hum = 40
+    }
+}

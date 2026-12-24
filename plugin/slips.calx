@@ -2,7 +2,7 @@
 module slips
 
 import level.{BOTTOM, FIRST, LANDINGS}
-import pieces.{ACROSS, SIDE, piece_at}
+import pieces.{ACROSS, SIDE, kind_of, piece_at}
 
 /// A slip covers about this many blocks each way, so people who go through the same wall meet.
 const SIZE: i32 = 32
@@ -10,6 +10,9 @@ const SIZE: i32 = 32
 const FAR: i32 = 10000
 /// One piece in this many has a way out.
 const EXIT_IN: u64 = 75
+
+/// How often another place is tried for a slip whose place isn't one of the usual ones.
+const TRIES: u64 = 24
 
 fn mix(a: u64, b: u64) -> u64 {
     var h = (a ^ b) + 0x9E3779B97F4A7C15
@@ -85,11 +88,20 @@ pub fn named(name: String) -> u64 {
     return mix(of_text(name), 9)
 }
 
-/// Where a slip comes out.
+/// Where a slip comes out: somewhere usual, so what's different in there is found later.
 pub fn landing(slip: u64) -> Landing {
-    let h = mix(slip, 1)
     let wide = u64.wrap(i64(FAR * 2))
-    return Landing.of(i32.wrap(i64.wrap(h % wide)) - FAR, i32.wrap(i64.wrap((h >> 24) % wide)) - FAR, h >> 48)
+    var h = 0u64
+    var (x, z) = (0, 0)
+    for k in 0..TRIES {
+        h = mix(slip, 1 + k * 16)
+        x = i32.wrap(i64.wrap(h % wide)) - FAR
+        z = i32.wrap(i64.wrap((h >> 24) % wide)) - FAR
+        if kind_of(x, z) == 0 {
+            break
+        }
+    }
+    return Landing.of(x, z, h >> 48)
 }
 
 /// The way out in a piece of the level, if it has one.

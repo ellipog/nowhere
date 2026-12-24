@@ -6,11 +6,14 @@
 // It does what it's told to in its action bar:
 //
 //   title NAME actionbar "walk 2"         walks that far the way it faces, or backwards where it's under 0
+//   title NAME actionbar "look 90 10"     turns to face that way, and so far down
 //   title NAME actionbar "/nowhere in"    runs a command
+//
+// Of what it hears it says how far away it is, how loud, and what the game's time was.
 //
 // It comes back by itself when it dies.
 
-import std.bytes.{f32_be, f64_be, put_f32_be, put_f64_be, put_u16_be, u16_be}
+import std.bytes.{f32_be, f64_be, put_f32_be, put_f64_be, put_u16_be, u16_be, u32_be}
 import std.env.{args}
 import std.math.{PI, cos, sin}
 import std.net.{Conn, Event, Net}
@@ -87,6 +90,9 @@ struct Bot {
     /// How far it still has to walk.
     dx: f64 = 0.0
     dz: f64 = 0.0
+    /// The game's time when it was last told, and its own ticks then.
+    time: i64 = 0
+    told: i32 = 0
     placed: bool = false
     loaded: bool = false
     ticks: i32 = 0
@@ -190,7 +196,9 @@ impl Bot {
     }
 
     fn played(mut self, id: usize, rest: List<u8>) ! String {
-        if id == 12 {
+        if id == 10 {
+            self.says(String(if rest[16] == 0 { "a bar, so the lamps go out" } else { "no bar, so the lamps come on" }))
+        } else if id == 12 {
             // so many chunks a tick
             var out: List<u8> = []
             put_f32_be(mut out, 25.0)
@@ -239,6 +247,13 @@ impl Bot {
                     let far = f64.parse(words[1]) ?? 0.0
                     self.dx = -sin(self.yaw * PI / 180.0) * far
                     self.dz = cos(self.yaw * PI / 180.0) * far
+                } else if words.len() == 3 and words[0] == "look" {
+                    self.yaw = f64.parse(words[1]) ?? 0.0
+                    var out: List<u8> = []
+                    put_f32_be(mut out, f32.nearest(self.yaw))
+                    put_f32_be(mut out, f32.nearest(f64.parse(words[2]) ?? 0.0))
+                    out.push(1)
+                    self.send(32, out)
                 } else if told.starts_with("/") {
                     var out: List<u8> = []
                     put_text(mut out, told[1..])
@@ -246,11 +261,28 @@ impl Bot {
                 }
                 self.says("told: {told}")
             }
+        } else if id == 116 {
+            self.time = i64.wrap(u64(u32_be(rest, 0)) << 32 | u64(u32_be(rest, 4)))
+            self.told = self.ticks
         } else if id == 120 {
             // only this plugin's come with their name
-            let name = readable(rest)
-            if name.contains("nowhere:") {
-                self.says("hears {name}")
+            if rest[0] != 0 {
+                return
+            }
+            let (long, from) = varint(rest, 1) else return
+            let name = readable(rest[from..from + long].copy())
+            if not name.starts_with("nowhere:") {
+                return
+            }
+            // then whether it has a range of its own, and what kind of sound it is
+            let at = from + long + 2
+            let part = [0usize, 4, 8].map(|i| f64(i32.wrap(u32_be(rest, at + i))) / 8.0)
+            let (x, y, z) = (part[0], part[1], part[2])
+            let away = ((x - self.x) * (x - self.x) + (y - self.y) * (y - self.y) + (z - self.z) * (z - self.z)).sqrt()
+            self.says("hears {name[8..]}, {away:.1} blocks away at {x} {y} {z}, {f32_be(rest, at + 12):.2} loud, at {self.time + i64(self.ticks - self.told)}")
+        } else if id == 122 {
+            if rest[0] == 2 {
+                self.says("no more {readable(rest[2..].copy())}")
             }
         }
     }

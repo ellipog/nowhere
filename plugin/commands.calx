@@ -3,6 +3,7 @@ module commands
 import calcite.{AbiError, BlockPos, GlobalCtx, LOG_LEVEL_WARN, Player, PlayerInfo, RegionCtx, Uuid, World}
 import calcite.attrs.{command, message}
 import calcite.kit.{CommandInput, Delivery, Part, Source, Text, TickCtx, To, arg_player, arg_spec, arg_text, arg_value, command_spec, is_command, log, need, parser_of, reply, string_parser, suggest, tell}
+import lamps.{lights_out}
 import marks.{looked_at, mark, marks_near, unmark}
 import place.{WORLD}
 import spots.{Spots, forget_spot, name_spot}
@@ -26,6 +27,7 @@ impl Part for Nowhere {
         try add(ctx, "who", [], 0, "global")
         try add(ctx, "spots", [], 0, "global")
         try add(ctx, "unspot", ["spot"], 1, "global")
+        try add(ctx, "dark", ["seconds"], 0, "global")
         try add(ctx, "spot", ["name"], 1, "region")
         try add(ctx, "mark", ["spot", "at"], 0, "region")
         try add(ctx, "unmark", ["at"], 0, "region")
@@ -55,6 +57,7 @@ fn add(ctx: GlobalCtx, word: str, args: List<str>, needed: i32, scope: str) ! Ab
         let (parser, props) = match name {
             "who" => parser_of("Player"),
             "at" => parser_of("BlockPos"),
+            "seconds" => parser_of("i32"),
             _ => (string_parser("word"), LinkedMap<String, Tag>()),
         }
         specs.push(arg_spec(name, parser, props, name == "spot"))
@@ -82,6 +85,7 @@ fn run(global: GlobalCtx, region: RegionCtx, cmd: CommandInput) -> Text ! Text {
         "who" => try who_is_in(global),
         "spots" => try all_spots(global),
         "unspot" => try unspot(global, cmd),
+        "dark" => try dark(global, cmd),
         "spot" => try spot(region, cmd),
         "mark" => try marked(region, cmd),
         "unmark" => try unmarked(region, cmd),
@@ -117,6 +121,14 @@ fn spot_name(cmd: CommandInput, arg: str) -> String ! Text {
         fail Text.plain("A name can have {LONGEST} letters.")
     }
     return name
+}
+
+/// Puts the lamps out for so many seconds, or has them come on with 0.
+fn dark(ctx: GlobalCtx, cmd: CommandInput) -> Text ! Text {
+    let long: i32? = try arg_value(cmd, "seconds")
+    let seconds = (long ?? 45).max(0).min(3600)
+    try lights_out(ctx, i64(seconds) * 20)
+    return Text.plain(if seconds == 0 { "The lamps are on." } else { "The lamps are out for {seconds} seconds." })
 }
 
 // ---- in and out

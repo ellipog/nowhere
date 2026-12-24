@@ -85,6 +85,27 @@ fn terminals() ! Error {
 
 // ---- the level, for the plugin
 
+/// What makes a sound, as noises.calx numbers them.
+const NOISY: [str; 6] = ["clock", "vending", "computer_on", "phone", "copier", "cooler"]
+
+/// Which of them a block is, and which way it faces.
+fn noisy(state: String) -> (usize, usize)? {
+    let from = state["nowhere:".len()..]
+    let name = from[..from.find("[") ?? from.len()]
+    for (kind, of) in NOISY.enumerate() {
+        if name != of {
+            continue
+        }
+        for (i, way) in ["north", "east", "south", "west"].enumerate() {
+            if from.contains("facing={way}") {
+                return some((kind, i))
+            }
+        }
+        return some((kind, 0))
+    }
+    return none
+}
+
 /// Writes the blocks and the level where the plugin builds them in.
 fn plugin(l: Level, sets: List<Furniture>) ! Error {
     let laid = lay(l, sets)
@@ -124,6 +145,25 @@ fn plugin(l: Level, sets: List<Furniture>) ! Error {
     out.push_str("\n/// Walls one can come in through: where in their piece, and which way they face.\npub const LANDINGS: [(i32, i32, i32, i32); {ways.len()}] = [{ways.join(", ")}]\n")
     out.push_str("\n/// The first of each piece's, and one more for where the last ends.\npub const FIRST: [usize; {first.len()}] = [{first.join(", ")}]\n")
     out.push_str("\n/// The lamps that flicker: the piece's column and row on the sheet, and where in it.\npub const BUZZING: [(i32, i32, i32, i32); {buzzing.len()}] = [{buzzing.join(", ")}]\n")
+    var sounds: List<String> = []
+    first = []
+    for set in sets {
+        for row in 0..DOWN {
+            for column in 0..ACROSS {
+                first.push("{sounds.len()}")
+                for t in set.things {
+                    if t.x.floor_div(SIDE) == column and t.z.floor_div(SIDE) == row {
+                        if let (kind, faces) = noisy(t.state.copy()) {
+                            sounds.push("({kind}, {t.x % SIDE}, {t.y}, {t.z % SIDE}, {faces})")
+                        }
+                    }
+                }
+            }
+        }
+    }
+    first.push("{sounds.len()}")
+    out.push_str("\n/// What makes a sound: {NOISY.join(", ")}. Which it is, where in its piece, and which way it faces from north around by the east.\npub const NOISY: [(u8, i32, i32, i32, usize); {sounds.len()}] = [{sounds.join(", ")}]\n")
+    out.push_str("\n/// The first of each piece's, set by set, and one more for where the last ends.\npub const NOISY_FIRST: [usize; {first.len()}] = [{first.join(", ")}]\n")
     try write_text("{ROOT}/../plugin/level.calx", out)
     try write("{ROOT}/../plugin/level.bin", laid.cells)
     // the plugin picks the pieces by the same rule
@@ -158,4 +198,10 @@ fn main() ! Error {
     try im.save("{dir}/level.png")
     // what flies off when someone runs, which the game cuts from the picture a model names for it: nothing
     try Image.from_pixels(16, 16, Kind.Rgba, filled(1024, 0u8)).save("{dir}/dust.png")
+    // nor is there anything of the bar that tells a client the lamps are out
+    let bars = "{ROOT}/pack/assets/minecraft/textures/gui/sprites/boss_bar"
+    try make_dir_all(bars)
+    for part in ["background", "progress"] {
+        try Image.from_pixels(182, 5, Kind.Rgba, filled(182 * 5 * 4, 0u8)).save("{bars}/yellow_{part}.png")
+    }
 }

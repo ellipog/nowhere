@@ -1,7 +1,7 @@
 /// The blocks the level is made of. A client is shown each as a vanilla state nobody sees otherwise, which the pack draws.
 module blocks
 
-import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, REGISTRY_BLOCK, REGISTRY_SOUND_EVENT, STATUS_BAD_ARGUMENT}
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, REGISTRY_BLOCK, STATUS_BAD_ARGUMENT}
 import calcite.kit.{Part, log, to_bytes}
 import level.{BLOCKS}
 import std.nbt.{parse_snbt}
@@ -12,9 +12,6 @@ impl Part for Blocks {
     fn part_load(ctx: GlobalCtx) ! AbiError {
         for (name, definition) in BLOCKS {
             try add(ctx, REGISTRY_BLOCK, name, definition)
-        }
-        for name in ["hum", "tape", "buzz", "far"] {
-            try add(ctx, REGISTRY_SOUND_EVENT, name, "\{\}")
         }
     }
 }

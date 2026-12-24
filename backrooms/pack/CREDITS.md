@@ -12,5 +12,14 @@ The sounds are cut from recordings on Freesound that are in the public domain (C
 | something heavy | [Big Structure Collision Heard from Inside](https://freesound.org/s/653294/) by Osvoldon |
 | thuds | [Low Pitch Knocking 1](https://freesound.org/s/457742/) by Osiruswaltz |
 | camcorder | [Sony CCD-TR55E Video8 Camcorder](https://freesound.org/s/447887/) by StefanoPTesta |
+| clocks | [Wall clock (Denoised)](https://freesound.org/s/740545/) by Sadiquecat |
+| telephones | [Ringtone: 1960s office phone](https://freesound.org/s/345805/) by knufds |
+| vending machines | [Vending Machine Hum](https://freesound.org/s/730438/) by HECKFRICKER |
+| copiers | [INDUSTRIAL COPY PRINTER](https://freesound.org/s/410740/) by simo170075 |
+| typing | [Mechanical keyboard typing (slow, individual keys)](https://freesound.org/s/509171/) by mccreery |
+| the lamps going out | [Kill Switch (Large Breaker Switch)](https://freesound.org/s/131599/) by EchoCinematics |
+| the lamps coming on | [switch big breaker metal click on, off](https://freesound.org/s/451933/) by kyles, [Light switch fluorescent flickering electric bulb BANFF](https://freesound.org/s/574100/) by TRP |
+
+Drops, water coolers and the fans of the computers are made by `backrooms/tools/synth.calx`.
 
 The carpet is made from [Carpet011](https://ambientcg.com/view?id=Carpet011) by ambientCG, also CC0. The furniture is made from the pictures in `backrooms/source/furniture`, which were made for this project. Everything else is drawn by its tools.

@@ -1,21 +1,20 @@
 /// Going in and out of the level, and what someone hears and has on while they're there.
 module trips
 
-import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_SURVIVAL, GlobalCtx, Location, Player, REGISTRY_DAMAGE_TYPE, REGISTRY_SOUND_EVENT, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DISCARDED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, RegistryEntry, STATUS_NOT_FOUND, Uuid, Vec3, World}
+import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_SURVIVAL, GlobalCtx, Location, Player, REGISTRY_DAMAGE_TYPE, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DISCARDED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, STATUS_NOT_FOUND, Uuid, World}
 import calcite.attrs.{Owner, on, save, session, task}
 import calcite.kit.{Event, Place, TaskOn, Text, from_bytes, str_field, to_bytes}
 import belongings.{give_back, put_away}
 import config.{Admin, Config}
-import level.{BUZZING}
+import lamps.{see}
 import marks.{touches}
-import pack.{ID, pop, push, show_mode}
-import pieces.{SIDE, piece_at}
+import noises.{Ears, floor, listen}
+import pack.{ID, darken, pop, push, show_mode}
 import place.{WORLD}
+import sounds.{BEAT}
 import slips.{Landing, hidden_spot, named, slip_at}
 import spots.{comes_out}
 
-/// Ticks between two looks at a player.
-const BEAT: i32 = 5
 /// Ticks a client gets to load the pack.
 const PATIENCE: i64 = 1200
 
@@ -82,11 +81,6 @@ pub struct Trip {
     pub quiet: bool = false
     /// Whether they just came back, and may still stand on what they slipped through.
     pub back: bool = false
-    /// Ticks to the next of each sound.
-    pub hum: i32 = 0
-    pub tape: i32 = 0
-    pub buzz: i32 = 0
-    pub far: i32 = 0
 }
 
 /// Whether a player is in the level.
@@ -183,7 +177,9 @@ pub fn joined(ctx: RegionCtx, e: Event) ! AbiError {
         trip.pack = ASKED
     }
     try trip.put(ctx, p)
-    _ = try Beat.after(ctx, TaskOn.Player(p), 1, u32.wrap(BEAT), to_bytes((try ctx.player_uuid(p)).to_nbt()))
+    // in step with the game's time, so a clock ticks as its hand jumps
+    let left = i64(BEAT) - (try ctx.server_tick()) % i64(BEAT)
+    _ = try Beat.after(ctx, TaskOn.Player(p), u32.wrap(left), u32.wrap(BEAT), to_bytes((try ctx.player_uuid(p)).to_nbt()))
 }
 
 @on("resource_pack_status")
@@ -254,7 +250,13 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         if trip.pack == NONE and (try push(ctx, p, cfg.question)) {
             trip.pack = LOADING
         }
-        try listen(ctx, p, at, mut trip)
+        if trip.pack == LOADED {
+            let now = try ctx.server_tick()
+            var ears = try Ears.of(ctx, p)
+            try see(ctx, p, at, now, mut ears)
+            try listen(ctx, p, at, now, mut ears)
+            try ears.put(ctx, p)
+        }
         if not trip.quiet and not cfg.building and (try ctx.player_game_mode(p)) == GAME_MODE_SURVIVAL and not (try Admin.check(ctx, p)) {
             try show_mode(ctx, p, GAME_MODE_ADVENTURE)
             trip.quiet = true
@@ -281,6 +283,10 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     if trip.pack == LOADED or trip.pack == LOADING or trip.pack == FETCHED {
         try pop(ctx, p)
         trip.pack = NONE
+        if (try Ears.of(ctx, p)).dark {
+            try darken(ctx, p, false)
+        }
+        try Ears.clear(ctx, p)
     }
     if trip.quiet {
         try show_mode(ctx, p, try ctx.player_game_mode(p))
@@ -315,64 +321,6 @@ fn is_air(ctx: RegionCtx, world: World, pos: BlockPos) -> bool {
     return match ctx.block_get(world, pos) {
         ok(state) => state == 0,
         err(_) => false,
-    }
-}
-
-pub fn floor(v: f64) -> i32 {
-    return i32.saturate(v.floor())
-}
-
-// ---- what one hears
-
-fn sound(ctx: RegionCtx, name: str) -> RegistryEntry ! AbiError {
-    return try ctx.id_resolve(REGISTRY_SOUND_EVENT, "nowhere:{name}")
-}
-
-/// Plays what's due. The loops fade in and out, so each starts a little before the last one ends.
-fn listen(ctx: RegionCtx, p: Player, at: Location, trip: mut Trip) ! AbiError {
-    if trip.pack != LOADED {
-        return
-    }
-    let here = Vec3 { x: at.x, y: at.y, z: at.z }
-    trip.hum -= BEAT
-    if trip.hum <= 0 {
-        trip.hum = 1200
-        try ctx.player_play_sound(p, try sound(ctx, "hum"), here, 1.0f32, 1.0f32)
-    }
-    trip.tape -= BEAT
-    if trip.tape <= 0 {
-        trip.tape = 440
-        try ctx.player_play_sound(p, try sound(ctx, "tape"), here, 1.0f32, 1.0f32)
-    }
-    trip.buzz -= BEAT
-    if trip.buzz <= 0 {
-        trip.buzz = 240
-        // the lamps that flicker, in this piece of the level and those around it
-        let (px, pz) = (floor(at.x).floor_div(SIDE), floor(at.z).floor_div(SIDE))
-        for i in 0..9 {
-            let (tx, tz) = (px + i % 3 - 1, pz + i / 3 - 1)
-            let piece = piece_at(tx, tz)
-            for (column, row, lx, lz) in BUZZING {
-                if (column, row) != piece {
-                    continue
-                }
-                let (x, z) = (f64(tx * SIDE + lx) + 0.5, f64(tz * SIDE + lz) + 0.5)
-                if (x - at.x) * (x - at.x) + (z - at.z) * (z - at.z) < 169.0 {
-                    try ctx.player_play_sound(p, try sound(ctx, "buzz"), Vec3 { x: x, y: 67.0, z: z }, 0.55f32, 1.0f32)
-                }
-            }
-        }
-    }
-    trip.far -= BEAT
-    if trip.far <= 0 {
-        // something, somewhere in there, every one to four minutes
-        let r = try ctx.random_u64()
-        if trip.far > -100000 and trip.hum < 1200 {
-            let x = at.x + f64.nearest(r % 61) - 30.0
-            let z = at.z + f64.nearest((r >> 16) % 61) - 30.0
-            try ctx.player_play_sound(p, try sound(ctx, "far"), Vec3 { x: x, y: at.y, z: z }, 3.0f32, 1.0f32)
-        }
-        trip.far = 1200 + i32.wrap(i64.wrap((r >> 32) % 3600))
     }
 }
 

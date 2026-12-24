@@ -1,0 +1,166 @@
+/// Makes the sounds nobody recorded, as WAV files in build/cut that sounds.sh goes on with.
+///
+///   calx run --release tools/synth.calx
+module synth
+
+import std.fs.{make_dir_all}
+import std.math.{PI, exp, sin}
+import std.random.{Random}
+import std.wave.{Wave}
+
+const RATE: f64 = 44100.0
+const OUT: str = "build/cut"
+
+type Sound = List<f64>
+/// How high, how loud and for how long.
+type Tone = (f64, f64, f64)
+
+fn silence(seconds: f64) -> Sound {
+    var out: Sound = []
+    for _ in 0..i32.saturate(seconds * RATE) {
+        out.push(0.0)
+    }
+    return out
+}
+
+fn index(seconds: f64) -> usize {
+    return usize.wrap(i32.saturate(seconds * RATE).max(0))
+}
+
+/// Something that's hit: every tone in it dies out by itself.
+fn hit(w: mut Sound, at: f64, loud: f64, tones: List<Tone>) {
+    for (high, much, long) in tones {
+        let first = index(at)
+        for i in 0..i32.saturate(long * 7.0 * RATE) {
+            let k = first + usize.wrap(i)
+            if k >= w.len() {
+                break
+            }
+            let t = f64(i) / RATE
+            // it takes a moment to get going
+            w[k] += loud * much * sin(2.0 * PI * high * t) * exp(-t / long) * (t * 3000.0).min(1.0)
+        }
+    }
+}
+
+/// Noise between two pitches, roughly, that dies out.
+fn hiss(w: mut Sound, r: mut Random, at: f64, loud: f64, long: f64, low: f64, high: f64) {
+    var (a, b) = (0.0, 0.0)
+    let (ka, kb) = (1.0 - exp(-2.0 * PI * high / RATE), 1.0 - exp(-2.0 * PI * low / RATE))
+    let first = index(at)
+    for i in 0..i32.saturate(long * 7.0 * RATE) {
+        let k = first + usize.wrap(i)
+        if k >= w.len() {
+            break
+        }
+        a += ka * (r.float() * 2.0 - 1.0 - a)
+        b += kb * (a - b)
+        w[k] += loud * (a - b) * exp(-f64(i) / RATE / long)
+    }
+}
+
+/// A bubble that closes: a tone that climbs.
+fn bubble(w: mut Sound, at: f64, loud: f64, from: f64, to: f64, long: f64) {
+    let first = index(at)
+    var turn = 0.0
+    for i in 0..i32.saturate(long * 6.0 * RATE) {
+        let k = first + usize.wrap(i)
+        if k >= w.len() {
+            break
+        }
+        let t = f64(i) / RATE
+        turn += (to + (from - to) * exp(-t / long * 1.2)) / RATE
+        w[k] += loud * sin(2.0 * PI * turn) * exp(-t / long) * (t * 900.0).min(1.0)
+    }
+}
+
+/// What a motor or a coil on the mains sounds like. `pitch` and `loud` change with time.
+fn hum<P: Fn(f64) -> f64, L: Fn(f64) -> f64>(w: mut Sound, parts: List<(f64, f64)>, pitch: P, loud: L) {
+    for (high, much) in parts {
+        var turn = 0.0
+        for i in 0usize..w.len() {
+            let t = f64.nearest(i) / RATE
+            turn += high * pitch(t) / RATE
+            w[i] += much * loud(t) * sin(2.0 * PI * turn)
+        }
+    }
+}
+
+fn save(name: String, s: Sound) ! Error {
+    var most = 1.0e-9
+    for v in s {
+        most = most.max(v.abs())
+    }
+    try Wave.from_f32(1, 44100, s.map(|v| f32.nearest(v / most * 0.89))).save("{OUT}/{name}.wav")
+}
+
+fn main() ! Error {
+    try make_dir_all(OUT)
+    var r = Random.new(11)
+
+    // ---- the lamps go out: a switch somewhere, each coil lets go, and the glass ticks as it cools
+    var out = silence(3.6)
+    for (at, loud) in [(0.02, 1.0), (0.055, 0.6), (0.42, 0.42), (0.47, 0.25), (0.80, 0.20)] {
+        hit(mut out, at, loud, [(62.0, 1.0, 0.09), (118.0, 0.9, 0.07), (233.0, 0.6, 0.05), (471.0, 0.42, 0.028), (1130.0, 0.25, 0.012), (2250.0, 0.12, 0.007)])
+        hiss(mut out, mut r, at, 1.3 * loud, 0.018, 200.0, 5000.0)
+    }
+    hum(mut out, [(120.0, 0.17), (240.0, 0.10), (360.0, 0.05), (600.0, 0.025)], |t| 0.42 + 0.58 * exp(-(t - 0.1).max(0.0) * 1.7), |t| (1.0 - t / 1.5).max(0.0))
+    for _ in 0..13 {
+        let at = 0.7 + r.float() * r.float() * 2.4
+        let high = 2300.0 + r.float() * 2600.0
+        hit(mut out, at, 0.025 + 0.05 * r.float(), [(high, 1.0, 0.020), (high * 1.53, 0.6, 0.013), (high * 2.31, 0.3, 0.008)])
+    }
+    try save(String("out"), out)
+
+    // ---- and on again: the starters tick, the tubes catch one by one, and all of them hum
+    var on = silence(4.0)
+    hit(mut on, 0.02, 0.8, [(62.0, 1.0, 0.08), (118.0, 0.9, 0.06), (233.0, 0.6, 0.045), (471.0, 0.4, 0.025), (1130.0, 0.2, 0.01)])
+    hiss(mut on, mut r, 0.02, 1.0, 0.015, 200.0, 5000.0)
+    for i in 0..26 {
+        let at = 0.25 + 2.3 * r.float()
+        let high = 2600.0 + r.float() * 2200.0
+        hit(mut on, at, 0.07 + 0.10 * r.float(), [(high, 1.0, 0.024), (high * 1.47, 0.7, 0.016), (high * 2.2, 0.4, 0.009), (310.0, 0.5, 0.012)])
+        if i % 3 == 0 {
+            hiss(mut on, mut r, at, 0.12, 0.05, 90.0, 900.0)
+        }
+    }
+    hum(mut on, [(120.0, 0.10), (240.0, 0.07), (360.0, 0.035), (480.0, 0.02)], |_t| 1.0, |t| ((t - 0.5) / 1.6).max(0.0).min(1.0) * ((4.0 - t) / 1.4).min(1.0))
+    try save(String("on"), on)
+
+    // ---- drops: a click where it lands and a bubble after it
+    for (i, (from, to, long)) in [(1040.0, 1720.0, 0.030), (760.0, 1290.0, 0.042), (1390.0, 2150.0, 0.022), (560.0, 930.0, 0.055)].enumerate() {
+        var w = silence(0.5)
+        hiss(mut w, mut r, 0.005, 0.35, 0.0016, 900.0, 7000.0)
+        bubble(mut w, 0.012, 1.0, from, to, long)
+        bubble(mut w, 0.030 + long, 0.22, from * 1.31, to * 1.25, long * 0.6)
+        try save("drip{i + 1}", w)
+    }
+
+    // ---- the water cooler
+    var glug = silence(2.4)
+    for (at, loud, from) in [(0.02, 1.0, 150.0), (0.31, 0.8, 171.0), (0.55, 0.62, 190.0), (0.74, 0.40, 214.0), (0.89, 0.22, 240.0)] {
+        bubble(mut glug, at, loud, from, from * 2.1, 0.085)
+        bubble(mut glug, at + 0.05, loud * 0.25, from * 2.7, from * 4.1, 0.04)
+        hiss(mut glug, mut r, at, 0.10 * loud, 0.07, 150.0, 900.0)
+    }
+    try save(String("glug"), glug)
+
+    // ---- a computer: its fan, and now and then its disk
+    var fan = silence(12.0)
+    var (fa, fb, fc) = (0.0, 0.0, 0.0)
+    for v in mut fan {
+        fa += 0.16 * (r.float() * 2.0 - 1.0 - fa)
+        fb += 0.16 * (fa - fb)
+        fc += 0.03 * (fb - fc)
+        v += fb - fc
+    }
+    hum(mut fan, [(187.0, 0.012), (374.0, 0.010), (1118.0, 0.0045)], |t| 1.0 + 0.002 * sin(t * 2.3), |_t| 1.0)
+    for start in [2.6, 6.9, 7.6] {
+        var at = start
+        for _ in 0..i32.saturate(4.0 + r.float() * 9.0) {
+            hit(mut fan, at, 0.05 + 0.05 * r.float(), [(410.0, 1.0, 0.006), (930.0, 0.8, 0.004), (1900.0, 0.4, 0.002)])
+            at += 0.028 + 0.06 * r.float() * r.float()
+        }
+    }
+    try save(String("fan"), fan)
+}

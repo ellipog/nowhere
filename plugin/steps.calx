@@ -1,0 +1,45 @@
+/// Someone who walks behind a player.
+module steps
+
+import calcite.{AbiError, Location, Player, RegionCtx}
+import calcite.attrs.{nbt}
+import sounds.{BEAT, chance, play}
+import std.math.{PI, cos, sin}
+
+/// Someone who walks up to a player from behind, and stops when they turn around.
+@nbt
+pub struct Steps {
+    /// How far behind they are. 0 is nobody.
+    pub gap: f64 = 0.0
+    /// Which way they are from the player.
+    pub turn: f64 = 0.0
+    /// Ticks to the next step.
+    pub wait: i32 = 0
+}
+
+impl Steps {
+    pub fn start(mut self, at: Location, how: f64) {
+        self.gap = 15.0
+        self.wait = 0
+        // behind, and up to 35 degrees to a side
+        self.turn = (f64(at.yaw) + 180.0 + 70.0 * (how - 0.5)) * PI / 180.0
+    }
+
+    pub fn walk(mut self, ctx: RegionCtx, p: Player, at: Location) ! AbiError {
+        if self.gap <= 0.0 {
+            return
+        }
+        self.wait -= BEAT
+        if self.wait > 0 {
+            return
+        }
+        self.wait = 10
+        self.gap -= 0.8
+        let yaw = f64(at.yaw) * PI / 180.0
+        if self.gap < 3.0 or cos(self.turn - yaw) > 0.5 {
+            self.gap = 0.0
+            return
+        }
+        try play(ctx, p, "step", at.x - sin(self.turn) * self.gap, at.y, at.z + cos(self.turn) * self.gap, 0.8, 0.86 + 0.08 * try chance(ctx))
+    }
+}
