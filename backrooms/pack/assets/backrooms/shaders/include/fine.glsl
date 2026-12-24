@@ -9,10 +9,18 @@ Look fine_look(sampler2D atlas, ivec2 corner, vec3 at, vec3 n, vec3 way, vec2 me
     vec2 gx = along * longer;
     vec2 gy = vec2(-along.y, along.x) * wide;
     wide = sqrt(wide * longer);
-    bool hotel = now.hotel > 0.5;
-    bool ward = now.area.w > 0.5;
-    bool tiled = now.area.z > 0.5;
-    bool cellar = now.cellar > 0.5;
+    vec3 right = abs(n.x) > 0.5 ? vec3(0.0, 0.0, -n.x) : vec3(n.z, 0.0, 0.0);
+    float u = dot(at, right);
+    float plane = floor((abs(n.x) > 0.5 ? at.x + n.x * 3.0 : at.z + 31.0 + n.z * 3.0) + 0.5);
+    float when = 0.5;
+    if (n.y > -0.5) {
+        when = torn(atlas, corner, at, n.y > 0.5, u, plane, 0.30 + 0.4 * hash(vec2(floor(u), plane) + 77.0), now.other);
+    }
+    float past = now.other - when;
+    bool hotel = now.hotel > when;
+    bool ward = now.area.w > when;
+    bool tiled = now.area.z > when;
+    bool cellar = now.cellar > when;
     float left = smoothstep(0.46, 0.70, stain(atlas, corner, at.xz / 60.0 + vec2(0.37, 0.11)).r);
     Look look;
     if (n.y < -0.5) {
@@ -37,11 +45,12 @@ Look fine_look(sampler2D atlas, ivec2 corner, vec3 at, vec3 n, vec3 way, vec2 me
         else if (tiled) look = flooded(atlas, corner, at.xz, me, wide, left, n, now);
         else if (cellar) look = poured(atlas, corner, at.xz, me, gx, gy, 1.0, now.cellar, now.time, left);
         else look = carpeted(atlas, corner, at.xz, me, gx, gy, vec2(0.0), left, now, shine);
+        if (now.other > 0.0) {
+            // the carpet's cut edge, and the shade of it
+            look.color = past > 0.0 ? look.color * (1.0 - 0.65 * exp(-past * 22.0)) : mostly(look.color, vec3(0.50, 0.42, 0.30), smoothstep(-0.045, -0.008, past) * 0.8);
+        }
         return look;
     }
-    vec3 right = abs(n.x) > 0.5 ? vec3(0.0, 0.0, -n.x) : vec3(n.z, 0.0, 0.0);
-    float u = dot(at, right);
-    float plane = floor((abs(n.x) > 0.5 ? at.x + n.x * 3.0 : at.z + 31.0 + n.z * 3.0) + 0.5);
     float row = floor(at.y * 8.0);
     if (hotel) look = papered_red(atlas, corner, u, at.y, gx, gy, plane, left, n, right);
     else if (ward) look = painted(atlas, corner, u, at.y, gx, gy, plane, left, n, right);
@@ -53,6 +62,11 @@ Look fine_look(sampler2D atlas, ivec2 corner, vec3 at, vec3 n, vec3 way, vec2 me
             // the skirting
             look.color = mostly(vec3(0.40, 0.33, 0.19), vec3(0.45, 0.38, 0.27), now.area.y);
         }
+    }
+    if (now.other > 0.0) {
+        // glue that stayed on it, and the back of the paper where it tore
+        look.color = past > 0.0 ? mostly(look.color, vec3(0.80, 0.70, 0.46), exp(-past * 7.0) * 0.8) : mix(look.color, vec3(0.62, 0.57, 0.42), smoothstep(-0.030 - wide, -0.012, past));
+        look.gloss *= past > 0.0 ? 1.0 - exp(-past * 14.0) : 1.0;
     }
     return look;
 }

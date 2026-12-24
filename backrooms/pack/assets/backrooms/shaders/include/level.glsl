@@ -143,12 +143,8 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     // far beyond that edge it is, and under 0 on this side of it
     float other = now.other;
     float when = under ? 0.45 + 0.1 * hash(vec2(lamp_of(cell)) + 77.0) : 0.30 + 0.4 * hash(vec2(strip, plane) + 77.0);
-    if (other > 0.0 && other < 1.0 && (over || part == ivec2(0, 0))) {
-        vec2 at = over ? p.xz : vec2(u + plane * 3.7, p.y * 0.6);
-        vec3 rag = stain(atlas, corner, at / 5.0);
-        vec3 shred = stain(atlas, corner, at / 0.8);
-        when = over ? 0.5 + 0.75 * (rag.g - 0.5) + 0.05 * (shred.g - 0.5) : mix(0.5, when, 0.6) + 0.8 * (rag.r - 0.5) + 0.35 * (rag.b - 0.5) + 0.06 * (shred.g - 0.5);
-        when = clamp(when, 0.04, 0.96);
+    if (over || part == ivec2(0, 0)) {
+        when = torn(atlas, corner, p, over, u, plane, when, other);
     }
     float past = other - when;
     bool tiled = now.area.z > when;
