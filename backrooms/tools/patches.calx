@@ -6,6 +6,10 @@ import std.fs.{is_file}
 import std.image.{Image, Kind}
 import std.math.{pow}
 
+/// The texture's size.
+pub const WIDE: usize = 3072
+pub const TALL: usize = 3584
+
 type Rect = (f64, f64, f64, f64)
 
 /// A photograph's file, and a part of it: left, top, right and bottom in its own pixels. All of it if that's empty.
@@ -36,7 +40,7 @@ const DIR: str = "source/furniture"
 /// shines. level.glsl has the same numbers.
 pub const LIT: (i32, i32, i32, i32) = (2464, 2264, 608, 424)
 pub const SHINY: (i32, i32, i32, i32) = (2464, 2000, 608, 264)
-pub const PLAIN: [(i32, i32, i32, i32); 3] = [(0, 2432, 2048, 256), (0, 2688, 2560, 896), (2560, 2688, 512, 640)]
+pub const PLAIN: [(i32, i32, i32, i32); 3] = [(0, 2432, 2048, 256), (0, 2688, 2560, 896), (2560, 2688, 512, 424)]
 
 /// Name, width, height, file and crop.
 type Row = (str, i32, i32, str, Rect)

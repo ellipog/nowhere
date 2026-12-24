@@ -8,13 +8,13 @@ import std.env.{args}
 import std.fs.{make_dir_all, read_text, write, write_text}
 import std.image.{Image, Kind}
 
-import art.{Atlas, SCREENS, TALL, WIDE, WRITTEN, WRITTEN_DOWN, atlas, places_of}
+import art.{Atlas, SCREENS, WRITTEN, WRITTEN_DOWN, atlas, places_of}
 import bake.{bake}
 import place.{enter}
 import furnish.{Furniture, furnish}
 import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
-import patches.{patches}
+import patches.{TALL, WIDE, patches}
 import pieces.{ACROSS, DOWN, SIDE}
 import programs.{AMBER, CAMERA, COLOR, DEFRAG, EYE, GREEN, HALL, HEART, LOGO, MAP, PAPER, PONG, Program, STARS, WHITE, programs}
 import sheet.{LAYERS, WITH_CHAIR, WITH_HOLE, lay}
@@ -149,7 +149,7 @@ fn main() ! Error {
         for _ in old.pixels.len()..WIDE * TALL * 4 {
             old.pixels.push(255)
         }
-        try old.furnish(sets)
+        try old.furnish(l, sets)
         old
     } else {
         try atlas(l, sets, bake(l, 5), try Image.open("{SCAN}_Color.png"), try Image.open("{SCAN}_Displacement.png"))

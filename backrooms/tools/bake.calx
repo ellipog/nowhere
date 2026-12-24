@@ -176,6 +176,36 @@ fn direct(l: Level, s: Spot, r: mut Random) -> Light {
     return out
 }
 
+/// The lamps that light the floor of a block the most: how far off each is, and how much of the light it gives there. None is
+/// more than 7 blocks away.
+pub fn lamps_of(l: Level, x: i32, z: i32) -> List<(i32, i32)> {
+    var all: List<(f64, i32, i32)> = []
+    if l.cell(x, z) == WALL {
+        return []
+    }
+    for dz in -7..8 {
+        for dx in -7..8 {
+            let kind = l.lamp(x + dx, z + dz)
+            if kind != LIT and kind != FLICKER {
+                continue
+            }
+            var seen_ = 0.0
+            for (ox, oz) in [(0.5, 0.5), (0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)] {
+                seen_ += if clear(l, f64(x) + ox, 0.02, f64(z) + oz, f64(x + dx) + 0.25, f64(HIGH) - UP, f64(z + dz) + 0.5) { 0.2 } else { 0.0 }
+            }
+            let (px, pz) = (f64(dx) - 0.25, f64(dz))
+            let d2 = px * px + pz * pz + 9.0
+            let much = seen_ * 9.0 / (d2 * d2)
+            if much > 0.0002 and seen_ > 0.3 {
+                all.push((much, dx, dz))
+            }
+        }
+    }
+    all.sort_by(|a, b| b.0.total_cmp(a.0))
+    all.truncate(4)
+    return all.map(|a| (a.1, a.2))
+}
+
 fn flat(map: List<Light>, x: f64, z: f64) -> Light {
     let (wide, deep) = (W * PER, D * PER)
     let i = int(x * f64(PER)).floor_mod(wide)

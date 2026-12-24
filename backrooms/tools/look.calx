@@ -8,11 +8,10 @@
 import std.env.{args}
 import std.image.{Image, Kind}
 import std.math.{PI, cos, sin, tan}
-import art.{TALL, WIDE}
 import gl.{Gl}
 import level.{filled}
 import parts.{Cell, Thing}
-import patches.{LIT, ROUND, develop, patches}
+import patches.{LIT, ROUND, TALL, WIDE, develop, patches}
 import picks.{pick, seed_at}
 import place.{enter}
 import things.{things}

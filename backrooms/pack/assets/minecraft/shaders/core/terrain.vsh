@@ -37,7 +37,7 @@ layout(location = 7) out float level_lit;
 layout(location = 8) out vec4 level_area;
 // How far the lamps are out, and how much of where the camera is has dead ones
 layout(location = 9) flat out vec2 level_dark;
-layout(location = 10) flat out int level_set;
+layout(location = 10) flat out int level_sets;
 
 // Stains and such repeat after this many blocks, a whole number of pieces and of sections. The carpet is at GROUND.
 const int REPEAT = 240;
@@ -91,7 +91,7 @@ void main() {
 
     ivec3 block = ChunkPosition + ivec3(byte_of(face.x, 0), byte_of(face.x, 1), byte_of(face.x, 2)) / 15;
     level_area = area_at(block.xz, place.xz + vec2(ChunkPosition.xz - block.xz));
-    level_set = set_at(block.xz);
+    level_sets = sets_around(block.xz);
 #ifdef OIT_ALPHA_ONLY
     level_dark = vec2(0.0);
 #else

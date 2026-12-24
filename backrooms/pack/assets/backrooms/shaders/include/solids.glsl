@@ -1,0 +1,154 @@
+// The furniture as boxes, and the shade it makes. tools/solids.calx works out the boxes, up to 15 for what stands in a block.
+
+// What stands in each block, with each set of furniture beside the other, the boxes, and the lamps that light each block.
+const ivec2 THINGS_AT = ivec2(2560, 3112);
+const ivec2 BOXES_AT = ivec2(2944, 3112);
+const ivec2 LAMPS_AT = ivec2(2864, 1776);
+// Which of the blocks around each have anything near enough, with each set below the other.
+const ivec2 AROUND_AT = ivec2(2856, 0);
+// How far shade goes, in blocks, from what's tall.
+const float REACH = 1.6;
+// How bright a lamp is, next to the light in the texture, and how big: half its width and half its length.
+const float LAMP_POWER = 4.79;
+const vec2 LAMP_SIZE = vec2(0.21, 0.46);
+
+ivec3 whole_texel(sampler2D atlas, ivec2 at) {
+    return ivec3(texelFetch(atlas, at, 0).rgb * 255.0 + 0.5);
+}
+
+// What stands in a block of the sheet that is at `world` in the level: its first box, how many it has, and how high they go,
+// in steps of 0.6 blocks after the first.
+ivec3 thing_at(sampler2D atlas, ivec2 corner, ivec2 cell, int set, ivec2 world) {
+    ivec2 c = (cell + SHEET * 4) % SHEET;
+    ivec3 t = whole_texel(atlas, corner + THINGS_AT + ivec2(c.x + set * SHEET.x, c.y));
+    int count = t.b & 15;
+    int when = t.b >> 4 & 3;
+    if (when == 1 && !chair_at(world) || when == 2 && !hole_at(world)) {
+        count = 0;
+    }
+    return ivec3(t.r + t.g * 256, count, t.b >> 6);
+}
+
+// A box, from the corner of its block.
+void box_of(sampler2D atlas, ivec2 corner, int n, out vec3 low, out vec3 high) {
+    const vec3 PART = vec3(1.0 / 127.5, 1.0 / 85.0, 1.0 / 127.5);
+    const vec3 LESS = vec3(0.5, 0.0, 0.5);
+    low = vec3(whole_texel(atlas, corner + BOXES_AT + ivec2(n * 3 % 128, n * 3 / 128))) * PART - LESS;
+    high = vec3(whole_texel(atlas, corner + BOXES_AT + ivec2((n * 3 + 1) % 128, (n * 3 + 1) / 128))) * PART - LESS;
+}
+
+vec3 color_of(sampler2D atlas, ivec2 corner, int n) {
+    return to_linear(vec3(whole_texel(atlas, corner + BOXES_AT + ivec2((n * 3 + 2) % 128, (n * 3 + 2) / 128))) / 255.0);
+}
+
+// How much of four lamps a box hides, from 0 to 1. The box is as seen from the place that's lit, and so are the lamps: how far
+// east and south each is, and how far up they all are.
+vec4 hides(vec3 low, vec3 high, vec4 east, vec4 south, float up) {
+    // where on the way to each lamp the box is the most in it
+    vec4 ax = low.x / east;
+    vec4 bx = high.x / east;
+    vec4 az = low.z / south;
+    vec4 bz = high.z / south;
+    vec4 t = clamp(0.5 * (max(min(ax, bx), min(az, bz)) + min(max(ax, bx), max(az, bz))), max(low.y, 0.0) / up, min(high.y / up, 1.0));
+    vec4 x = east * t;
+    vec4 z = south * t;
+    vec4 wide = LAMP_SIZE.x * t + 0.012;
+    vec4 deep = LAMP_SIZE.y * t + 0.012;
+    return clamp((min(x + wide, high.x) - max(x - wide, low.x)) / (2.0 * wide), 0.0, 1.0) * clamp((min(z + deep, high.z) - max(z - deep, low.z)) / (2.0 * deep), 0.0, 1.0);
+}
+
+// How much of all that's in front of a place a box hides. Everything is turned so `y` goes away from the surface.
+float covers(vec3 low, vec3 high) {
+    vec2 wide = max(vec2(low.y, high.y), 0.03) * 1.15;
+    vec2 x = clamp((min(wide, high.x) - max(-wide, low.x)) / (2.0 * wide), 0.0, 1.0);
+    vec2 z = clamp((min(wide, high.z) - max(-wide, low.z)) / (2.0 * wide), 0.0, 1.0);
+    return max(x.x * z.x, x.y * z.y);
+}
+
+// How much of its light a place keeps, with the furniture around it. `p` is from `base`, `n` is the way its surface faces, and
+// `lit` is how bright it is with nothing there. What it's part of itself doesn't count for furniture: that's what `own` is for.
+float shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell, int sets, float lit, bool own, Now now) {
+    ivec2 to = to_sheet(base + cell) + base;
+    int set = set_of(sets, base + cell);
+    ivec2 on_sheet = (cell + to + SHEET * 4) % SHEET;
+    ivec3 bits = whole_texel(atlas, corner + AROUND_AT + ivec2(on_sheet.x, on_sheet.y + set * SHEET.y));
+    int around = bits.r | bits.g << 8 | bits.b << 16;
+    ivec3 here = thing_at(atlas, corner, cell + to, set, base + cell);
+    if (around == 0 && here.y == 0) {
+        return 1.0;
+    }
+    // the four lamps that give it the most, and how much that is
+    ivec3 more = whole_texel(atlas, corner + LAMPS_AT + ivec2(on_sheet.x * 2 + 1, on_sheet.y));
+    ivec4 four = ivec4(whole_texel(atlas, corner + LAMPS_AT + ivec2(on_sheet.x * 2, on_sheet.y)), more.r);
+    ivec4 off_x = (four >> 4) - 8;
+    ivec4 off_z = (four & 15) - 8;
+    vec4 east = vec4(off_x + cell.x) + 0.25 - p.x;
+    vec4 south = vec4(off_z + cell.y) + 0.5 - p.z;
+    east += mix(vec4(0.0), vec4(0.002), lessThan(abs(east), vec4(0.001)));
+    south += mix(vec4(0.0), vec4(0.002), lessThan(abs(south), vec4(0.001)));
+    float up = TOP + 0.02 - p.y;
+    vec4 far = east * east + south * south + up * up;
+    vec4 gives = max(east * n.x + south * n.z + up * n.y, 0.0) * up / (far * far + 0.05) * LAMP_POWER;
+    gives *= mix(vec4(now.on.x), vec4(now.on.y), notEqual(more.g & ivec4(1, 2, 4, 8), ivec4(0))) * vec4(greaterThan(four, ivec4(0)));
+    vec4 stays = vec4(1.0);
+    float open = 1.0;
+    ivec2 piece = (base + cell + SIDE * 2000000) / SIDE;
+    // a column or a row of blocks two away is too far for most of this one
+    vec2 inside = p.xz - vec2(cell);
+    around &= (inside.x > REACH - 1.0 ? ~0x84421 : ~0) & (inside.x < 2.0 - REACH ? ~0x842210 : ~0) & (inside.y > REACH - 1.0 ? ~0x1F : ~0) & (inside.y < 2.0 - REACH ? ~0xF80000 : ~0);
+    around |= 1 << 24;
+    while (around != 0) {
+        // the number of the lowest bit, from how a float has it
+        int k = (floatBitsToInt(float(around & -around)) >> 23) - 127;
+        around &= around - 1;
+        ivec3 thing = here;
+        ivec2 there = cell;
+        if (k < 24) {
+            k += k < 12 ? 0 : 1;
+            there += ivec2(k % 5, k / 5) - 2;
+            if ((base + there + SIDE * 2000000) / SIDE == piece) {
+                thing = thing_at(atlas, corner, there + to, set, base + there);
+            } else {
+                thing = thing_at(atlas, corner, base + there + to_sheet(base + there), set_of(sets, base + there), base + there);
+            }
+        }
+        if (p.y > 0.9 + 0.6 * float(thing.z) && thing.z < 3) {
+            continue;
+        }
+        for (int b = 0; b < thing.y; b++) {
+            vec3 low;
+            vec3 high;
+            box_of(atlas, corner, thing.x + b, low, high);
+            vec3 from = vec3(float(there.x) - p.x, -p.y, float(there.y) - p.z);
+            low += from;
+            high += from;
+            vec3 out_ = max(max(low, -high), 0.0);
+            float near = max(out_.x, out_.z);
+            float reach = min(REACH, 0.35 + (high.y + p.y) * 0.6);
+            if (near > reach || own && dot(out_, out_) < 0.0004) {
+                continue;
+            }
+            // turned so that up is away from the surface
+            vec3 l = abs(n.y) > 0.5 ? low : abs(n.x) > 0.5 ? low.yxz : low.xzy;
+            vec3 h = abs(n.y) > 0.5 ? high : abs(n.x) > 0.5 ? high.yxz : high.xzy;
+            if (n.x + n.y + n.z < 0.0) {
+                l.y = -h.y;
+                h.y = -(abs(n.y) > 0.5 ? low.y : abs(n.x) > 0.5 ? low.x : low.z);
+            }
+            // what lies flat isn't as whole as its box
+            float counts = smoothstep(reach, reach * 0.6, near) * mix(0.35, 1.0, smoothstep(0.08, 0.22, h.y));
+            if (high.y > 0.0) {
+                stays *= 1.0 - counts * hides(low, high, east, south, up);
+            }
+            if (h.y > 0.0) {
+                open *= 1.0 - 0.92 * counts * covers(l, h);
+            }
+        }
+    }
+    float all = dot(gives, vec4(1.0));
+    // the light has been through a curve that makes more of its shade
+    float before = pow(max(lit, 0.001) * 0.807, 0.704);
+    float straight = min(all, 0.80 * before);
+    float after = (all > 0.0 ? straight * dot(gives, stays) / all : 0.0) + (before - straight) * mix(1.0, open, 0.9);
+    return mix(0.08, 1.0, pow(clamp(after / before, 0.0, 1.0), 2.3));
+}

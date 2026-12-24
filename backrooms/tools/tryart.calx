@@ -1,5 +1,6 @@
 import std.image.{Image, Kind}
-import art.{TALL, WIDE, atlas}
+import art.{atlas}
+import patches.{TALL, WIDE}
 import bake.{bake}
 import furnish.{furnish}
 import level.{make}

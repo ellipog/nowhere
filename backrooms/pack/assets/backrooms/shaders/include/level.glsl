@@ -3,6 +3,7 @@
 #include <backrooms:pieces.glsl>
 #include <backrooms:lamps.glsl>
 #include <backrooms:light.glsl>
+#include <backrooms:solids.glsl>
 #include <backrooms:rays.glsl>
 #include <backrooms:stuff.glsl>
 #include <backrooms:places.glsl>
@@ -20,10 +21,10 @@ const float MORE_THINGS = 2688.0;
 // A lit lamp is the only thing whose red is all the way up, which is how the camcorder knows it.
 
 // `p` is the place, from the block `base` on the carpet; `eye` the same place from the camera. `lit` is how much light a corner
-// of furniture gets, and `set` which furniture stands around here. `px` and `py` are how `eye` changes a pixel over and a pixel
+// of furniture gets, and `sets` which furniture stands around here. `px` and `py` are how `eye` changes a pixel over and a pixel
 // up, `tx` and `ty` how `texcoord` does. They have to be taken before anything branches, or they're nonsense along the edges
 // of blocks.
-vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base, vec3 eye, float lit, int set, vec3 px, vec3 py, vec2 tx, vec2 ty, Now now) {
+vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base, vec3 eye, float lit, int sets, vec3 px, vec3 py, vec2 tx, vec2 ty, Now now) {
     vec3 lamp_color = vec3(0.0);
     float glows = 0.0;
 
@@ -53,6 +54,8 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     bool over = n.y > 0.5;
     vec2 lean = vec2(0.0);
     float corner_dark = 1.0;
+    // the furniture takes its shade with it where it gets too small to see
+    float shade = smoothstep(26.0, 18.0, dist);
     if (furniture) {
         light = furniture_light(atlas, corner, on, p, facing, lit, now);
     } else if (under || over) {
@@ -97,6 +100,13 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         if (is_wall(atlas, corner, spot - go)) near = min(near, along);
         corner_dark = (1.0 - 0.30 * exp(-near * 13.0)) * (1.0 - 0.30 * exp(-down * 16.0));
         corner_dark *= (1.0 - 0.18 * exp(-near * 4.0)) * (1.0 - 0.18 * exp(-down * 3.6)) * (1.0 - 0.24 * exp(-max(p.y, 0.0) * 3.4));
+    }
+
+    if (shade > 0.0 && p.y < TOP - 0.01) {
+        // what's a thing itself has some shade of its own already
+        bool own = furniture || part == ivec2(0, 1);
+        float keeps = shaded(atlas, corner, own ? p + facing * 0.03 : p, own ? facing : n, base, cell, sets, light.r, own, now);
+        light *= mix(1.0, keeps, shade * (own ? 0.7 : 1.0));
     }
 
     // some rooms have been left longer than others
@@ -187,26 +197,9 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                 look.rough = 0.002;
             }
         }
-        // under the furniture
-        int here = 0;
-        if (set > 0) {
-            here = plan(atlas, corner, spot, set).b;
-            float dark = 0.0;
-            for (int k = -1; k <= 1; k++) {
-                for (int i = -1; i <= 1; i++) {
-                    dark = max(dark, shade_of(plan(atlas, corner, spot + ivec2(i, k), set).b, inside - vec2(float(i), float(k))));
-                }
-            }
-            corner_dark *= 1.0 - dark;
-        }
-        // under a chair, and under what fell
-        int thing = plan(atlas, corner, spot, 0).b;
+        // what came down is still in the carpet
         float middle = length(inside - 0.5);
-        if ((thing & 64) != 0 && here == 0 && chair_at(base + cell)) {
-            corner_dark *= 1.0 - 0.60 * smoothstep(0.52, 0.14, middle);
-        }
-        if ((thing & 128) != 0 && hole_at(base + cell)) {
-            corner_dark *= 1.0 - 0.45 * smoothstep(0.52, 0.30, middle);
+        if ((plan(atlas, corner, spot, 0).b & 128) != 0 && hole_at(base + cell)) {
             look.color = mix(look.color, vec3(0.50, 0.46, 0.35), 0.35 * smoothstep(0.50, 0.95, mid.b * 0.4 + (0.70 - middle) * 0.9));
         }
     } else if (furniture) {

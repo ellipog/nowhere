@@ -1,7 +1,7 @@
 /// The parts block models are made of. A block is 16 along each side.
 module shapes
 
-import art.{TALL, WIDE}
+import patches.{TALL, WIDE}
 
 /// A model counts a texture as 16 wide and 16 tall.
 pub const ACROSS_UV: f64 = f64.nearest(WIDE) / 16.0

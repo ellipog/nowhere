@@ -10,16 +10,16 @@
 import std.image.{Image}
 import std.math.{PI, cos, pow, sin}
 import std.random.{Random}
-import bake.{Baked, Light, PER, Rgb, TILE_H, TILE_W, middle, slot_at}
+import bake.{Baked, Light, PER, Rgb, TILE_H, TILE_W, lamps_of, middle, slot_at}
 import furnish.{Furniture}
 import level.{D, FLICKER, HEAD, LIT, Level, NO_LAMP, OFF, W, filled}
 import glyphs.{COUNT, is_lit}
 import noise.{clamp, clouds, hash, int, mix, smooth}
-import patches.{LIT as LIT_PART, PLAIN, ROUND, SHINY as SHINY_PART, develop, patches}
+import patches.{LIT as LIT_PART, PLAIN, ROUND, SHINY as SHINY_PART, TALL, WIDE, develop, patches}
+import pieces.{SIDE}
 import programs.{Program, programs}
+import solids.{Solid, things}
 
-pub const WIDE: usize = 3072
-pub const TALL: usize = 3584
 pub const PART: i32 = 512
 pub const PAD: i32 = 16
 pub const ACROSS: i32 = 480
@@ -27,6 +27,14 @@ pub const ACROSS: i32 = 480
 const FLOOR: (i32, i32) = (2064, 16)
 const CEILING: (i32, i32) = (2064, 1776)
 const PLAN: (i32, i32) = (2480, 1776)
+/// The lamps that light each block, beside the plan.
+const LAMPS: (i32, i32) = (2864, 1776)
+/// What stands in each block, first without furniture and then with each set of it, and the boxes that's made of.
+const THINGS: (i32, i32) = (2560, 3112)
+const AROUND: (i32, i32) = (2856, 0)
+/// How far shade goes, in blocks. solids.glsl has the same.
+const REACH: f64 = 1.6
+const BOXES: (i32, i32) = (2944, 3112)
 const WALLS: i32 = 1024
 /// What the computers show: their letters, then what's there when, then all that's written.
 pub const SCREENS: (i32, i32) = (2560, 3328)
@@ -441,8 +449,79 @@ impl Atlas {
         }
     }
 
-    /// The pictures of the furniture, and in the plan the shade each set of it casts.
-    pub fn furnish(mut self, sets: List<Furniture>) ! Error {
+    /// The furniture as boxes, and the lamps, which the shader casts shadows with.
+    fn solids(mut self, l: Level, sets: List<Furniture>) ! Error {
+        let px = self.pixels.copy()
+        let all = try things(l, sets, |u, v| {
+            let at = (usize.wrap(i32.saturate(v * f64.nearest(TALL)).max(0)).min(TALL - 1) * WIDE + usize.wrap(i32.saturate(u * f64.nearest(WIDE)).max(0)).min(WIDE - 1)) * 4
+            [f64(px[at]), f64(px[at + 1]), f64(px[at + 2])]
+        })
+        for (i, s) in all.solids.enumerate() {
+            for (k, v) in [[side_byte(s.low[0]), up_byte(s.low[1]), side_byte(s.low[2])], [side_byte(s.high[0]), up_byte(s.high[1]), side_byte(s.high[2])], s.color].enumerate() {
+                let at = i32.wrap(u32.wrap(i * 3 + k))
+                assert(at < 128 * D)
+                self.raw(BOXES.0 + at % 128, BOXES.1 + at / 128, v[0], v[1], v[2])
+            }
+        }
+        // where in a piece there's something in any of them, for each of the ways it can be from a block
+        var ever = [false; 14400]
+        for (i, c) in all.cells.enumerate() {
+            let at = i32.wrap(u32.wrap(i))
+            for n in 0..25 {
+                if matters(all.solids, c, n) {
+                    ever[usize.wrap(((at / W % SIDE) * SIDE + at % W % SIDE) * 25 + n)] = true
+                }
+            }
+        }
+        var bits_set = 0
+        for set in 0..i32.wrap(u32.wrap(sets.len())) + 1 {
+            for z in 0..D {
+                for x in 0..W {
+                    let (first, count, when) = all.cells[usize.wrap((set * D + z) * W + x)]
+                    var tall = 0.0
+                    for b in first..first + count {
+                        tall = tall.max(all.solids[usize.wrap(b)].high[1])
+                    }
+                    let class = if tall <= 0.6 { 0 } else if tall <= 1.2 { 1 } else if tall <= 1.8 { 2 } else { 3 }
+                    self.raw(THINGS.0 + set * W + x, THINGS.1 + z, u8.wrap(first), u8.wrap(first >> 8), u8.wrap(count + i32(when) * 16 + class * 64))
+                    // which of the 24 blocks around it have anything, where the next piece can be any of them
+                    var bits = 0
+                    for n in 0..25 {
+                        let (i, k) = (n % 5 - 2, n / 5 - 2)
+                        let any = if (x + i).floor_div(SIDE) != x / SIDE or (z + k).floor_div(SIDE) != z / SIDE {
+                            ever[usize.wrap(((z + k + SIDE) % SIDE * SIDE + (x + i + SIDE) % SIDE) * 25 + n)]
+                        } else {
+                            matters(all.solids, all.cells[usize.wrap((set * D + z + k) * W + x + i)], n)
+                        }
+                        if any and n != 12 {
+                            bits |= 1 << (if n < 12 { n } else { n - 1 })
+                        }
+                    }
+                    self.raw(AROUND.0 + x, AROUND.1 + set * D + z, u8.wrap(bits), u8.wrap(bits >> 8), u8.wrap(bits >> 16))
+                    bits_set += u32.wrap(bits).count_ones()
+                }
+            }
+        }
+        println("{f64(bits_set) / f64.nearest(all.cells.len()):.1} of the 24 blocks around one have something")
+        for z in 0..D {
+            for x in 0..W {
+                let near = lamps_of(l, x, z)
+                // four of them, and then which are bad
+                var six = [0u8; 6]
+                for (k, (dx, dz)) in near.enumerate() {
+                    six[k] = u8.wrap((dx + 8) * 16 + dz + 8)
+                    if l.lamp(x + dx, z + dz) == FLICKER {
+                        six[4] |= [1u8, 2, 4, 8][k]
+                    }
+                }
+                self.raw(LAMPS.0 + x * 2, LAMPS.1 + z, six[0], six[1], six[2])
+                self.raw(LAMPS.0 + x * 2 + 1, LAMPS.1 + z, six[3], six[4], six[5])
+            }
+        }
+    }
+
+    /// The pictures of the furniture, and where it is.
+    pub fn furnish(mut self, l: Level, sets: List<Furniture>) ! Error {
         for (x, y, w, h) in [LIT_PART, SHINY_PART, PLAIN[0], PLAIN[1], PLAIN[2]] {
             for k in 0..w * h {
                 self.raw(x + k % w, y + k / w, 0, 0, 0)
@@ -456,15 +535,32 @@ impl Atlas {
                 self.put(p.x - ROUND + at % wide, p.y - ROUND + at / wide, c, 0.5)
             }
         }
-        for (n, set) in sets.enumerate() {
-            for z in 0..D {
-                for x in 0..W {
-                    let at = usize.wrap(PLAN.1 + z) * WIDE * 4 + (usize.wrap(PLAN.0 + x * 4) + n + 1) * 4
-                    self.pixels[at + 2] = set.shades[usize.wrap(z * W + x)]
-                }
-            }
+        try self.solids(l, sets)
+    }
+}
+
+/// Whether what stands in a block can shade one that it's `n` from: 5 across, with that one in the middle. What's low has to
+/// be nearer than what's tall.
+fn matters(all: List<Solid>, c: (i32, i32, u8), n: i32) -> bool {
+    let (i, k) = (f64(n % 5 - 2), f64(n / 5 - 2))
+    for b in c.0..c.0 + c.1 {
+        let s = all[usize.wrap(b)]
+        let x = (i + s.low[0] - 1.0).max(-i - s.high[0]).max(0.0)
+        let z = (k + s.low[2] - 1.0).max(-k - s.high[2]).max(0.0)
+        if x.max(z) < REACH.min(0.35 + s.high[1] * 0.6) {
+            return true
         }
     }
+    return false
+}
+
+/// A place in a block as a byte, from half a block before it to half a block after, and how high.
+fn side_byte(v: f64) -> u8 {
+    return u8.wrap(i32.saturate((v + 0.5) * 127.5 + 0.5).max(0).min(255))
+}
+
+fn up_byte(v: f64) -> u8 {
+    return u8.wrap(i32.saturate(v * 85.0 + 0.5).max(0).min(255))
 }
 
 /// The first row of what each program writes, and the first of when.
@@ -512,6 +608,7 @@ pub fn atlas(l: Level, sets: List<Furniture>, b: Baked, scan: Image, depth: Imag
         }
     }
     let mid = middle(b)
+    println("the middle of the light is {mid}")
     let (wide, deep) = (W * PER, D * PER)
     for k in -PAD..deep + PAD {
         for i in -PAD..wide + PAD {
@@ -564,7 +661,7 @@ pub fn atlas(l: Level, sets: List<Furniture>, b: Baked, scan: Image, depth: Imag
             }
         }
     }
-    try out.furnish(sets)
+    try out.furnish(l, sets)
     // Four pixels the shader knows the texture by
     out.raw(0, 0, 11, 87, 199)
     out.raw(1, 0, 203, 5, 61)

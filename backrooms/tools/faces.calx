@@ -1,0 +1,229 @@
+/// From the name of one of the plugin's blocks to the sides of its model, as the plugin and then the game would find them.
+module faces
+
+import std.fs.{read_text}
+import std.json
+import std.json.{Json}
+import std.math.{PI, cos, sin}
+import std.nbt.{Tag, parse_snbt}
+import models.{blocks}
+
+pub type V = (f64, f64, f64)
+
+/// One side of a model: its corners, where each is in the texture, as a part of all of it, and the side of its block that hides it.
+pub struct Side {
+    pub at: [V; 4]
+    pub uv: [(f64, f64); 4]
+    pub hidden: V?
+}
+
+/// One of a state's properties, or nothing.
+pub fn has(props: LinkedMap<String, String>, name: String) -> String {
+    return if let v = props.find(name) { v.copy() } else { String() }
+}
+
+/// `a[b=c,d=e]` as its name and its properties.
+pub fn split(state: String) -> (String, LinkedMap<String, String>) {
+    var props = LinkedMap<String, String>()
+    let (name, rest) = state.split_once("[") else return (state.copy(), props)
+    for pair in rest[..rest.len() - 1].split(",") {
+        if let (k, v) = pair.split_once("=") {
+            props.insert(k, v)
+        }
+    }
+    return (name, props)
+}
+
+/// The game's own block state a client is shown for one of the plugin's.
+pub fn shown(state: String) -> String ! Error {
+    let (name, props) = split(state)
+    let (_, short) = name.split_once(":") else fail "{name} has no namespace"
+    for (block, definition) in blocks() {
+        if block != short {
+            continue
+        }
+        let d = try parse_snbt(definition)
+        for one in 0usize..(d.get("states") ?? Tag.End).len() {
+            let s = (d.get("states") ?? Tag.End).at(one) ?? Tag.End
+            let when = s.get("when") ?? Tag.End
+            var right = true
+            for k in when.keys() {
+                right = right and ((when.get(k) ?? Tag.End).as_str() ?? "") == has(props, k)
+            }
+            if right {
+                return (s.get("shown") ?? Tag.End).as_str() ?? ""
+            }
+        }
+        if let all = (d.get("shown") ?? Tag.End).as_str() {
+            return all
+        }
+        // it keeps its template's properties
+        let template = (d.get("template") ?? Tag.End).as_str() ?? ""
+        let default = d.get("default") ?? Tag.End
+        var pairs: List<String> = []
+        for k in default.keys() {
+            let v = (default.get(k) ?? Tag.End).as_str() ?? ""
+            pairs.push("{k}={if let given = props.find(k) { given.copy() } else { v }}")
+        }
+        return "{template}[{pairs.join(",")}]"
+    }
+    fail "the plugin has no block {name}"
+}
+
+/// Whether a block state has these properties, as a blockstates file asks for them.
+fn fits(when: Json, props: LinkedMap<String, String>) -> bool {
+    if let any = when.get("OR") {
+        for i in 0usize..any.len() {
+            if fits(any.at(i) ?? Json.Null, props) {
+                return true
+            }
+        }
+        return false
+    }
+    if let all = when.get("AND") {
+        for i in 0usize..all.len() {
+            if not fits(all.at(i) ?? Json.Null, props) {
+                return false
+            }
+        }
+        return true
+    }
+    for k in when.keys() {
+        let want = (when.get(k) ?? Json.Null).as_str() ?? ""
+        if not want.split("|").contains(has(props, k)) {
+            return false
+        }
+    }
+    return true
+}
+
+/// The models a block state has in the pack, each as the file says it: those to choose from, for each of its parts. And
+/// whether the file is one with parts.
+pub fn applied(state: String) -> (List<List<Json>>, bool) ! Error {
+    let (name, props) = split(state)
+    let (_, short) = name.split_once(":") else fail "{name} has no namespace"
+    let file = "pack/assets/minecraft/blockstates/{short}.json"
+    let states = try json.parse((try read_text(file.copy())) ?? "")
+    var out: List<List<Json>> = []
+    var parted = false
+    let choices = |j: Json| {
+        var all: List<Json> = []
+        for i in 0usize..j.len() {
+            all.push(j.at(i) ?? Json.Null)
+        }
+        if j.keys().contains("model") { [j.copy()].to_list() } else { all }
+    }
+    if let variants = states.get("variants") {
+        for k in variants.keys() {
+            let (_, want) = split("x[{k}]")
+            var good = true
+            for (p, v) in want {
+                good = good and has(props, p) == v
+            }
+            if good {
+                out.push(choices(variants.get(k) ?? Json.Null))
+            }
+        }
+    }
+    if let parts = states.get("multipart") {
+        parted = true
+        for i in 0usize..parts.len() {
+            let part = parts.at(i) ?? Json.Null
+            if fits(part.get("when") ?? Json.Null, props) {
+                out.push(choices(part.get("apply") ?? Json.Null))
+            }
+        }
+    }
+    if out.len() == 0 {
+        fail "{file} has nothing for {state}"
+    }
+    return (out, parted)
+}
+
+fn number(j: Json, path: String) -> f64 {
+    return (j.pointer(path) ?? Json.Null).as_f64() ?? 0.0
+}
+
+/// A point turned about an axis through the middle of nothing, by degrees.
+pub fn turn(p: V, axis: String, degrees: f64) -> V {
+    let (s, c) = (sin(degrees * PI / 180.0), cos(degrees * PI / 180.0))
+    let (x, y, z) = p
+    return if axis == "x" { (x, y * c - z * s, y * s + z * c) } else if axis == "y" { (x * c + z * s, y, z * c - x * s) } else { (x * c - y * s, x * s + y * c, z) }
+}
+
+fn away(side: String) -> V {
+    return match side {
+        "down" => (0.0, -1.0, 0.0),
+        "up" => (0.0, 1.0, 0.0),
+        "north" => (0.0, 0.0, -1.0),
+        "south" => (0.0, 0.0, 1.0),
+        "west" => (-1.0, 0.0, 0.0),
+        _ => (1.0, 0.0, 0.0),
+    }
+}
+
+/// Which corners of a box a side has, in the order the game goes: 0 for the lower of the two on an axis and 1 for the higher.
+fn corners(side: String) -> [[usize; 3]; 4] {
+    return match side {
+        "down" => [[0, 0, 1], [0, 0, 0], [1, 0, 0], [1, 0, 1]],
+        "up" => [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]],
+        "north" => [[1, 1, 0], [1, 0, 0], [0, 0, 0], [0, 1, 0]],
+        "south" => [[0, 1, 1], [0, 0, 1], [1, 0, 1], [1, 1, 1]],
+        "west" => [[0, 1, 0], [0, 0, 0], [0, 0, 1], [0, 1, 1]],
+        _ => [[1, 1, 1], [1, 0, 1], [1, 0, 0], [1, 1, 0]],
+    }
+}
+
+/// A model's point in its block, turned as the block states say.
+fn settle(p: V, tx: f64, ty: f64) -> V {
+    let q = turn(turn((p.0 / 16.0 - 0.5, p.1 / 16.0 - 0.5, p.2 / 16.0 - 0.5), "x", -tx), "y", -ty)
+    return (q.0 + 0.5, q.1 + 0.5, q.2 + 0.5)
+}
+
+/// Every side of a model, turned as a blockstates file says.
+pub fn sides_of(part: Json) -> List<Side> ! Error {
+    var out: List<Side> = []
+    let name = (part.get("model") ?? Json.Null).as_str() ?? ""
+    let (space, path) = name.split_once(":") else fail "there's no model {name}"
+    if space != "backrooms" {
+        fail "{name} is the game's own"
+    }
+    let model = try json.parse((try read_text("pack/assets/backrooms/models/{path}.json")) ?? "")
+    let (tx, ty) = (number(part, "/x"), number(part, "/y"))
+    let elements = model.get("elements") ?? Json.Null
+    for i in 0usize..elements.len() {
+        let e = elements.at(i) ?? Json.Null
+        let ends = [[number(e, "/from/0"), number(e, "/from/1"), number(e, "/from/2")], [number(e, "/to/0"), number(e, "/to/1"), number(e, "/to/2")]]
+        let faces = e.get("faces") ?? Json.Null
+        for side in faces.keys() {
+            let f = faces.get(side) ?? Json.Null
+            let (u0, v0, u1, v1) = (number(f, "/uv/0"), number(f, "/uv/1"), number(f, "/uv/2"), number(f, "/uv/3"))
+            let uvs = [(u0, v0), (u0, v1), (u1, v1), (u1, v0)]
+            let quarter = usize.wrap(i32.saturate(number(f, "/rotation") / 90.0))
+            var made = Side { at: [(0.0, 0.0, 0.0); 4], uv: [(0.0, 0.0); 4], hidden: none }
+            for (k, c) in corners(side).enumerate() {
+                var p = (ends[c[0]][0], ends[c[1]][1], ends[c[2]][2])
+                if let r = e.get("rotation") {
+                    let (ox, oy, oz) = (number(r, "/origin/0"), number(r, "/origin/1"), number(r, "/origin/2"))
+                    var q = (p.0 - ox, p.1 - oy, p.2 - oz)
+                    if let axis = (r.get("axis") ?? Json.Null).as_str() {
+                        q = turn(q, axis, number(r, "/angle"))
+                    } else {
+                        for axis in ["x", "y", "z"] {
+                            q = turn(q, axis, number(r, "/{axis}"))
+                        }
+                    }
+                    p = (q.0 + ox, q.1 + oy, q.2 + oz)
+                }
+                made.at[k] = settle(p, tx, ty)
+                let (u, v) = uvs[(k + quarter) % 4]
+                made.uv[k] = (u / 16.0, v / 16.0)
+            }
+            if let hides = (f.get("cullface") ?? Json.Null).as_str() {
+                made.hidden = some(turn(turn(away(hides), "x", -tx), "y", -ty))
+            }
+            out.push(made)
+        }
+    }
+    return out
+}

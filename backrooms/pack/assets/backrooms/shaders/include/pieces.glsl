@@ -70,10 +70,49 @@ vec4 area_at(ivec2 cell, vec2 inside) {
     return vec4(what == 1 ? much : 0.0, what == 2 ? much : 0.0, what == 3 ? much : 0.0, what == 4 ? much : 0.0);
 }
 
+// What kind of area a block is in, by the same numbers. Whole numbers only, as the plugin has to come to the same.
+int kind_at(ivec2 cell) {
+    ivec2 square = (cell + AREA * 200000) / AREA - 200000;
+    int least = 0x7FFFFFFF;
+    ivec2 nearest = square;
+    for (int k = -1; k <= 1; k++) {
+        for (int i = -1; i <= 1; i++) {
+            ivec2 s = square + ivec2(i, k);
+            ivec2 far = s * AREA + AREA / 4 + ivec2(pick(s, 71u) % uint(AREA / 2), pick(s, 73u) % uint(AREA / 2)) - cell;
+            int d = far.x * far.x + far.y * far.y;
+            if (d < least) {
+                least = d;
+                nearest = s;
+            }
+        }
+    }
+    return AREAS[int(pick(nearest, 79u) % 16u)];
+}
+
 const int FURNISHED[8] = int[8](0, 0, 0, 1, 1, 2, 2, 3);
 
-// Which set of furniture is in the piece a block is in, or 0 for none.
+// Which set of furniture is in the piece a block is in, or 0 for none. Nobody put any among the tiles.
 int set_at(ivec2 cell) {
     ivec2 piece = (cell + SIDE * 2000000) / SIDE - 2000000;
-    return FURNISHED[int(pick(piece, 61u) % 8u)];
+    int set = FURNISHED[int(pick(piece, 61u) % 8u)];
+    return set > 0 && kind_at(piece * SIDE + SIDE / 2) == 3 ? 0 : set;
+}
+
+// The sets of the piece a block is in and of any others that are up to 3 blocks from it. Each has the two bits that its place
+// out of three across and three down says, so what's in any of them finds its own.
+int sets_around(ivec2 cell) {
+    ivec2 first = (cell - 3 + SIDE * 2000000) / SIDE;
+    ivec2 last = (cell + 3 + SIDE * 2000000) / SIDE;
+    int all = 0;
+    for (int z = first.y; z <= last.y; z++) {
+        for (int x = first.x; x <= last.x; x++) {
+            all |= set_at((ivec2(x, z) - 2000000) * SIDE) << (x % 3 + z % 3 * 3) * 2;
+        }
+    }
+    return all;
+}
+
+int set_of(int sets, ivec2 cell) {
+    ivec2 piece = (cell + SIDE * 2000000) / SIDE;
+    return sets >> (piece.x % 3 + piece.y % 3 * 3) * 2 & 3;
 }

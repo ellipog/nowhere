@@ -7,7 +7,6 @@ const vec3 PAINT = vec3(0.13, 0.22, 0.16);
 const vec3 PLASTER = vec3(0.56, 0.54, 0.44);
 const vec3 CEILING = vec3(0.60, 0.55, 0.38);
 const vec3 CARPET = vec3(0.22, 0.17, 0.07);
-const vec3 THINGS_THERE = vec3(0.26, 0.22, 0.16);
 
 // How far along a ray a box is that it goes into, or a lot. The ray starts `at` in the block.
 float to_box(vec3 at, vec3 inv, vec3 low, vec3 high) {
@@ -19,31 +18,10 @@ float to_box(vec3 at, vec3 inv, vec3 low, vec3 high) {
     return t > 0.0 && t < min(min(far.x, far.y), far.z) ? t : 1e6;
 }
 
-// The same for what stands in a block, by its number in the plan. It's all boxes.
-float to_thing(int thing, vec3 at, vec3 inv) {
-    int kind = thing & 7;
-    int more = thing >> 3 & 3;
-    if (thing == 0 || kind == 7) {
-        return 1e6;
-    }
-    if ((thing & 32) != 0) {
-        float a = to_box(at, inv, vec3((thing & 8) != 0 ? 0.0 : 0.47, 0.0, 0.47), vec3((thing & 2) != 0 ? 1.0 : 0.53, 1.6, 0.53));
-        float b = to_box(at, inv, vec3(0.47, 0.0, (thing & 1) != 0 ? 0.0 : 0.47), vec3(0.53, 1.6, (thing & 4) != 0 ? 1.0 : 0.53));
-        return min(a, b);
-    }
-    if (kind == 1 || kind == 2 || kind == 6 || thing >= 64) {
-        vec2 low;
-        vec2 high;
-        against_wall(thing, low, high);
-        return to_box(at, inv, vec3(low.x, 0.0, low.y), vec3(high.x, thing >= 64 ? 1.3 : kind == 1 ? 1.35 : 1.9, high.y));
-    }
-    if (kind == 3) {
-        return to_box(at, inv, vec3(0.34, 0.0, 0.34), vec3(0.66, 0.4, 0.66));
-    }
-    if (kind == 4) {
-        return to_box(at, inv, vec3(0.0, 0.70, 0.0), vec3(1.0, 0.75, 1.0));
-    }
-    return to_box(at, inv, vec3(0.1, 0.0, 0.1), vec3(0.9, more == 0 ? 0.4 : 0.9, 0.9));
+// Which of a box's sides a ray comes in through.
+vec3 side_of(vec3 at, vec3 inv, vec3 low, vec3 high) {
+    vec3 near = min((low - at) * inv, (high - at) * inv);
+    return -sign(inv) * (near.x > near.y && near.x > near.z ? vec3(1.0, 0.0, 0.0) : near.y > near.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));
 }
 
 // The light that comes back from where a ray ends, and how far off that is. `r` goes away from `p`, and `rough` blurs what's far.
@@ -58,25 +36,38 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
 
     ivec2 to = to_sheet(base + cell) + base;
     ivec2 piece = (base + cell + SIDE * 2000000) / SIDE;
-    int set = now.area.z > 0.0 ? 0 : set_at(base + cell);
+    int set = set_at(base + cell);
     float t = 0.0;
     vec3 seen = vec3(0.0);
     vec3 n = vec3(0.0, -sign(r.y), 0.0);
     bool met = false;
     for (int i = 0; i < 30; i++) {
         float out_ = min(next.x, next.y);
-        if (set > 0) {
-            int thing = plan(atlas, corner, cell + to, set).b;
-            float there = to_thing(thing, vec3(p.x - float(cell.x), p.y, p.z - float(cell.y)), inv);
+        ivec3 thing = thing_at(atlas, corner, cell + to, set, base + cell);
+        if (thing.y > 0) {
+            vec3 at = vec3(p.x - float(cell.x), p.y, p.z - float(cell.y));
+            float there = 1e6;
+            int which = 0;
+            for (int b = 0; b < thing.y; b++) {
+                vec3 low;
+                vec3 high;
+                box_of(atlas, corner, thing.x + b, low, high);
+                float s = to_box(at, inv, low, high);
+                if (s < there) {
+                    there = s;
+                    which = thing.x + b;
+                    n = side_of(at, inv, low, high);
+                }
+            }
             if (there < min(out_, end) + 1e-3) {
-                vec3 at = p + r * there;
-                vec3 lit = unpack_light(textureLod(atlas, (vec2(corner) + FLOOR_LIGHT + mod(at.xz + vec2(to), vec2(SHEET)) * 8.0) / size, 0.0).rgb, now);
-                seen = THINGS_THERE * lit * 0.7;
-                n = -r;
+                at = p + r * there;
+                vec3 lit = unpack_light(textureLod(atlas, (vec2(corner) + FLOOR_LIGHT + mod(at.xz + n.xz * 0.2 + vec2(to), vec2(SHEET)) * 8.0) / size, 0.0).rgb, now);
+                seen = color_of(atlas, corner, which) * lit * (0.62 + 0.38 * n.y) * (0.55 + 0.45 * smoothstep(0.0, 0.9, at.y));
                 t = there;
                 met = true;
                 break;
             }
+            n = vec3(0.0, -sign(r.y), 0.0);
         }
         if (out_ >= end) {
             t = end;
@@ -91,7 +82,7 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
         if (now_in != piece) {
             piece = now_in;
             to = to_sheet(base + cell) + base;
-            set = now.area.z > 0.0 ? 0 : set_at(base + cell);
+            set = set_at(base + cell);
         }
         int b = plan(atlas, corner, cell + to, 0).b;
         vec3 at = p + r * t;
