@@ -288,7 +288,16 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                     part_ = int(at.w);
                     seen = GLASS_TINT;
                 } else if (part_ == 0 && in_glass(there.xy) > 0.0 && worn_off(atlas, corner, there.xy) < 0.5) {
+#ifdef THINGS
+                    // nobody is behind it yet
+                    way_.z = -way_.z;
+                    vec4 at = car_meets(there - vec3(0.0, 0.0, 0.001), way_);
+                    there = at.xyz;
+                    part_ = int(at.w);
+                    seen = GLASS_TINT;
+#else
                     discard;
+#endif
                 }
                 bool through;
                 gleam = in_the_car(atlas, corner, int(q.x), part_, there, way_, max(length(px), length(py)), which, now, through) * seen;

@@ -1,0 +1,262 @@
+/// Which models the game draws for each of the level's blocks, for the plugin. It shows some of them itself, as items, where a player's game
+/// doesn't have the blocks: through a door that's open, and for a moment after somebody got somewhere.
+///
+/// It reads what the other tools made: plugin/level.calx, the block states and the models. Each model that has some of the furniture on it
+/// gets an item, and a mark on its sides so the item's color gets to the shader.
+module looks
+
+import std.fs.{is_dir, list, make_dir_all, read_text, remove_file, write_text}
+import std.json
+import std.json.{Json}
+import patches.{TALL, WIDE, is_thing}
+
+const PACK: str = "pack/assets"
+const PLAIN: str = "\"texture\": \"#all\""
+/// What the plugin shows as items of their own, with their own colors.
+const OWN: [str; 3] = ["doorway", "door_frame", "door_leaf"]
+/// And what's only there for a while, so the level begins without it.
+const LATER: [str; 3] = ["car", "car_waiting", "car_arriving"]
+
+type Props = List<(String, String)>
+
+fn text(path: String) -> String ! Error {
+    let t = try read_text(path.copy()) else fail "there's no {path}"
+    return t
+}
+
+fn parsed(path: String) -> Json ! Error {
+    return try json.parse(try text(path))
+}
+
+/// A state's name and its properties.
+fn split(state: String) -> (String, Props) {
+    let (name, rest) = state.split_once("[") else return (state.copy(), [])
+    var out: Props = []
+    for p in rest.replace("]", "").split(",") {
+        if let (k, v) = p.split_once("=") {
+            out.push((k.trim(), v.trim()))
+        }
+    }
+    return (name, out)
+}
+
+fn has(all: Props, k: String, v: String) -> bool {
+    return all.any(|p| p.0 == k and v.split("|").any(|one| p.1 == one))
+}
+
+/// What's between two texts, after the first of them.
+fn between(all: String, start: str, end: str) -> String? {
+    let (_, rest) = all.split_once(start) else return none
+    let (it, _) = rest.split_once(end) else return none
+    return some(it)
+}
+
+/// The properties in something like `{facing:"north",half:"top"}`.
+fn listed(all: String) -> Props {
+    var out: Props = []
+    for p in all.split(",") {
+        if let (k, v) = p.split_once(":") {
+            out.push((k.trim(), v.trim().replace("\"", "")))
+        }
+    }
+    return out
+}
+
+/// The vanilla state a client is shown for one of the level's, by its block's definition.
+fn shown(definition: String, props: Props) -> (String, Props) ! Error {
+    if definition.contains("states:[") {
+        for part in definition.split("\{when:\{") {
+            let (when, rest) = part.split_once("\},shown:\"") else continue
+            if listed(when).all(|p| has(props, p.0.copy(), p.1.copy())) {
+                let (state, _) = rest.split_once("\"") else continue
+                return split(state)
+            }
+        }
+        fail "no state fits {definition}"
+    }
+    if let state = between(definition.copy(), "shown:\"", "\"") {
+        return split(state)
+    }
+    // it's shown as what it's made after, with the same properties
+    let name = between(definition.copy(), "template:\"", "\"") else fail "nothing to show for {definition}"
+    var all: Props = props.copy()
+    for (k, v) in listed(between(definition, "default:\{", "\}") ?? String()) {
+        if not all.any(|p| p.0 == k) {
+            all.push((k.copy(), v.copy()))
+        }
+    }
+    return (name, all)
+}
+
+fn fits(when: Json, props: Props) -> bool {
+    if let either = when.get("OR") {
+        for i in 0usize..either.len() {
+            if fits(either.at(i) ?? Json.Null, props) {
+                return true
+            }
+        }
+        return false
+    }
+    for k in when.keys() {
+        if not has(props, k.copy(), (when.get(k) ?? Json.Null).as_str() ?? String()) {
+            return false
+        }
+    }
+    return true
+}
+
+/// The models to choose from in a part of a block states file, with how far they're turned.
+fn choice(of: Json) -> List<(String, i32)> ! Error {
+    var out: List<(String, i32)> = []
+    let many = if of.get("model") == none { of.len() } else { 1 }
+    for i in 0usize..many {
+        let one = if of.get("model") == none { of.at(i) ?? Json.Null } else { of.copy() }
+        let name = (one.get("model") ?? Json.Null).as_str() else fail "a part without a model"
+        if one.get("x") != none and name.starts_with("backrooms:") {
+            fail "{name} is turned over, which looks.calx can't"
+        }
+        out.push((name, i32.saturate((one.get("y") ?? Json.Null).as_f64() ?? 0.0)))
+    }
+    return out
+}
+
+/// The layers of a vanilla state: the models to choose from for each, and whether its file is in parts.
+fn layers(name: String, props: Props) -> List<(List<(String, i32)>, bool)> ! Error {
+    let path = "{PACK}/minecraft/blockstates/{name.replace("minecraft:", "")}.json"
+    let file = try read_text(path) else return []
+    let all = try json.parse(file)
+    var out: List<(List<(String, i32)>, bool)> = []
+    if let parts = all.get("multipart") {
+        for i in 0usize..parts.len() {
+            let part = parts.at(i) ?? Json.Null
+            if fits(part.get("when") ?? Json.Null, props) {
+                out.push((try choice(part.get("apply") ?? Json.Null), true))
+            }
+        }
+        return out
+    }
+    let variants = all.get("variants") ?? Json.Null
+    for key in variants.keys() {
+        let (_, wanted) = split("x[{key}]")
+        if wanted.all(|p| has(props, p.0.copy(), p.1.copy())) {
+            out.push((try choice(variants.get(key) ?? Json.Null), false))
+            break
+        }
+    }
+    return out
+}
+
+/// Whether a model has a side with some of the furniture's pictures on it.
+fn has_things(name: String) -> bool ! Error {
+    let model = try parsed("{PACK}/backrooms/models/block/{name}.json")
+    let elements = model.get("elements") ?? Json.Null
+    for i in 0usize..elements.len() {
+        let faces = (elements.at(i) ?? Json.Null).get("faces") ?? Json.Null
+        for side in faces.keys() {
+            let uv = (faces.get(side) ?? Json.Null).get("uv") ?? Json.Null
+            let at = [0usize, 1, 2, 3].map(|k| (uv.at(k) ?? Json.Null).as_f64() ?? 0.0)
+            let (x, y) = ((at[0] + at[2]) / 32.0 * f64.nearest(WIDE), (at[1] + at[3]) / 32.0 * f64.nearest(TALL))
+            if is_thing(usize.wrap(i32.saturate(x)), usize.wrap(i32.saturate(y))) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+/// Has the color of an item get to the model's sides.
+fn colored(name: String) ! Error {
+    let path = "{PACK}/backrooms/models/block/{name}.json"
+    let model = try text(path.copy())
+    if not model.contains("\"tintindex\"") {
+        try write_text(path, model.replace(PLAIN, "{PLAIN}, \"tintindex\": 0"))
+    }
+}
+
+pub fn looks() ! Error {
+    let level = try text(String("../plugin/level.calx"))
+    var definitions: List<(String, String)> = []
+    for line in level.lines() {
+        if line.starts_with("    (\"") and line.contains("#\"\{") {
+            let name = between(line.copy(), "(\"", "\"") ?? String()
+            definitions.push((name, between(line.copy(), "#\"", "\"#") ?? String()))
+        }
+    }
+    let states = between(level, "pub const STATES: [str; ", "\n]") else fail "level.calx has no states"
+
+    // each layer once: its models, how far they're turned, and how the game chooses
+    var models: List<String> = []
+    var known: List<(String, usize)> = []
+    var rows: List<String> = []
+    var firsts: List<String> = []
+    var is_one: List<(String, bool)> = []
+    for line in states.lines() {
+        let state = between(line.copy(), "    \"", "\",") else continue
+        firsts.push("{rows.len()}")
+        if not state.starts_with("nowhere:") {
+            continue
+        }
+        let (block, props) = split(state.replace("nowhere:", ""))
+        let definition = definitions.find(|d| d.0 == block) else fail "{block} has no definition"
+        let (name, all) = try shown(definition.1.copy(), props)
+        for (those, parts) in try layers(name, all) {
+            var names: List<String> = []
+            for (model, _) in those {
+                if model.starts_with("backrooms:block/") {
+                    names.push(model.replace("backrooms:block/", ""))
+                }
+            }
+            var any = false
+            for n in names {
+                let its = if let k = is_one.find(|m| m.0 == n) { k.1 } else {
+                    let found = try has_things(n.copy())
+                    is_one.push((n.copy(), found))
+                    found
+                }
+                any = any or its
+            }
+            if not any {
+                continue
+            }
+            let key = names.join(" ")
+            let first = if let k = known.find(|k| k.0 == key) { k.1 } else {
+                known.push((key, models.len()))
+                models.extend(names.copy())
+                models.len() - names.len()
+            }
+            rows.push("({first}, {names.len()}, {those[0].1 / 90}, {parts})")
+        }
+    }
+    firsts.push("{rows.len()}")
+
+    var out = String("/// Which models there are for each of the level's states. Made by backrooms/tools/looks.calx.\nmodule looks\n")
+    out.push_str("\n/// The items for them, without what they all begin with.\npub const MODELS: [str; {models.len()}] = [\n")
+    for m in models {
+        out.push_str("    \"{m}\",\n")
+    }
+    out.push_str("]\n\n/// Each layer: the first of its models, how many there are to choose from, how often it's turned by 90 degrees, and whether the choice is\n/// one in a file with parts.\npub const LAYERS: [(u16, u8, u8, bool); {rows.len()}] = [{rows.join(", ")}]\n")
+    out.push_str("\n/// The first layer of each state, as level.calx has them, and one more for where the last ends.\npub const LAYERS_FIRST: [u16; {firsts.len()}] = [{firsts.join(", ")}]\n")
+    try write_text("../plugin/looks.calx", out)
+
+    let items = "{PACK}/nowhere/items/look"
+    try make_dir_all(items.copy())
+    var made: List<String> = []
+    models.extend(LATER.to_list().map(|m| String(m)))
+    for m in models {
+        try colored(m.copy())
+        try write_text("{items}/{m}.json", "\{ \"model\": \{ \"type\": \"minecraft:model\", \"model\": \"backrooms:block/{m}\", \"tints\": [\{ \"type\": \"minecraft:custom_model_data\", \"index\": 0, \"default\": 0 \}] \} \}\n")
+        made.push("{m}.json")
+    }
+    for m in OWN {
+        try colored(String(m))
+    }
+    // what there was before and isn't anymore
+    if is_dir(items.copy()) {
+        for file in try list(items.copy()) {
+            if file.ends_with(".json") and not made.contains(file) {
+                try remove_file("{items}/{file}")
+            }
+        }
+    }
+    println("{models.len()} models that can be shown as items, in {rows.len()} layers of {firsts.len() - 1} states")
+}

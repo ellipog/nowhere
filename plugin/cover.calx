@@ -9,74 +9,43 @@ module cover
 import calcite.{AbiError, Player, RegionCtx}
 import calcite.attrs.{Owner, session}
 import mirror.{put_text}
-import pieces.{SIDE}
 import sight.{ADD, DATA, REMOVE, send, varint}
-import std.bytes.{put_f32_be, put_f64_be, put_i32_be}
+import std.bytes.{put_f32_be, put_f64_be}
 
-/// What the packets have in protocol 779: an item display, its light, how far off one sees it and its item, then what kinds of values those
-/// are, a sheet of paper, and which of an item's parts are its model and the colors of that.
+/// What the packets have in protocol 779: an item display, how far off one sees it and its item, with what kinds of values those are, a sheet
+/// of paper, and which of an item's parts is its model.
 const DISPLAY: usize = 75
-const LIGHT: [u8; 2] = [16, 1]
 const RANGE: [u8; 2] = [17, 3]
 const ITEM: [u8; 2] = [23, 7]
 const PAPER: usize = 1169
 const MODEL: u8 = 10
-const COLORS: u8 = 17
-/// Their numbers, which are far from any the server gives.
-const HERE: usize = 2147480021
-const THERE: usize = 2147480022
+/// Its number, which is far from any the server gives.
+const NUMBER: usize = 2147480021
+const NUMBER_ID: [u8; 16] = [0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, 5]
 
 @session(per: Owner.Player)
 pub struct Cover {
     pub on: bool = false
     /// Until when they have it.
     pub until: i64 = 0
-    /// Whether there's another that draws the rooms somewhere else, for someone in a lift's car, and how far that is.
-    pub there: bool = false
-    pub dx: i32 = 0
-    pub dz: i32 = 0
 }
 
 /// Gives it to someone for so many ticks, or longer if they have it for longer.
 pub fn cover(ctx: RegionCtx, p: Player, now: i64, ticks: i64) ! AbiError {
     var c = try Cover.of(ctx, p)
     if not c.on {
-        try put(ctx, p, HERE, "room", none)
+        try put(ctx, p)
         c.on = true
     }
     c.until = c.until.max(now + ticks)
     try c.put(ctx, p)
 }
 
-/// The same for the rooms so many blocks from below the car they're in, until `uncover` takes both away. Before they leave the car nothing
-/// of those shows, as they'd be in a wall there.
-pub fn cover_there(ctx: RegionCtx, p: Player, now: i64, ticks: i64, dx: i32, dz: i32) ! AbiError {
-    try cover(ctx, p, now, ticks)
-    var c = try Cover.of(ctx, p)
-    if c.there and (c.dx != dx or c.dz != dz) {
-        try take(ctx, p, [THERE])
-        c.there = false
-    }
-    if not c.there {
-        try put(ctx, p, THERE, "room_there", some(shift_bits(dx, dz)))
-        c.there = true
-        c.dx = dx
-        c.dz = dz
-    }
-    try c.put(ctx, p)
-}
-
-/// How far it is from a lift's car to where that goes, as `shift_of` in room.glsl reads it.
-pub fn shift_bits(dx: i32, dz: i32) -> i32 {
-    return (dx.floor_div(SIDE) + 64) << 17 | (dz.floor_div(SIDE) + 64) << 10 | dx.floor_mod(SIDE) << 5 | dz.floor_mod(SIDE)
-}
-
-/// Sends one. With a color it has light of its own too, by which item.vsh knows what the color is.
-fn put(ctx: RegionCtx, p: Player, number: usize, name: str, color: i32?) ! AbiError {
+fn put(ctx: RegionCtx, p: Player) ! AbiError {
     let at = try ctx.player_location(p)
     var out: List<u8> = []
-    varint(mut out, number)
-    out.extend([0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, u8.wrap(number)])
+    varint(mut out, NUMBER)
+    out.extend(NUMBER_ID)
     varint(mut out, DISPLAY)
     // below the world, where the game draws everything there is, whether it has the blocks there or not
     for v in [at.x, -8.0, at.z] {
@@ -86,33 +55,17 @@ fn put(ctx: RegionCtx, p: Player, number: usize, name: str, color: i32?) ! AbiEr
     try send(ctx, p, ADD, out)
 
     var data: List<u8> = []
-    varint(mut data, number)
-    if color != none {
-        data.extend(LIGHT)
-        varint(mut data, 1 << 4 | 2 << 20)
-    }
+    varint(mut data, NUMBER)
     data.extend(RANGE)
     put_f32_be(mut data, 100.0f32)
     data.extend(ITEM)
     data.push(1)
     varint(mut data, PAPER)
-    // so many parts of its own, and none of a sheet's that it hasn't
-    data.extend([if color == none { 1u8 } else { 2 }, 0, MODEL])
-    put_text(mut data, "nowhere:{name}")
-    if let c = color {
-        data.extend([COLORS, 0, 0, 0, 1])
-        put_i32_be(mut data, c)
-    }
+    // one part of its own, and none of a sheet's that it hasn't
+    data.extend([1u8, 0, MODEL])
+    put_text(mut data, String("nowhere:room"))
     data.push(255)
     try send(ctx, p, DATA, data)
-}
-
-fn take(ctx: RegionCtx, p: Player, numbers: List<usize>) ! AbiError {
-    var out: List<u8> = [u8.wrap(numbers.len())]
-    for n in numbers {
-        varint(mut out, n)
-    }
-    try send(ctx, p, REMOVE, out)
 }
 
 /// Takes it away once its time is over, or now.
@@ -121,6 +74,8 @@ pub fn uncover(ctx: RegionCtx, p: Player, now: i64, anyway: bool) ! AbiError {
     if not c.on or (now < c.until and not anyway) {
         return
     }
-    try take(ctx, p, [HERE, THERE])
+    var out: List<u8> = [1]
+    varint(mut out, NUMBER)
+    try send(ctx, p, REMOVE, out)
     try Cover.clear(ctx, p)
 }

@@ -15,7 +15,6 @@ const int CAR_SHUT = 0;
 const int CAR_WAITS = 1;
 const int CAR_LEAVES = 2;
 const int CAR_ARRIVES = 3;
-const int CAR_THERE = 4;
 
 // How far down the car's place in the level is under it.
 const float CAR_UP = 136.0;
@@ -354,7 +353,7 @@ vec3 lift_front(sampler2D atlas, ivec2 corner, int state, float u, float y, vec3
 // one looks out into the room there.
 vec3 in_the_car(sampler2D atlas, ivec2 corner, int state, int side, vec3 q, vec3 way, float w, float one, Now now, out bool through) {
     through = false;
-    float open = state == CAR_WAITS || state == CAR_THERE ? 1.0 : state == CAR_LEAVES ? 1.0 - opening(now.time) : state == CAR_ARRIVES ? opening(now.time) : 0.0;
+    float open = state == CAR_WAITS ? 1.0 : state == CAR_LEAVES ? 1.0 - opening(now.time) : state == CAR_ARRIVES ? opening(now.time) : 0.0;
     if (side != 1 || abs(q.x) > LIFT_DOOR.x || q.y > LIFT_DOOR.y) {
         return car_inside(atlas, corner, q, side, w, state, now) * 1.25;
     }
@@ -367,23 +366,6 @@ vec3 in_the_car(sampler2D atlas, ivec2 corner, int state, int side, vec3 q, vec3
     if (abs(at.x) > LIFT_DOOR.x || at.y > LIFT_DOOR.y || at.y < 0.0) {
         return car_reveal(atlas, corner, q, way, at, w, car_light(q, vec3(0.0, 0.0, 1.0), state, now)) * 1.25;
     }
-    if (state <= CAR_LEAVES) {
-        through = true;
-        return vec3(0.0);
-    }
-    // Nothing, but for the light that falls out on the floor
-    vec3 c = vec3(0.0);
-    float in_ = max(-way.z, 0.02);
-    if (way.y < 0.0) {
-        vec3 at = q + way * (q.y / -way.y);
-        float far = max(-at.z, 0.0);
-        float wide = LIFT_DOOR.x + 0.55 * far;
-        c = vec3(0.30, 0.25, 0.17) * (0.5 + 0.8 * stain(atlas, corner, at.xz * 0.35 + one).g) * exp(-far * 1.9) * smoothstep(wide + 0.10 + 0.3 * far, wide - 0.10, abs(at.x)) * 0.55;
-    }
-    // at times somebody waits for it out there
-    if (hash(vec2(floor(now.time / 38.4), one)) < 0.3) {
-        vec3 at = q + way * (2.6 / in_);
-        c = mix(c, vec3(0.014, 0.011, 0.007) * smoothstep(1.9, 0.0, at.y), person(vec2(at.x - 0.25 + 0.5 * one, at.y) / 1.9, 0.02));
-    }
-    return c;
+    through = true;
+    return vec3(0.0);
 }

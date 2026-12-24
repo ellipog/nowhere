@@ -1,0 +1,343 @@
+/// Furniture that's shown as items only one player's client has: what they see through a door that's open or out of a lift, and what stands in
+/// for the level's own for a moment after they got there, until their game has built that.
+///
+/// They're the very models the blocks have, and things.glsl draws them the same way. An item says there what it is by how high up it's put,
+/// its color and its light, see `thing_at_last` in item.vsh.
+module things
+
+import calcite.{AbiError, Player, RegionCtx}
+import calcite.attrs.{Owner, nbt, session}
+import level.{BOTTOM, D, FURNITURE_FIRST, LAYERS as HIGH, LEVEL, W, WHEN, WITH_CHAIR, WITH_HOLE}
+import looks.{LAYERS, LAYERS_FIRST, MODELS}
+import mirror.{put_text}
+import picks.{pick as choose, seed_at}
+import pieces.{ACROSS, DOWN, SIDE, chair_at, hole_at, piece_at, set_at}
+import plan.{UP, is_wall}
+import sight.{ADD, DATA, REMOVE, send, varint}
+import std.bytes.{put_f32_be, put_f64_be, put_i32_be}
+import std.math.{PI, cos, sin}
+
+/// What the packets have in protocol 779: an item display, then its values with their kinds: where it's moved to, how it's turned, its light,
+/// how far off one sees it, and its item. That's a sheet of paper with a model, a color and a shine of its own.
+const DISPLAY: usize = 75
+const MOVED: [u8; 2] = [11, 39]
+const TURNED: [u8; 2] = [13, 40]
+const LIGHT: [u8; 2] = [16, 1]
+const RANGE: [u8; 2] = [17, 3]
+const ITEM: [u8; 2] = [23, 7]
+const PAPER: usize = 1169
+const MODEL: u8 = 10
+const COLORS: u8 = 17
+const SHINES: u8 = 21
+/// The first of their numbers, far from any the server gives, and how many each door has for one of its two sets.
+const NUMBERS: usize = 2147400000
+const MOST: usize = 128
+/// How far off things are shown.
+const REACH: i32 = 40
+/// Below the world, where the game draws everything there is, whether it has the blocks there or not.
+const UNDER: f64 = -8.0
+
+/// A model somewhere in the level.
+pub struct Thing {
+    pub model: String
+    /// How often it's turned by 90 degrees.
+    pub turn: i32
+    pub x: i32
+    pub y: i32
+    pub z: i32
+}
+
+/// What one sees them through: the block of a door, or the left one of a lift.
+pub struct Opening {
+    pub x: i32
+    pub z: i32
+    /// Which way one goes through, from north around by the east, and 4 more for a lift's car. With 8 it's the car itself.
+    pub way: i32
+    /// How far it is from there to where one gets. For a lift it's what its car does.
+    pub dx: i32
+    pub dz: i32
+    pub car: i32
+}
+
+/// Which sets of them someone has, by what they see them through, and until when.
+@nbt
+pub struct Shown {
+    pub x: i32 = 0
+    pub z: i32 = 0
+    /// Whether it's a door, a lift or a car.
+    pub kind: i32 = 0
+    /// Whether they're the ones that stand in for the level's own, how many there are, and what the lift's car did then.
+    pub there: bool = false
+    pub many: i32 = 0
+    pub car: i32 = 0
+    pub until: i64 = 0
+}
+
+@session(per: Owner.Player)
+pub struct Things {
+    pub all: List<Shown> = []
+}
+
+impl Shown {
+    fn is(self, o: Opening, there: bool) -> bool {
+        return self.x == o.x and self.z == o.z and self.kind == o.way >> 2 and self.there == there
+    }
+}
+
+fn way(faces: i32) -> (i32, i32) {
+    return [(0, -1), (1, 0), (0, 1), (-1, 0)][usize.wrap(faces & 3)]
+}
+
+/// The floor right behind an opening, in the level.
+fn begins(o: Opening) -> (i32, i32) {
+    let (ax, az) = way(o.way)
+    return if o.way > 3 { (o.x + ax, o.z + az) } else { (o.x + o.dx, o.z + o.dz) }
+}
+
+/// The states of the level in a piece that have some furniture to them: where each is, and its number.
+fn states_in(px: i32, pz: i32, found: mut List<(i32, i32, i32, usize)>) {
+    let (column, row) = piece_at(px, pz)
+    let set = set_at(px, pz)
+    var taken: List<i32> = []
+    if set != 0 {
+        let piece = (set - 1) * usize.wrap(ACROSS * DOWN) + usize.wrap(row * ACROSS + column)
+        for k in FURNITURE_FIRST[piece]..FURNITURE_FIRST[piece + 1] {
+            let at = usize.wrap(W * D * HIGH) + k * 3
+            let (a, b, c) = (i32(LEVEL[at]), i32(LEVEL[at + 1]), i32(LEVEL[at + 2]))
+            let state = usize.wrap((b >> 5 << 8) | c)
+            taken.push((a >> 5) * 1024 + (b & 31) * 32 + (a & 31))
+            if LAYERS_FIRST[state + 1] > LAYERS_FIRST[state] {
+                found.push((px * SIDE + (a & 31), BOTTOM + (a >> 5), pz * SIDE + (b & 31), state))
+            }
+        }
+    }
+    for y in 0..HIGH {
+        for z in 0..SIDE {
+            for x in 0..SIDE {
+                let cell = usize(LEVEL[usize.wrap((y * D + row * SIDE + z) * W + column * SIDE + x)])
+                let (when, otherwise) = WHEN[cell]
+                if when == 0 and LAYERS_FIRST[cell + 1] == LAYERS_FIRST[cell] {
+                    continue
+                }
+                let (wx, wz) = (px * SIDE + x, pz * SIDE + z)
+                let is = if (when == WITH_CHAIR and not chair_at(wx, wz)) or (when == WITH_HOLE and not hole_at(wx, wz)) { usize(otherwise) } else { cell }
+                if LAYERS_FIRST[is + 1] > LAYERS_FIRST[is] and not taken.contains(y * 1024 + z * 32 + x) {
+                    found.push((wx, BOTTOM + y, wz, is))
+                }
+            }
+        }
+    }
+}
+
+/// The walls around a place, so they're only worked out once.
+struct Walls {
+    x: i32
+    z: i32
+    all: List<bool>
+}
+
+const WIDE: i32 = 2 * REACH + 4
+
+impl Walls {
+    fn around(x: i32, z: i32) -> Walls {
+        var w = Walls { x: x - REACH - 2, z: z - REACH - 2, all: [] }
+        for k in 0..WIDE {
+            for i in 0..WIDE {
+                w.all.push(is_wall(w.x + i, w.z + k))
+            }
+        }
+        return w
+    }
+
+    fn at(self, x: i32, z: i32) -> bool {
+        let (i, k) = (x - self.x, z - self.z)
+        return i < 0 or k < 0 or i >= WIDE or k >= WIDE or self.all[usize.wrap(k * WIDE + i)]
+    }
+
+    /// Whether one sees from a place to another, in the block `to`, which can be in a wall itself.
+    fn sees(self, from: (f64, f64), at: (f64, f64), to: (i32, i32)) -> bool {
+        let (dx, dz) = (at.0 - from.0, at.1 - from.1)
+        let steps = i32.saturate((dx.abs().max(dz.abs()) * 3.0).ceil()).max(1)
+        for i in 1..steps {
+            let k = f64(i) / f64(steps)
+            let (x, z) = (i32.saturate((from.0 + dx * k).floor()), i32.saturate((from.1 + dz * k).floor()))
+            if (x != to.0 or z != to.1) and self.at(x, z) {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+/// What there is to see behind an opening, the nearest first.
+pub fn behind(o: Opening) -> List<Thing> {
+    let (sx, sz) = begins(o)
+    let (ax, az) = way(o.way)
+    let walls = Walls.around(sx, sz)
+    var found: List<(i32, i32, i32, usize)> = []
+    let (px, pz) = (sx.floor_div(SIDE), sz.floor_div(SIDE))
+    for j in -2..3 {
+        for i in -2..3 {
+            // none of those behind it
+            if (i * ax + j * az) >= -1 {
+                states_in(px + i, pz + j, mut found)
+            }
+        }
+    }
+    let middle = (f64(sx) + 0.5 - 0.45 * f64(ax), f64(sz) + 0.5 - 0.45 * f64(az))
+    // a lift has two blocks beside each other
+    let over = if o.way > 3 { 0.9 } else { 0.35 }
+    var near: List<(i32, usize)> = []
+    for (n, (x, y, z, _)) in found.enumerate() {
+        let (dx, dz) = (x - sx, z - sz)
+        let (ahead, side) = (dx * ax + dz * az, (dx * az - dz * ax).abs())
+        let far = dx * dx + dz * dz
+        if ahead < -1 or side > 3 * ahead.max(0) + 3 or far > REACH * REACH {
+            continue
+        }
+        var seen = far < 5
+        for (cx, cz) in [(0.5, 0.5), (0.05, 0.05), (0.95, 0.05), (0.05, 0.95), (0.95, 0.95)] {
+            for k in [-over, 0.0, over] {
+                seen = seen or walls.sees((middle.0 + k * f64(az), middle.1 - k * f64(ax)), (f64(x) + cx, f64(z) + cz), (x, z))
+            }
+        }
+        if seen {
+            near.push((far * 8 + y - BOTTOM, n))
+        }
+    }
+    near.sort()
+    var out: List<Thing> = []
+    for (_, n) in near {
+        let (x, y, z, state) = found[n]
+        for l in LAYERS_FIRST[state]..LAYERS_FIRST[state + 1] {
+            let (first, many, turn, parts) = LAYERS[usize(l)]
+            let which = choose(seed_at(x, y, z), parts, usize(many))
+            out.push(Thing { model: String(MODELS[usize(first) + which]), turn: i32(turn), x: x, y: y, z: z })
+        }
+        if out.len() >= MOST {
+            break
+        }
+    }
+    out.truncate(MOST)
+    return out
+}
+
+/// A lift's car as if it were furniture.
+pub fn car_of(x: i32, z: i32, faces: i32, name: str) -> Thing {
+    return Thing { model: String(name), turn: [2, 3, 0, 1][usize.wrap(faces)], x: x, y: BOTTOM + 2 + UP, z: z }
+}
+
+fn numbers(o: Opening, there: bool) -> usize {
+    return NUMBERS + usize.wrap((o.way >> 2) * 64 + (o.x & 7) * 8 + (o.z & 7)) * 2 * MOST + (if there { MOST } else { 0 })
+}
+
+/// Whether someone has a set already, which they then keep for so many ticks more.
+pub fn keeps(ctx: RegionCtx, p: Player, o: Opening, there: bool, now: i64, ticks: i64) -> bool ! AbiError {
+    var t = try Things.of(ctx, p)
+    var has = false
+    var longer = false
+    for s in mut t.all {
+        if s.is(o, there) and (there or s.car == o.car) {
+            has = true
+            if s.until < now + ticks {
+                s.until = now + ticks
+                longer = true
+            }
+        }
+    }
+    if longer {
+        try t.put(ctx, p)
+    }
+    return has
+}
+
+/// Shows someone what's behind an opening, or with `there` puts it where it is in the level.
+pub fn reveal(ctx: RegionCtx, p: Player, o: Opening, all: List<Thing>, there: bool, now: i64, ticks: i64) ! AbiError {
+    var t = try Things.of(ctx, p)
+    let had = t.all.find(|s| s.is(o, there))
+    let again = had != none and had!.many == i32.wrap(u32.wrap(all.len()))
+    if had != none and not again {
+        try take(ctx, p, numbers(o, there), had!.many)
+    }
+    for (i, one) in all.enumerate() {
+        try put(ctx, p, numbers(o, there) + i, o, one, there, again)
+    }
+    t.all.retain(|s| not s.is(o, there))
+    t.all.push(Shown { x: o.x, z: o.z, kind: o.way >> 2, there: there, many: i32.wrap(u32.wrap(all.len())), car: o.car, until: now + ticks })
+    try t.put(ctx, p)
+}
+
+fn take(ctx: RegionCtx, p: Player, first: usize, many: i32) ! AbiError {
+    var out: List<u8> = []
+    varint(mut out, usize.wrap(many))
+    for i in 0usize..usize.wrap(many) {
+        varint(mut out, first + i)
+    }
+    try send(ctx, p, REMOVE, out)
+}
+
+/// Takes away what someone doesn't need any more, or all of it.
+pub fn clear_away(ctx: RegionCtx, p: Player, now: i64, anyway: bool) ! AbiError {
+    var t = try Things.of(ctx, p)
+    if not t.all.any(|s| anyway or now >= s.until) {
+        return
+    }
+    for s in t.all {
+        if anyway or now >= s.until {
+            try take(ctx, p, numbers(Opening { x: s.x, z: s.z, way: s.kind * 4, dx: 0, dz: 0, car: 0 }, s.there), s.many)
+        }
+    }
+    t.all.retain(|s| not anyway and now < s.until)
+    try t.put(ctx, p)
+}
+
+/// Sends one, or only what's different if they have it already.
+fn put(ctx: RegionCtx, p: Player, number: usize, o: Opening, t: Thing, there: bool, again: bool) ! AbiError {
+    let (x, z) = (f64(o.x) + 0.5, f64(o.z) + 0.5)
+    if not again {
+        var out: List<u8> = []
+        varint(mut out, number)
+        out.extend([0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x01, 0x80, 0x00, 0, 0])
+        put_i32_be(mut out, i32.wrap(u64(number)))
+        varint(mut out, DISPLAY)
+        for v in [x, UNDER, z] {
+            put_f64_be(mut out, v)
+        }
+        out.extend([0u8, 0, 0, 0, 0])
+        try send(ctx, p, ADD, out)
+    }
+    // what it is, as item.vsh reads it
+    let lift = o.way > 3
+    let bits = if there {
+        u32.wrap(t.x & 63) | u32.wrap(t.z & 63) << 6
+    } else {
+        u32.wrap(o.x & 63) | u32.wrap(o.z & 63) << 6 | u32.wrap(o.way) << 12 | u32.wrap(if lift { o.car } else { (o.dx + 146) * 293 + o.dz + 146 }) << 15
+    }
+    var data: List<u8> = []
+    varint(mut data, number)
+    let (vx, vy, vz) = if there { (t.x, 2048, t.z) } else if lift { (t.x, 1024 + UP, t.z) } else { (t.x - o.dx, 1024, t.z - o.dz) }
+    data.extend(MOVED)
+    for v in [f64(vx) + 0.5 - x, f64(t.y + vy) + 0.5 - UNDER, f64(vz) + 0.5 - z] {
+        put_f32_be(mut data, f32.nearest(v))
+    }
+    // the game has turned an item half around already, and a block the other way than this counts
+    let half = -f64(t.turn * 90 + 180) * PI / 360.0
+    data.extend(TURNED)
+    for v in [0.0, sin(half), 0.0, cos(half)] {
+        put_f32_be(mut data, f32.nearest(v))
+    }
+    data.extend(LIGHT)
+    varint(mut data, usize(bits >> 24 & 15) << 4 | usize(bits >> 28) << 20)
+    data.extend(RANGE)
+    put_f32_be(mut data, 100.0f32)
+    data.extend(ITEM)
+    data.push(1)
+    varint(mut data, PAPER)
+    // three parts of its own, and none of a sheet's that it hasn't
+    data.extend([3u8, 0, MODEL])
+    put_text(mut data, "nowhere:look/{t.model}")
+    data.extend([COLORS, 0, 0, 0, 1])
+    put_i32_be(mut data, i32.wrap(bits & 0xFFFFFF))
+    data.extend([SHINES, 1, 255])
+    try send(ctx, p, DATA, data)
+}

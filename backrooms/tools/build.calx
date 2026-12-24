@@ -13,6 +13,7 @@ import bake.{Baked, PER, bake, middle}
 import place.{enter}
 import figure.{figure}
 import furnish.{Furniture, furnish}
+import looks.{looks}
 import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
 import marks.{mark}
@@ -244,6 +245,7 @@ fn main() ! Error {
     try write_text("{ROOT}/plan.txt", draw(l))
     if args().contains("models") {
         try plugin(l, sets)
+        try looks()
         return
     }
     let dir = "{ROOT}/pack/assets/backrooms/textures/block"
@@ -261,6 +263,7 @@ fn main() ! Error {
         try atlas(l, sets, baked, try Image.open("{SCAN}_Color.png"), try Image.open("{SCAN}_Displacement.png"))
     }
     try plugin(l, sets)
+    try looks()
     var pixels = a.pixels.copy()
     try mark(mut pixels)
     let im = Image.from_pixels(WIDE, TALL, Kind.Rgba, pixels)

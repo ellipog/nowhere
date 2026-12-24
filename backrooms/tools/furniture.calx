@@ -54,9 +54,8 @@ const LONG: [(str, usize); 5] = [("curtain", 12), ("curtain_top", 14), ("rope", 
 /// What hangs from the ceiling, from this one on.
 const FROM_CEILING: [str; 2] = ["chandelier", "ceiling_fan"]
 const CHANDELIER: usize = 22
-/// The first of the cars isn't on a wire that's attached, and the last is.
+/// The first of the cars, on wires that aren't attached.
 const CAR: usize = 16
-const LAST_CAR: usize = 24
 
 /// As many leaves as there are: each tree's, and then those again that somebody put there.
 fn leaves(kind: usize) -> [String; 4] {
@@ -115,10 +114,6 @@ fn wire_of(attached: bool, n: usize) -> String {
     return "minecraft:tripwire[attached={attached},disarmed=true,powered={n < 16},north={n & 1 != 0},east={n & 2 != 0},south={n & 4 != 0},west={n & 8 != 0}]"
 }
 
-fn car_wire(kind: usize, facing: usize) -> (bool, usize) {
-    return if kind == 4 { (true, LAST_CAR + facing) } else { (false, CAR + kind * 4 + facing) }
-}
-
 /// What each state of tripwire that's ours looks like: whether it's attached, its number, the model, and its turn. The first two
 /// of those that are attached are loose walls.
 pub fn wires() -> List<(bool, usize, String, i32)> {
@@ -143,8 +138,7 @@ pub fn wires() -> List<(bool, usize, String, i32)> {
     }
     for (kind, name) in CARS.enumerate() {
         for (i, (_, turn)) in FACINGS.enumerate() {
-            let (attached, n) = car_wire(kind, i)
-            out.push((attached, n, String(name), turn))
+            out.push((false, CAR + kind * 4 + i, String(name), turn))
         }
     }
     return out
@@ -235,11 +229,7 @@ pub fn furniture_blocks() -> List<(String, String)> {
         out.push((String(name), "\{{wire},{on_desk},shown:\"{wire_of(true, CHANDELIER + i)}\"\}"))
     }
     for (kind, name) in CARS.enumerate() {
-        let shown = [0usize, 1, 2, 3].map(|i| {
-            let (attached, n) = car_wire(kind, i)
-            wire_of(attached, n)
-        })
-        out.push((String(name), "\{{wire},{if kind == 4 { on_desk } else { on_floor }},{facing},{by_facing(shown)}\}"))
+        out.push((String(name), "\{{wire},{on_floor},{facing},{by_facing([0usize, 1, 2, 3].map(|i| wire_of(false, CAR + kind * 4 + i)))}\}"))
     }
     for (kind, name) in SLABBED.enumerate() {
         // the server only takes a block that breaks as slowly as the one it's shown as
@@ -335,10 +325,6 @@ pub fn furniture_models(models: str, states: str) ! Error {
             println("{name} {seed} (layer {layer}) goes {over:.2} too far for a model")
         }
         made[i] = if parts.len() == 0 { String(EMPTY) } else { model(parts) }
-        if ["doorway", "door_frame", "door_leaf"].contains(name) {
-            // a doorway's color says where it leads, and that of the others that they're of the level
-            made[i] = made[i].replace("\"texture\": \"#all\"", "\"texture\": \"#all\", \"tintindex\": 0")
-        }
     }
     var files: List<String> = []
     for (i, (file, _, _, _, _)) in making.enumerate() {

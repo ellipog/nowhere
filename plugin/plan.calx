@@ -106,3 +106,44 @@ pub fn leads(x: i32, z: i32, faces: i32) -> Landing? {
     }
     return none
 }
+
+/// How far over a lift its car is.
+pub const UP: i32 = 136
+
+/// What's in a place of a lift's car, by how far to the right of the lift's left block it is, how far into the wall, and how far over its
+/// floor: what one stands on and in, some light, and the block that's all one sees. The front is shut or not.
+pub fn car_part(right: i32, deep: i32, up: i32, shut: bool) -> str {
+    if right == 0 and deep == 0 and up == 1 {
+        return "car"
+    }
+    let inner = right >= 0 and right <= 1 and deep >= -1 and deep <= 1
+    if up == -1 or up == 2 or not inner or (deep == -1 and shut) {
+        return "minecraft:barrier"
+    }
+    return if deep == -1 { "minecraft:air" } else { "minecraft:light[level=12]" }
+}
+
+/// The parts of all cars that are in the chunk that begins here, shut: which of its columns, how high over the carpet, and the state.
+pub fn cars_in(x0: i32, z0: i32) -> List<(usize, i32, String)> {
+    var out: List<(usize, i32, String)> = []
+    for pz in (z0 - 4).floor_div(SIDE)..(z0 + 19).floor_div(SIDE) + 1 {
+        for px in (x0 - 4).floor_div(SIDE)..(x0 + 19).floor_div(SIDE) + 1 {
+            let (lx, lz, faces) = lift_in(px, pz) else continue
+            let (ax, az) = [(0, -1), (1, 0), (0, 1), (-1, 0)][usize.wrap(faces)]
+            for deep in -2..3 {
+                for right in -1..3 {
+                    let (x, z) = (lx + az * right - ax * deep - x0, lz - ax * right - az * deep - z0)
+                    if x < 0 or x > 15 or z < 0 or z > 15 {
+                        continue
+                    }
+                    for up in -1..3 {
+                        let part = car_part(right, deep, up, true)
+                        let state = if part == "car" { "nowhere:car[facing={["north", "east", "south", "west"][usize.wrap(faces)]}]" } else { String(part) }
+                        out.push((usize.wrap(z * 16 + x), 1 + UP + up, state))
+                    }
+                }
+            }
+        }
+    }
+    return out
+}

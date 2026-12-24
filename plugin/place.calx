@@ -6,6 +6,7 @@ import calcite.attrs.{Owner, every, on, override, session}
 import calcite.kit.{Event, log, to_bytes}
 import level.{BOTTOM, D, FURNITURE_FIRST, LAYERS, LEVEL, STATES, W, WHEN, WITH_CHAIR, WITH_HOLE}
 import pieces.{ACROSS, DOWN, SIDE, chair_at, hole_at, piece_at, set_at}
+import plan.{UP, cars_in}
 import slips.{Landing, way_out}
 import std.nbt.{Tag}
 
@@ -116,6 +117,16 @@ pub fn generator(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! Abi
                     }
                 }
             }
+        }
+        try ctx.worldgen_section_write(sy, section)
+    }
+    // the cars of the lifts, high up
+    let cars = cars_in(stage.chunk_x * 16, stage.chunk_z * 16)
+    if not cars.is_empty() {
+        let sy = (BOTTOM + 1 + UP).floor_div(16)
+        var section = try ctx.worldgen_section_read(sy)
+        for (column, y, state) in cars {
+            section.states[usize.wrap((BOTTOM + y).floor_mod(16)) * 256 + column] = try ctx.block_state_resolve(state.copy())
         }
         try ctx.worldgen_section_write(sy, section)
     }

@@ -52,16 +52,6 @@ int byte_of(uint word, int n) {
     return int((word >> uint(8 * n)) & 255u);
 }
 
-// How much light a corner of the furniture gets, which is hidden in its place in the texture. Between a quarter and three of
-// a pixel there's one bit for which end of the picture it is, and six for the two corners at that end: those across have the
-// first three bits of each one's light, and those down the last three. See backrooms/tools/parts.calx.
-float hidden_light(vec2 pixel) {
-    ivec2 bits = ivec2((fract(pixel) - 0.25) * 256.0 + 0.5);
-    ivec2 end = bits >> 6;
-    float much = float(((bits.x >> (3 * end.y)) & 7) * 8 + ((bits.y >> (3 * end.x)) & 7)) / 63.0;
-    return much * much;
-}
-
 vec4 point_of(int shape, int corner) {
     return uintBitsToFloat(texelFetch(TerrainVertexBuffer, shape + corner * PER_BAKED_FACE_VERTEX_INCREMENT));
 }

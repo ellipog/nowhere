@@ -8,18 +8,19 @@ import calcite.{AbiError, BlockBox, BlockPos, Chunk, Entity, Location, Player, R
 import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import config.{Config}
-import cover.{cover, cover_there, shift_bits}
+import cover.{cover}
 import mirror.{Guest, Image, Looks, go, leave, look_away, look_in, stand, visit, wipe}
 import noises.{AHEAD, EYES, Ears, floor, quiet}
 import pack.{hush}
 import pieces.{CELLAR, HOTEL, SIDE, TILES, WARD, kind_at}
 import place.{WORLD}
-import plan.{lift_in}
+import plan.{UP, car_part, lift_in}
 import sight.{turned}
 import slips.{Landing}
 import sounds.{chance, play}
 import std.math.{PI, atan2, cos, sin}
-import std.nbt.{Tag, parse_snbt}
+import std.nbt.{parse_snbt}
+import things.{Opening, Thing, behind, car_of, keeps, reveal}
 
 /// How long one of the shader's rounds takes, and how much earlier a block changes, so every client has it by then.
 const ROUND: i64 = 64
@@ -28,8 +29,6 @@ const EARLY: i64 = 2
 const OPENED: i64 = 40
 /// Ticks between two looks at who walks in and out.
 const STEP: i64 = 1
-/// How far over a lift its car is.
-pub const UP: i32 = 136
 /// Half as wide as the car is, and as its doors are.
 const WIDE: f64 = 0.95
 /// And how deep it is, where its mirror is.
@@ -48,8 +47,12 @@ const CLOSES: i32 = 5
 /// It's away with somebody in it.
 const RIDES: i32 = 6
 const ARRIVES: i32 = 7
-/// Its car is open, and what's in front of it is dark.
-const THERE: i32 = 8
+/// Its car came from another lift, with somebody in it.
+const NEARS: i32 = 8
+/// Ticks until who's in a car that came is looked for, as their game takes a while to get there, and until one can walk out between doors
+/// that open.
+const GETS_THERE: i64 = 30
+const LETS_OUT: i64 = 22
 
 /// Where a lift is: the block in the middle of the three on its left, and which way it faces from north around by the east.
 @nbt
@@ -138,19 +141,9 @@ pub struct Lift {
     pub guest: Guest = Guest {}
     /// Those who see themselves in the mirror from outside.
     pub before: List<Looks> = []
-}
-
-impl Lift {
-    /// Where one comes out, which is where one went in if it goes nowhere.
-    fn goes(self) -> Spot {
-        return if self.found { self.to } else { self.spot }
-    }
-
-    /// How far that is.
-    fn way(self) -> (i32, i32) {
-        let to = self.goes()
-        return (to.x - self.spot.x, to.z - self.spot.z)
-    }
+    /// When its car came from another lift, and whether one can walk out of it already.
+    pub since: i64 = 0
+    pub free: bool = false
 }
 
 /// The lifts in a chunk that do something.
@@ -165,10 +158,11 @@ pub struct Lifts {
 /// Ticks without anything looking after a lift that does something, until it gets somebody new for that.
 const LOST: i64 = 30
 
-/// The lift someone rides in, or has just come out of.
+/// The lift someone rides in, whether they've just been set over to it from another, and whether they've just walked out.
 @session(per: Owner.Player)
 pub struct Ride {
     pub rides: bool = false
+    pub comes: bool = false
     pub out: bool = false
     pub spot: Spot = Spot {}
 }
@@ -214,10 +208,21 @@ fn another(ctx: RegionCtx, from: Spot, on: i32) -> Spot? ! AbiError {
             break
         }
     }
-    if found.is_empty() {
-        return none
+    while not found.is_empty() {
+        let s = found.swap_remove(usize.wrap((try ctx.random_u64()) % u64(found.len())))
+        if not (try busy(ctx, from, s)) {
+            return some(s)
+        }
     }
-    return some(found[usize.wrap((try ctx.random_u64()) % u64(found.len()))])
+    return none
+}
+
+/// Whether a lift does something already.
+fn busy(ctx: RegionCtx, from: Spot, s: Spot) -> bool ! AbiError {
+    let world = try ctx.world_by_name(String(WORLD))
+    // where nothing is loaded nothing goes on
+    let ok(chunk) = ctx.chunk_at(world, s.x >> 4, s.z >> 4) else return false
+    return s == from or (try Lifts.of(ctx, chunk)).all.any(|l| l.spot == s)
 }
 
 // ---- calling one
@@ -385,11 +390,12 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
             CLOSES => {
                 try show(ctx, world, l.spot, "lift")
                 if l.riders.is_empty() {
-                    try clear(ctx, world, l.spot)
+                    try shut(ctx, world, l.spot)
                     l.does = IDLE
                     return
                 }
                 try car(ctx, world, l.spot, "car")
+                try pane(ctx, world, l.spot, 0)
                 if not l.found {
                     // it goes where it wants to
                     if let to = try another(ctx, l.spot, -1) {
@@ -399,47 +405,143 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
                     }
                 }
                 try sound(ctx, world, "lift_way", x, high, z, 1.0)
-                if (try Config.get(ctx)).figure_minutes > 0.0 and (try chance(ctx)) < 0.3 {
-                    try somebody(ctx, world, mut l)
-                }
                 l.does = RIDES
-                l.at += ROUND * (2 + i64.saturate(1.9 * try chance(ctx)))
+                l.at += ROUND
             }
             RIDES => {
-                try go(ctx, mut l.guest)
-                try build(ctx, world, l.spot, "car_arriving", true)
-                try sound(ctx, world, "lift_ding", x, high + 0.6, z, 1.0)
-                try sound(ctx, world, "lift_doors", x, high, z, 1.0)
-                l.does = ARRIVES
-                l.at += EARLY + OPENED
-                try view(ctx, world, l, true)
-                for r in l.riders {
-                    let p = try ctx.player_by_uuid(r.who)
-                    let (dx, dz) = l.way()
-                    try cover_there(ctx, p, now, 700, dx, dz)
+                if l.found {
+                    try set_over(ctx, l, now)
+                    try shut(ctx, world, l.spot)
+                    l.riders = []
+                    l.does = IDLE
+                    return
                 }
+                l.does = NEARS
+                l.at += ROUND
             }
-            ARRIVES => {
-                try car(ctx, world, l.spot, "car_there")
-                try view(ctx, world, l, false)
-                l.does = THERE
-                l.at = now + 400
+            NEARS => {
+                try go(ctx, mut l.guest)
+                try show(ctx, world, l.spot, "lift_opening")
+                try build(ctx, world, l.spot, "car_arriving", false)
+                for y in [low, high] {
+                    try sound(ctx, world, "lift_ding", x, y + 0.6, z, 1.0)
+                    try sound(ctx, world, "lift_doors", x, y, z, 1.0)
+                }
+                l.does = ARRIVES
+                l.free = false
+                l.at += EARLY + OPENED
             }
             _ => {
-                // whoever is still in there has had enough time
-                for s in try l.spot.people(ctx, world, -1, 1, Landing.y() + UP) {
-                    try step_out(ctx, world, l, s, now)
-                }
-                l.riders = []
+                try show(ctx, world, l.spot, "lift_open")
+                try build(ctx, world, l.spot, "car_waiting", true)
+                // whoever stays in there goes on to another
+                l.found = false
+                l.does = OPEN
+                l.at = round_from(now, 190)
             }
         }
     }
+    if l.does == ARRIVES and not l.free and l.at - now <= OPENED - LETS_OUT {
+        try build(ctx, world, l.spot, "car_arriving", true)
+        l.free = true
+    }
+    if l.does == NEARS and l.at - now == 90 and (try Config.get(ctx)).figure_minutes > 0.0 and (try chance(ctx)) < 0.3 {
+        try somebody(ctx, world, mut l)
+    }
+    if l.does == RIDES and l.found and l.at - now < 20 {
+        // so their game has it by then
+        for r in l.riders {
+            try car_there(ctx, try ctx.player_by_uuid(r.who), l.to, "car", now, 20)
+        }
+    }
     try walk(ctx, world, mut l, now)
+    if now % 5 == 0 {
+        try view(ctx, world, l, now)
+    }
     try while_there(ctx, world, mut l)
-    if (l.does == THERE or l.does == RIDES or l.does == ARRIVES) and l.riders.is_empty() {
+    if (l.does == RIDES or l.does == NEARS or l.does == ARRIVES) and l.riders.is_empty() and now > l.since + GETS_THERE {
         try go(ctx, mut l.guest)
-        try clear(ctx, world, l.spot)
+        try show(ctx, world, l.spot, "lift")
+        try shut(ctx, world, l.spot)
         l.does = IDLE
+    }
+}
+
+/// What one sees out of a lift's car, by what that does.
+fn opening(s: Spot, does: i32) -> Opening {
+    return Opening { x: s.x, z: s.z, way: 4 + s.faces, dx: 0, dz: 0, car: does }
+}
+
+/// Has everyone in a car see the rooms out of its doors, and what stands there, which they also have down there for when they've walked out.
+fn view(ctx: RegionCtx, world: World, l: Lift, now: i64) ! AbiError {
+    let does = if l.does == ARRIVES { 3 } else if l.does == OPEN or l.does == OPENS { 1 } else if l.does == CLOSES { 2 } else { return }
+    if does == 1 {
+        // the car for those who may walk in
+        for s in try l.spot.people(ctx, world, -4, -1, Landing.y()) {
+            try car_there(ctx, try ctx.player_by_uuid(s.who), l.spot, "car_waiting", now, 9)
+        }
+    }
+    let o = opening(l.spot, does)
+    var all: List<Thing>? = none
+    for r in l.riders {
+        let p = try ctx.player_by_uuid(r.who)
+        try cover(ctx, p, now, 12)
+        for there in [false, true] {
+            if not (try keeps(ctx, p, o, there, now, 12)) {
+                if all == none {
+                    all = some(behind(o))
+                }
+                try reveal(ctx, p, o, all!, there, now, 12)
+            }
+        }
+    }
+}
+
+/// Puts what one sees out of the car's doors into them, or takes it away for 0.
+fn pane(ctx: RegionCtx, world: World, spot: Spot, does: i32) ! AbiError {
+    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
+    let at = spot.block(0, 0, Landing.y() + UP + 1)
+    for e in try ctx.entities_in_box(world, BlockBox { min_x: at.x, min_y: at.y, min_z: at.z, max_x: at.x, max_y: at.y, max_z: at.z }) {
+        if e.kind != kind.raw {
+            continue
+        }
+        if does == 0 {
+            try ctx.entity_remove(Entity { raw: e.entity })
+            continue
+        }
+        let ok(change) = parse_snbt("\{brightness:\{block:{does},sky:0\}\}") else return
+        try ctx.entity_nbt_merge(Entity { raw: e.entity }, to_bytes(change))
+        return
+    }
+    if does == 0 {
+        return
+    }
+    let ok(spec) = parse_snbt("\{Rotation:[{spot.faces * 90}f,0f],view_range:2f,brightness:\{block:{does},sky:0\},item:\{id:\"minecraft:paper\",count:1,components:\{\"minecraft:item_model\":\"nowhere:car_view\"\}\}\}") else fail AbiError { code: -1 }
+    _ = try ctx.entity_spawn(world, kind, Vec3 { x: f64(at.x) + 0.5, y: f64(at.y) + 0.5, z: f64(at.z) + 0.5 }, to_bytes(spec))
+}
+
+/// The car of a lift as something that's shown, for until someone's game has the block.
+fn car_there(ctx: RegionCtx, p: Player, spot: Spot, name: str, now: i64, ticks: i64) ! AbiError {
+    let o = Opening { x: spot.x, z: spot.z, way: 8, dx: 0, dz: 0, car: 0 }
+    if not (try keeps(ctx, p, o, true, now, ticks)) {
+        try reveal(ctx, p, o, [car_of(spot.x, spot.z, spot.faces, name)], true, now, ticks)
+    }
+}
+
+/// Puts everyone in a car in the one of the lift it goes to, as they are in there.
+fn set_over(ctx: RegionCtx, l: Lift, now: i64) ! AbiError {
+    let by = Vec3 { x: f64(l.to.x - l.spot.x), y: 0.0, z: f64(l.to.z - l.spot.z) }
+    let (x, z) = l.to.outside(0.0, 1.0)
+    for r in l.riders {
+        try leave(ctx, r.image)
+        let p = try ctx.player_by_uuid(r.who)
+        try car_there(ctx, p, l.to, "car", now, 60)
+        try ctx.player_move_by(p, by)
+        try (Ride { rides: true, comes: true, spot: l.to }).put(ctx, p)
+        for name in ["lift_music", "lift_way"] {
+            try hush(ctx, p, name)
+        }
+        try play(ctx, p, "lift_way", x, f64(Landing.y() + UP) + 1.6, z, 1.0, 1.0)
     }
 }
 
@@ -449,17 +551,20 @@ fn walk(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
         return
     }
     var aboard: List<Rider> = []
-    let below = l.does == OPEN or (l.does == OPENS and l.at - now < 26)
+    let below = l.does == OPEN or (l.does == OPENS and l.at - now < 26) or (l.does == ARRIVES and l.free)
     for s in try l.spot.people(ctx, world, -1, 1, Landing.y() + UP) {
         let was = l.riders.find(|r| r.who == s.who)
         // out before its doors, where there's no wall to be in down there
         let goes_out = s.deep < -0.68 or (s.deep < -0.32 and s.deep < (if let r = was { r.deep } else { s.deep }) - 0.01)
         if goes_out and below {
-            // back into the room
-            try ctx.player_move_by(try ctx.player_by_uuid(s.who), Vec3 { x: 0.0, y: f64(-UP), z: 0.0 })
-            try left(ctx, s.who, none)
-        } else if goes_out and (l.does == THERE or l.does == ARRIVES) {
-            try step_out(ctx, world, l, s, now)
+            // into the room that's under it
+            let p = try ctx.player_by_uuid(s.who)
+            try cover(ctx, p, now, 40)
+            try ctx.player_move_by(p, Vec3 { x: 0.0, y: f64(-UP), z: 0.0 })
+            for name in ["lift_music", "lift_way"] {
+                try hush(ctx, p, name)
+            }
+            try (Ride { out: true }).put(ctx, p)
         } else {
             var image = if let r = was { r.image.copy() } else { Image {} }
             if s.seen {
@@ -496,7 +601,9 @@ fn walk(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
             }
         }
     }
-    l.riders = aboard
+    if not aboard.is_empty() or now > l.since + GETS_THERE {
+        l.riders = aboard
+    }
 }
 
 /// Puts someone in the mirror, behind whoever is in the car, by its doors.
@@ -566,50 +673,6 @@ fn before(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
     l.before = here
 }
 
-/// Takes someone out of a car that's there, to where that is.
-fn step_out(ctx: RegionCtx, world: World, l: Lift, s: Someone, now: i64) ! AbiError {
-    let p = try ctx.player_by_uuid(s.who)
-    // it takes their game a while to have what's there
-    try cover(ctx, p, now, 160)
-    if s.deep < -0.3 {
-        let (dx, dz) = l.way()
-        try ctx.player_move_by(p, Vec3 { x: f64(dx), y: f64(-UP), z: f64(dz) })
-    } else {
-        // whoever stayed in there is put out
-        try put(ctx, world, s, l.spot, l.goes(), s.right, -0.45, 0)
-    }
-    try left(ctx, s.who, some(l.goes()))
-}
-
-/// Has the rooms of where a car is show in its doors, while they open or after.
-fn view(ctx: RegionCtx, world: World, l: Lift, opens: bool) ! AbiError {
-    try unseen(ctx, world, l.spot)
-    let (dx, dz) = l.way()
-    let at = l.spot.block(0, 0, Landing.y() + UP + 1)
-    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
-    let ok(spec) = parse_snbt("\{Rotation:[{l.spot.faces * 90}f,0f],view_range:2f,brightness:\{block:{if opens { 3 } else { 2 }},sky:2\},item:\{id:\"minecraft:paper\",count:1,components:\{\"minecraft:custom_model_data\":\{colors:[{shift_bits(dx, dz)}]\},\"minecraft:item_model\":\"nowhere:car_view\"\}\}\}") else fail AbiError { code: -1 }
-    _ = try ctx.entity_spawn(world, kind, Vec3 { x: f64(at.x) + 0.5, y: f64(at.y) + 0.5, z: f64(at.z) + 0.5 }, to_bytes(spec))
-}
-
-fn unseen(ctx: RegionCtx, world: World, spot: Spot) ! AbiError {
-    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
-    let at = spot.block(0, 0, Landing.y() + UP + 1)
-    for e in try ctx.entities_in_box(world, BlockBox { min_x: at.x, min_y: at.y, min_z: at.z, max_x: at.x, max_y: at.y, max_z: at.z }) {
-        if e.kind == kind.raw {
-            try ctx.entity_remove(Entity { raw: e.entity })
-        }
-    }
-}
-
-/// Notes that someone isn't in the car any more, and which lift they came out of if that's another one.
-fn left(ctx: RegionCtx, who: Uuid, to: Spot?) ! AbiError {
-    let p = try ctx.player_by_uuid(who)
-    for name in ["lift_music", "lift_way"] {
-        try hush(ctx, p, name)
-    }
-    try (Ride { rides: false, out: to != none, spot: to ?? Spot {} }).put(ctx, p)
-}
-
 /// Puts someone at a place in or in front of a lift, as they stood in or before another.
 fn put(ctx: RegionCtx, world: World, s: Someone, from: Spot, to: Spot, right: f64, deep: f64, up: i32) ! AbiError {
     let p = try ctx.player_by_uuid(s.who)
@@ -639,42 +702,29 @@ fn build(ctx: RegionCtx, world: World, spot: Spot, name: str, open: bool) ! AbiE
     let y = Landing.y() + UP
     for deep in -2..3 {
         for right in -1..3 {
-            let inner = right >= 0 and right <= 1 and deep >= -1 and deep <= 1
             for up in -1..3 {
-                let what = if up == -1 or up == 2 or not inner {
-                    "minecraft:barrier"
-                } else if deep == -1 {
-                    if open { "minecraft:air" } else { "minecraft:barrier" }
-                } else {
-                    "minecraft:light[level=12]"
-                }
-                if right != 0 or deep != 0 or up != 1 {
-                    try place_at(ctx, world, spot.block(right, deep, y + up), String(what))
+                let part = car_part(right, deep, up, not open)
+                if part != "car" {
+                    try place_at(ctx, world, spot.block(right, deep, y + up), String(part))
                 }
             }
         }
     }
     try car(ctx, world, spot, name)
+    try pane(ctx, world, spot, match name { "car_waiting" => 1, "car_leaving" => 2, "car_arriving" => 3, _ => 0 })
 }
 
-/// Takes the car away again, and whoever is in its mirror.
-fn clear(ctx: RegionCtx, world: World, spot: Spot) ! AbiError {
-    try unseen(ctx, world, spot)
+/// Shuts the car, and takes whoever is in its mirror away.
+fn shut(ctx: RegionCtx, world: World, spot: Spot) ! AbiError {
     let (a, b) = (spot.block(-1, 1, Landing.y() + UP - 1), spot.block(2, 5, Landing.y() + UP + 2))
     try wipe(ctx, world, BlockBox { min_x: a.x.min(b.x), min_y: a.y, min_z: a.z.min(b.z), max_x: a.x.max(b.x), max_y: b.y, max_z: a.z.max(b.z) })
-    for deep in -2..3 {
-        for right in -1..3 {
-            for up in -1..3 {
-                try place_at(ctx, world, spot.block(right, deep, Landing.y() + UP + up), String("minecraft:air"))
-            }
-        }
-    }
+    try build(ctx, world, spot, "car", false)
 }
 
 // ---- for someone in the level, every beat
 
-/// Has the lift someone came out of stand open behind them and close, and puts lifts right that were on their way as the server went
-/// down. False for someone up there without one.
+/// Has the lift go on that someone was set over to, and puts lifts right that were on their way as the server went down. False for someone
+/// up there without one.
 pub fn ride_on(ctx: RegionCtx, world: World, p: Player, at: Location, now: i64) -> bool ! AbiError {
     let ride = try Ride.of(ctx, p)
     if at.y > 100.0 {
@@ -682,26 +732,32 @@ pub fn ride_on(ctx: RegionCtx, world: World, p: Player, at: Location, now: i64) 
             // they can still be on their way out
             return ride.out
         }
-        let chunk = try ctx.chunk_at(world, ride.spot.x >> 4, ride.spot.z >> 4)
+        if ride.comes and (f64(ride.spot.x) - at.x).abs() + (f64(ride.spot.z) - at.z).abs() > 8.0 {
+            return true
+        }
+        // the level around it can still be on its way
+        let ok(chunk) = ctx.chunk_at(world, ride.spot.x >> 4, ride.spot.z >> 4) else return true
         var lifts = try Lifts.of(ctx, chunk)
+        if ride.comes {
+            if not lifts.all.any(|l| l.spot == ride.spot) {
+                try shut(ctx, world, ride.spot)
+                lifts.all.push(Lift { spot: ride.spot, does: NEARS, at: round_from(now, ROUND + i64.saturate(120.0 * try chance(ctx))), since: now })
+                try go_on(ctx, chunk, mut lifts, now)
+            }
+            let floor_ = f64(Landing.y() + UP)
+            if at.y < floor_ {
+                // they sank a little, as long as their game had no floor there
+                try ctx.player_teleport(p, Location { world: world.raw, x: at.x, y: floor_, z: at.z, yaw: at.yaw, pitch: at.pitch })
+            }
+            try (Ride { rides: true, spot: ride.spot }).put(ctx, p)
+            return true
+        }
         if not lifts.all.is_empty() and now - lifts.seen > LOST {
             try go_on(ctx, chunk, mut lifts, now)
         }
         return lifts.all.any(|l| l.spot.x == ride.spot.x and l.spot.z == ride.spot.z)
     }
     if ride.rides or ride.out {
-        let spot = ride.spot
-        if ride.out {
-            // the level around it can still be on its way
-            let ok(chunk) = ctx.chunk_at(world, spot.x >> 4, spot.z >> 4) else return true
-            var lifts = try Lifts.of(ctx, chunk)
-            if not lifts.all.any(|l| l.spot.x == spot.x and l.spot.z == spot.z) {
-                try show(ctx, world, spot, "lift_open")
-                try build(ctx, world, spot, "car_waiting", true)
-                lifts.all.push(Lift { spot: spot, does: OPEN, at: round_from(now, 40) })
-                try go_on(ctx, chunk, mut lifts, now)
-            }
-        }
         try Ride.clear(ctx, p)
         return true
     }
@@ -725,7 +781,7 @@ pub fn ride_on(ctx: RegionCtx, world: World, p: Player, at: Location, now: i64) 
         let is_ = try ctx.block_state_name(try ctx.block_get(world, s.block(0, 0, Landing.y() + 1)))
         if is_.starts_with("nowhere:lift_") {
             try show(ctx, world, s, "lift")
-            try clear(ctx, world, s)
+            try shut(ctx, world, s)
         }
     }
     return true

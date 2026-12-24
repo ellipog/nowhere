@@ -8,6 +8,11 @@
 #include <minecraft:projection.glsl>
 #include <minecraft:light.glsl>
 #include <backrooms:pieces.glsl>
+#if defined(GLINT) && !defined(GLINT_SPECIAL) && !defined(OIT_ALPHA_ONLY)
+// Furniture that's shown as items goes with what shines, so there's a program for just that
+#define THINGS
+#include <backrooms:moves.glsl>
+#endif
 
 layout(location = 0) in vec3 Position;
 layout(location = 1) in vec4 Color;
@@ -20,6 +25,7 @@ layout(location = 5) in vec2 UV3;
 layout(location = 6) in vec3 Normal;
 
 #ifndef OIT_ALPHA_ONLY
+uniform sampler2D Sampler0;
 uniform sampler2D Sampler1;
 uniform sampler2D Sampler2;
 #endif
@@ -32,8 +38,8 @@ layout(location = 4) out vec3 eye;
 layout(location = 5) out vec3 normal;
 layout(location = 6) out vec2 area;
 // How bright the lamps are, the light there, and what it is: something in the level, 1 for what's on the screen, 2 for a sheet that someone
-// reads, 3 for a thing that's of the level itself, 4 for the rooms, 5 for rooms somewhere else, and 6 for those behind the open doors of a
-// lift's car, or 7 while they open
+// reads, 3 for a thing that's of the level itself, 4 for the rooms, and 5 for those one sees out of a lift's car, with what that does in its
+// light
 layout(location = 7) flat out vec4 lit;
 layout(location = 8) out float plain;
 // What makes a depth of a place, for the rooms
@@ -41,10 +47,68 @@ layout(location = 9) flat out vec4 deep;
 layout(location = 10) flat out vec4 wide;
 // Where what one sees is seen from, which sways as one walks. Places are counted from where it would be without that.
 layout(location = 11) flat out vec3 origin;
+#ifdef THINGS
+// For furniture: where it is in the level, from the block in the last on the carpet, with which furniture stands around it, and what it's
+// seen through. That's the door's corner from the camera and the way one goes through, and 4 more for a lift, with what its car does.
+layout(location = 12) out vec3 there;
+layout(location = 13) flat out ivec3 base;
+layout(location = 14) flat out vec3 door;
+layout(location = 15) flat out ivec2 door_is;
+#endif
 
 bool is_color(float r) {
     return all(lessThan(abs(Color.rgb * 255.0 - vec3(r, r + 1.0, r + 2.0)), vec3(0.4)));
 }
+
+#ifdef THINGS
+// A corner of some of the level's furniture, `at` that from the camera. plugin/things.calx puts it there, 1024 blocks higher if it's seen
+// through a door, and 2048 if it's just there. The rest is in its color and its light, which has the highest 8 bits: the block of the door
+// or of itself, 6 bits each for the last of its two numbers. If it's seen through a door 3 more say what that is and which way it goes, and
+// then how far it is from where it's seen to where it is. For a lift that's always the same, and there's what the car does instead.
+void thing_at_last(vec3 at, bool through) {
+    ivec3 c = ivec3(Color.rgb * 255.0 + 0.5);
+    uint bits = uint(c.r << 16 | c.g << 8 | c.b) | uint(UV2.x >> 4) << 24 | uint(UV2.y >> 4) << 28;
+    ivec2 last = ivec2(bits & 63u, bits >> 6 & 63u);
+    ivec2 block = ((last - CameraBlockPos.xz + 32) & 63) - 32;
+    ivec3 by = ivec3(0);
+    if (through) {
+        door_is = ivec2(bits >> 12 & 7u, bits >> 15);
+        by = door_is.x > 3 ? ivec3(0, -136, 0) : ivec3(door_is.y / 293 - 146, 0, door_is.y % 293 - 146);
+        door = vec3(block.x, 64 - by.y - CameraBlockPos.y, block.y) + CameraOffset;
+    }
+    ivec3 from = CameraBlockPos + by;
+    base.xy = part_of(from.xz, 240) * 240;
+    vec3 out_ = vec3(from.x - base.x, from.y - 64, from.z - base.y) - CameraOffset;
+    there = at + out_;
+    ivec2 cell = through ? base.xy + ivec2(floor(there.xz)) : CameraBlockPos.xz + block;
+
+    vec2 off = fract(UV0 * vec2(textureSize(Sampler0, 0)));
+    plain = hidden_light(off);
+    if (is_moving(off)) {
+        // the same as in terrain.vsh, but for what only can be known from all of a side
+        plain = pow((off.y - 0.25) * 2.0, 2.0);
+        float time = GameTime * 1200.0;
+        vec3 middle = vec3(vec2(cell - base.xy) + 0.5, floor(there.y) + 0.5).xzy;
+        if (abs(off.x - SWAYS) < 0.02) {
+            float hangs = max(3.0 - there.y, 0.0);
+            float one = float(pick(cell, 83u) & 255u) * 0.0245;
+            there.xz += hangs * (0.6 + 0.4 * hangs) * (0.026 * sin(time * 1.31 + one) * vec2(sin(one * 3.0), cos(one * 3.0)) + 0.012 * sin(time * vec2(2.17, 1.93) + one * 5.0));
+        } else if (abs(off.x - SPINS) < 0.02 || abs(off.x - TURNS) < 0.02 && !through) {
+            vec3 n = abs(Normal);
+            vec3 axis = n.x > n.y && n.x > n.z ? vec3(1.0, 0.0, 0.0) : n.y > n.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+            there = middle + around(there - middle, axis, fan_at(cell, time, off.x < 0.12));
+        } else if (abs(off.x - BACKS) < 0.02) {
+            // what's behind a lift's mirror, which level.glsl does without here
+            there.y = -900.0;
+        }
+        at = there - out_;
+    }
+    eye = at;
+    base.z = sets_around(cell);
+    area = area_at(cell, there.xz - vec2(cell - base.xy));
+    lit.w = through ? 8.0 : 9.0;
+}
+#endif
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
@@ -53,9 +117,7 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     }
     bool sign_ = is_color(1.0);
-    // one that's for rooms somewhere else has its way there for a color, and light of its own
-    bool shifted = UV2 == ivec2(16, 32) && Color.rgb != vec3(1.0);
-    bool rooms = is_color(7.0) || shifted;
+    bool rooms = is_color(7.0);
     bool thing = is_color(253.0);
     if (sign_) {
         // someone holds a sheet of paper, which the camcorder has to know: a few pixels in a corner, right before the camera
@@ -83,9 +145,6 @@ void main() {
     vec2 place = Position.xz - CameraOffset.xz;
     area = area_at(CameraBlockPos.xz + ivec2(floor(place)), fract(place));
     plain = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, vec4(1.0)).r;
-    if (UV2.y == 32 && Color.rgb != vec3(1.0) && (UV2.x == 32 || UV2.x == 48)) {
-        lit.w = UV2.x == 32 ? 6.0 : 7.0;
-    }
     deep = vec4(0.0);
     wide = vec4(0.0);
     mat4 all_ = ProjMat * ModelViewMat;
@@ -107,6 +166,21 @@ void main() {
         eye = there.xyz / there.w;
         deep = vec4(all_[0][2], all_[1][2], all_[2][2], all_[3][2]);
         wide = vec4(all_[0][3], all_[1][3], all_[2][3], all_[3][3]);
-        lit.w = shifted ? 5.0 : 4.0;
+        lit.w = 4.0;
+    } else if (is_color(10.0)) {
+        lit.w = 5.0;
+        plain = float(UV2.x >> 4);
     }
+#ifdef THINGS
+    there = vec3(0.0);
+    base = ivec3(0);
+    door = vec3(0.0);
+    door_is = ivec2(0);
+    if (Position.y > 512.0) {
+        thing_at_last(Position - vec3(0.0, Position.y < 1536.0 ? 1024.0 : 2048.0, 0.0), Position.y < 1536.0);
+        gl_Position = all_ * vec4(eye, 1.0);
+        deep = vec4(all_[0][2], all_[1][2], all_[2][2], all_[3][2]);
+        wide = vec4(all_[0][3], all_[1][3], all_[2][3], all_[3][3]);
+    }
+#endif
 }

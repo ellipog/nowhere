@@ -16,24 +16,10 @@ struct Start {
     float far;
 };
 
-// The whole number below a part.
-ivec2 part_of(ivec2 at, int by) {
-    return (at + by * 200000) / by - 200000;
-}
-
 // At the camera, or as far from it as `eye`.
 Start from_here(vec3 eye, vec3 offset, ivec3 block) {
     ivec2 base = part_of(block.xz, 240) * 240;
     return Start(eye + vec3(block.x - base.x, block.y - 64, block.z - base.y) - offset, base, 0.0);
-}
-
-// From a lift's car, which is that far over the one it goes to, to where that is, as plugin/cover.calx has it: 7 bits each for how many
-// pieces that is, with 64 for none, and then 5 for the rest of the blocks.
-ivec3 shift_of(vec3 color) {
-    ivec3 c = ivec3(color * 255.0 + 0.5);
-    int bits = c.r << 16 | c.g << 8 | c.b;
-    ivec2 by = (ivec2(bits >> 17 & 127, bits >> 10 & 127) - 64) * SIDE + ivec2(bits >> 5 & 31, bits & 31);
-    return ivec3(by.x, -int(CAR_UP), by.y);
 }
 
 // On the other side of a doorway, for a place on it.
@@ -57,8 +43,8 @@ Start from_there(vec3 color, vec3 origin, vec3 eye, vec3 offset, ivec3 block) {
 }
 
 // What's there, and how far off as `far`, which is under 0 if nothing is. `ray` goes there from `origin`, where it's seen from, `rx` and
-// `ry` are how it changes a pixel over and a pixel up, and `things` is whether to draw what stands in the rooms as well, as plain boxes.
-vec3 along(sampler2D atlas, ivec2 corner, Start s, vec3 origin, vec3 ray, vec3 rx, vec3 ry, bool things, vec2 dark, vec3 ahead, float time, out float far) {
+// `ry` are how it changes a pixel over and a pixel up, and `door` is whether it's seen through one. What stands in the rooms comes from things.glsl.
+vec3 along(sampler2D atlas, ivec2 corner, Start s, vec3 origin, vec3 ray, vec3 rx, vec3 ry, bool door, vec2 dark, vec3 ahead, float time, out float far) {
     far = -1.0;
     ivec2 cell = ivec2(floor(s.at.xz));
     if (s.at.y < 0.02 || s.at.y > TOP - 0.02 || is_wall(atlas, corner, cell + to_sheet(s.base + cell) + s.base)) {
@@ -67,7 +53,7 @@ vec3 along(sampler2D atlas, ivec2 corner, Start s, vec3 origin, vec3 ray, vec3 r
     vec3 way = normalize(ray);
     vec3 n;
     Now now = now_at(area_at(s.base + cell, fract(s.at.xz)), dark, ahead, time);
-    vec4 seen = found(atlas, corner, s.at, s.base, origin + way * s.far, way, 0.0, now, things, 90, n);
+    vec4 seen = found(atlas, corner, s.at, s.base, origin + way * s.far, way, 0.0, now, false, 90, n);
     far = s.far + seen.a;
     if (n == vec3(0.0)) {
         return min(expose(through_air(seen.rgb, far, 0.3 * now.on.x, now)), vec3(0.98));
@@ -76,7 +62,7 @@ vec3 along(sampler2D atlas, ivec2 corner, Start s, vec3 origin, vec3 ray, vec3 r
     if (abs(n.y) > 0.5 && p.y > 0.05 && p.y < HEAD - 0.05) {
         // it's further than that, in the air between
         vec3 haze = through_air(vec3(0.0), 200.0, 0.6 * now.on.x, now);
-        if (!things) {
+        if (!door) {
             far = -1.0;
         }
         return min(expose(haze), vec3(0.98));
@@ -96,7 +82,7 @@ vec3 along(sampler2D atlas, ivec2 corner, Start s, vec3 origin, vec3 ray, vec3 r
     vec2 ty = vec2(0.0);
     vec2 size = vec2(textureSize(atlas, 0));
     if (n.y < -0.5 && p.y > TOP - 0.1) {
-        if (!things && (b & 128) != 0 && hole_at(s.base + cell)) {
+        if (!door && (b & 128) != 0 && hole_at(s.base + cell)) {
             far = -1.0;
             return vec3(0.0);
         }

@@ -8,7 +8,7 @@ import parts.{BACKS, Layer, Part, STANDS, Thing, thing}
 /// What a lift does, in the order lift.glsl has them.
 pub const LIFTS: [str; 5] = ["lift", "lift_coming", "lift_opening", "lift_open", "lift_closing"]
 /// What its car does.
-pub const CARS: [str; 5] = ["car", "car_waiting", "car_leaving", "car_arriving", "car_there"]
+pub const CARS: [str; 4] = ["car", "car_waiting", "car_leaving", "car_arriving"]
 
 /// A part of a picture that has these next to each other, a little within its edges.
 fn part_of(column: i32, columns: i32, row: i32, rows: i32) -> Part {
@@ -79,6 +79,5 @@ pub fn lift_things() -> List<(str, List<Layer>)> {
         ("car_waiting", [(1, |_| car(1))]),
         ("car_leaving", [(1, |_| car(2))]),
         ("car_arriving", [(1, |_| car(3))]),
-        ("car_there", [(1, |_| car(4))]),
     ]
 }

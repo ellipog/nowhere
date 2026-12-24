@@ -1,0 +1,1 @@
+{ "model": { "type": "minecraft:model", "model": "backrooms:block/plant_0_4", "tints": [{ "type": "minecraft:custom_model_data", "index": 0, "default": 0 }] } }

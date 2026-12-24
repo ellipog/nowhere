@@ -60,3 +60,13 @@ float camera_turn(ivec2 at, vec3 to, vec3 front, float time) {
     float near = smoothstep(9.0, 6.5, length(to.xz)) * smoothstep(2.4, 1.6, abs(side));
     return mix(a, clamp(side, -CAMERA_TURN, CAMERA_TURN), near);
 }
+
+// How much light a corner of the furniture gets, which is hidden in its place in the texture. Between a quarter and three of
+// a pixel there's one bit for which end of the picture it is, and six for the two corners at that end: those across have the
+// first three bits of each one's light, and those down the last three. See backrooms/tools/parts.calx.
+float hidden_light(vec2 pixel) {
+    ivec2 bits = ivec2((fract(pixel) - 0.25) * 256.0 + 0.5);
+    ivec2 end = bits >> 6;
+    float much = float(((bits.x >> (3 * end.y)) & 7) * 8 + ((bits.y >> (3 * end.x)) & 7)) / 63.0;
+    return much * much;
+}

@@ -16,6 +16,7 @@ import place.{WORLD}
 import plan.{door_at, facing, leads}
 import slips.{Landing}
 import std.math.{PI, atan2, cos, sin}
+import things.{Opening, Thing, behind, keeps, reveal}
 import std.nbt.{parse_snbt}
 
 /// Ticks it stays open for, and takes to swing.
@@ -304,11 +305,8 @@ pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             d.open = true
             changed = true
         }
-        if now % 5 == 0 and not d.back {
-            for id in try near(ctx, world, d) {
-                let p = try ctx.player_by_uuid(id)
-                try cover(ctx, p, now, 12)
-            }
+        if not d.back and (now % 5 == 0 or now == d.since + 1) {
+            try furnish(ctx, world, d, now)
         }
         if d.open and not d.back {
             try guide(ctx, world, d)
@@ -349,10 +347,34 @@ pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     try h.put(ctx, chunk)
 }
 
-/// Everyone a few steps from it.
-fn near(ctx: RegionCtx, world: World, d: Door) -> List<Uuid> ! AbiError {
+/// Has those who can look through it see what stands there, and those near it have the same where it is, for when they've walked through.
+fn furnish(ctx: RegionCtx, world: World, d: Door, now: i64) ! AbiError {
+    let to = leads(d.x, d.z, d.faces) else return
+    let o = Opening { x: d.x, z: d.z, way: (d.faces + 2) % 4, dx: to.x - d.x + 2 * to.dx, dz: to.z - d.z + 2 * to.dz, car: 0 }
+    var all: List<Thing>? = none
+    let close = try near(ctx, world, d, 4)
+    for id in try near(ctx, world, d, 40) {
+        let p = try ctx.player_by_uuid(id)
+        let is_close = close.contains(id)
+        if is_close {
+            try cover(ctx, p, now, 12)
+        }
+        for there in [false, true] {
+            if (there and not is_close) or (try keeps(ctx, p, o, there, now, 12)) {
+                continue
+            }
+            if all == none {
+                all = some(behind(o))
+            }
+            try reveal(ctx, p, o, all!, there, now, 12)
+        }
+    }
+}
+
+/// Everyone so many blocks from it.
+fn near(ctx: RegionCtx, world: World, d: Door, far: i32) -> List<Uuid> ! AbiError {
     var out: List<Uuid> = []
-    for e in try ctx.entities_in_box(world, d.box(4)) {
+    for e in try ctx.entities_in_box(world, d.box(far)) {
         if e.flags & 128 != 0 {
             out.push(Uuid { most: e.uuid_most, least: e.uuid_least })
         }
@@ -372,6 +394,7 @@ fn pass(ctx: RegionCtx, world: World, d: Door, now: i64) -> bool ! AbiError {
     for g in who {
         let p = try ctx.player_by_uuid(g.who)
         try cover(ctx, p, now, LOADS)
+        _ = try keeps(ctx, p, Opening { x: d.x, z: d.z, way: 0, dx: 0, dz: 0, car: 0 }, true, now, LOADS)
         try ctx.player_move_by(p, by)
     }
     return true

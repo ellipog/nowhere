@@ -8,12 +8,20 @@
 #define LEVEL
 #define ROOMS_ONLY
 #endif
+#if defined(GLINT) && !defined(GLINT_SPECIAL) && !defined(OIT_ALPHA_ONLY)
+#define THINGS
+#endif
 #include <backrooms:lamps.glsl>
 #include <backrooms:alive.glsl>
 #ifdef LEVEL
 #include <backrooms:pieces.glsl>
 #include <backrooms:level.glsl>
 #include <backrooms:room.glsl>
+#endif
+#ifdef THINGS
+#include <backrooms:pieces.glsl>
+#include <backrooms:level.glsl>
+#include <backrooms:things.glsl>
 #endif
 
 uniform sampler2D Sampler0;
@@ -33,6 +41,12 @@ layout(location = 8) in float plain;
 layout(location = 9) flat in vec4 deep;
 layout(location = 10) flat in vec4 wide;
 layout(location = 11) flat in vec3 origin;
+#ifdef THINGS
+layout(location = 12) in vec3 there;
+layout(location = 13) flat in ivec3 base;
+layout(location = 14) flat in vec3 door;
+layout(location = 15) flat in ivec2 door_is;
+#endif
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
@@ -56,20 +70,30 @@ bool of_level(out vec4 c) {
         c = vec4(as_a_block(Sampler0, corner, to_linear(texture(Sampler0, uv).rgb), eye, facing, plain, CameraOffset, CameraBlockPos, now_at(area, lit.xy, ahead, time)), 1.0);
         return true;
     }
-    bool rooms = lit.w == 4.0 || lit.w == 5.0;
+    bool rooms = lit.w == 4.0;
     vec2 part = (uv * vec2(textureSize(Sampler0, 0)) - vec2(corner) - DOORWAY.xy) / DOORWAY.zw;
+    // its corners are a little outside of it
     if (!rooms && (any(lessThan(part, vec2(-0.06))) || any(greaterThan(part, vec2(1.06))))) {
         return false;
     }
     Start start;
     if (rooms) {
-        start = from_here(origin, CameraOffset, CameraBlockPos + (lit.w == 5.0 ? shift_of(color.rgb) : ivec3(0)));
-    } else if (lit.w > 5.5) {
-        if (lit.w == 7.0 && abs(part.x - 0.5) * 2.0 > opening(time)) {
+        start = from_here(origin, CameraOffset, CameraBlockPos);
+    } else if (lit.w == 5.0) {
+        // out of the car, and out of the wall that's in. Its frame is as deep
+        vec3 n = normalize(normal);
+        vec3 side = cross(vec3(0.0, 1.0, 0.0), n);
+        side *= sign(dot(px * dFdx(part.x) + py * dFdy(part.x), side));
+        vec3 way = normalize(eye - origin);
+        vec3 on = way * (CAR_DOOR + 0.012) / max(abs(dot(way, n)), 1e-3);
+        float over_ = (part.x - 0.5) * 2.0 * LIFT_DOOR.x;
+        float open = plain == float(CAR_LEAVES) ? 1.0 - opening(time) : plain == float(CAR_ARRIVES) ? opening(time) : 1.0;
+        float high = (1.0 - part.y) * LIFT_DOOR.y + on.y;
+        if (abs(over_) > LIFT_DOOR.x * open || abs(over_ + dot(on, side)) > LIFT_DOOR.x || high < 0.0 || high > LIFT_DOOR.y) {
             discard;
         }
-        start = from_here(eye, CameraOffset, CameraBlockPos + shift_of(color.rgb));
-        start.far = length(eye - origin);
+        start = from_here(eye + on, CameraOffset, CameraBlockPos - ivec3(0, int(CAR_UP), 0));
+        start.far = length(eye + on - origin);
     } else {
         start = from_there(color.rgb, origin, eye, CameraOffset, CameraBlockPos);
     }
@@ -88,8 +112,46 @@ bool of_level(out vec4 c) {
 }
 #endif
 
+#ifdef THINGS
+// Some of the level's furniture.
+vec3 furniture_there() {
+    vec3 px = dFdx(eye);
+    vec3 py = dFdy(eye);
+    vec2 tx = dFdx(uv);
+    vec2 ty = dFdy(uv);
+    ivec2 corner;
+    // the walls and the floor that some of it brings along are drawn with the rooms
+    if (!gl_FrontFacing || !find_level(Sampler0, uv, corner) || !is_thing(uv * vec2(textureSize(Sampler0, 0)) - vec2(corner))) {
+        discard;
+    }
+    vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);
+    float time = GameTime * 1200.0;
+    Now now = now_at(area, lit.xy, ahead, time);
+    if (lit.w == 8.0) {
+        float dist = length(eye - origin);
+        vec3 way = (eye - origin) / dist;
+        vec2 t = through_opening(origin, way, door, door_is, time);
+        if (t.x < 0.0 || dist < t.y || behind_a_wall(Sampler0, corner, there, base.xy, way, dist - t.y, now)) {
+            discard;
+        }
+        vec4 at = vec4(origin + way * in_opening(t.x, dist), 1.0);
+        gl_FragDepth = dot(deep, at) / dot(wide, at);
+    }
+    return draw_level(Sampler0, corner, uv, there, base.xy, eye, plain, base.z, px, py, tx, ty, now);
+}
+#endif
+
 void main() {
     gl_FragDepth = gl_FragCoord.z;
+#ifdef THINGS
+    if (lit.w > 7.5) {
+        fragColor = vec4(furniture_there(), 1.0);
+#ifdef OIT_ACCUMULATE
+        fragColor = sampleColorForAccumulation(fragColor);
+#endif
+        return;
+    }
+#endif
 #ifdef LEVEL
     vec4 level;
     if (of_level(level)) {

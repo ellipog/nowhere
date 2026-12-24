@@ -7,6 +7,11 @@ const ivec2 SHEET = ivec2(96, 216);
 const int COLUMNS[4] = int[4](0, 1, 3, 2);
 const int ROWS[9] = int[9](0, 1, 6, 8, 2, 3, 5, 7, 4);
 
+// The whole number below a part.
+ivec2 part_of(ivec2 at, int by) {
+    return (at + by * 200000) / by - 200000;
+}
+
 // The same number for the same place.
 uint pick(ivec2 at, uint salt) {
     uint h = (uint(at.x) * 374761393u) ^ (uint(at.y) * 668265263u) ^ (salt * 2246822519u);
