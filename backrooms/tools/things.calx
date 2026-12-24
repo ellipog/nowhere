@@ -1355,6 +1355,17 @@ fn taped(x: f64, y: f64, z: f64, on_wall: bool, seed: i32) -> Thing {
     return t
 }
 
+/// One of those on the leaf of a door that's open, where `taped` has it on the shut one.
+fn noted_leaf() -> Thing {
+    var t = door_leaf()
+    let (x, y, z) = (14.55, 6.75, 8.26)
+    t.note(x, y, z, -4.0, 2.6, "paper")
+    for way in [-1.0, 1.0] {
+        t.note(x + way * 1.1, y + 1.7 - way * 0.08, z + 0.02, 40.0 * way, 0.5, "folder")
+    }
+    return t
+}
+
 /// Its hands move, so moving.glsl draws them.
 fn clock() -> Thing {
     var t = hung()
@@ -1416,6 +1427,7 @@ pub fn things() -> List<(str, List<Layer>)> {
         ("door_frame", [(1, |_| door_frame())]),
         ("doorway", [(1, |_| doorway())]),
         ("door_leaf", [(1, |_| door_leaf())]),
+        ("door_noted", [(1, |_| noted_leaf())]),
         ("door", [(1, |_| door()), (3, |i| taped(8.0, 21.0, 16.16, true, i))]),
         ("clock", [(1, |_| clock())]),
         ("exit", [(1, |_| exit())]),

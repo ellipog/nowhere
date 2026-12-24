@@ -11,6 +11,7 @@ import calcite.attrs.{Owner, nbt, save, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import cover.{cover}
 import noises.{AHEAD, floor}
+import picks.{pick as choose, seed_at}
 import pieces.{SIDE}
 import place.{WORLD}
 import plan.{door_at, facing, leads}
@@ -130,7 +131,9 @@ pub fn try_door(ctx: RegionCtx, world: World, x: i32, z: i32, state: String, now
     try show(ctx, world, "doorway", cx, DOORWAY_Y, cz, yaw, "\"minecraft:custom_model_data\":\{colors:[{color_of(d, to)}]\},", 7)
     // its hinges are on the left. door_leaf in backrooms/tools/things.calx has them in the middle
     let (hx, hz) = d.at(-0.409, 0.494)
-    try show(ctx, world, "door_leaf", hx, LEAF_Y, hz, yaw, "", bright)
+    // some have a sheet taped to them, the third of what the game picks from for that. See `taped` in there
+    let leaf = if choose(seed_at(x, 64, z), true, 3) == 2 { "door_noted" } else { "door_leaf" }
+    try show(ctx, world, leaf, hx, LEAF_Y, hz, yaw, "", bright)
     try sound(ctx, world, d, "minecraft:block.wooden_door.open", 0.72)
     doors.all.push(d)
     try doors.put(ctx, chunk)

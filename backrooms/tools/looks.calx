@@ -13,7 +13,7 @@ import patches.{TALL, WIDE, is_thing, patches}
 const PACK: str = "pack/assets"
 const PLAIN: str = "\"texture\": \"#all\""
 /// What the plugin shows as items of their own, with their own colors.
-const OWN: [str; 3] = ["doorway", "door_frame", "door_leaf"]
+const OWN: [str; 4] = ["doorway", "door_frame", "door_leaf", "door_noted"]
 /// And what's only there for a while, so the level begins without it.
 const LATER: [str; 3] = ["car", "car_waiting", "car_arriving"]
 
