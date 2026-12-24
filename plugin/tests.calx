@@ -94,9 +94,10 @@ fn doors_lead_to_a_clear_place_the_shader_can_find() {
             for i in 1..6 {
                 assert(not is_wall(to.x + i * to.dx, to.z + i * to.dz), "there's a wall {i} blocks behind the door at {x} {z}")
             }
-            // doorway.glsl has 6 bits each for how many pieces that is
+            // the furniture there has to be known here, and its places have to fit in what item.vsh gets
             let (a, b) = (to.x.floor_div(SIDE) - x.floor_div(SIDE), to.z.floor_div(SIDE) - z.floor_div(SIDE))
-            assert(a.abs() < 32 and b.abs() < 32, "the door at {x} {z} leads too far")
+            assert(a.abs() <= 5 and b.abs() <= 5, "the door at {x} {z} leads too far")
+            assert((to.x - x).abs() < 146 and (to.z - z).abs() < 146, "the door at {x} {z} leads too far")
         }
     }
     // one in 4

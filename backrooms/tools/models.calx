@@ -120,7 +120,9 @@ fn fallen(seed: i32) -> String {
     return model(parts)
 }
 
-fn part_turned(from: (f64, f64, f64), to: (f64, f64, f64), turn: String, at: (f64, f64, f64, f64)) -> String {
+/// What's past the whole pixels in a picture's place would be what moves and how, see parts.calx, so there's nothing of that here.
+fn part_turned(from: (f64, f64, f64), to: (f64, f64, f64), turn: String, of: (f64, f64, f64, f64)) -> String {
+    let at = (of.0.floor(), of.1.floor(), of.2.floor(), of.3.floor())
     var faces: List<String> = [face("up", at.0, at.1, at.2, at.3, ""), face("down", at.0, at.1, at.2, at.3, "")]
     for s in ["north", "south", "west", "east"] {
         faces.push(face(s, at.0, at.1, at.2, at.1 + 12.0, ""))

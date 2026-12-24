@@ -485,7 +485,7 @@ fn view(ctx: RegionCtx, world: World, l: Lift, now: i64) ! AbiError {
     var all: List<Thing>? = none
     for r in l.riders {
         let p = try ctx.player_by_uuid(r.who)
-        try cover(ctx, p, now, 12)
+        try cover(ctx, p, f64(l.spot.x), f64(l.spot.z), now, 12)
         for there in [false, true] {
             if not (try keeps(ctx, p, o, there, now, 12)) {
                 if all == none {
@@ -559,7 +559,7 @@ fn walk(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
         if goes_out and below {
             // into the room that's under it
             let p = try ctx.player_by_uuid(s.who)
-            try cover(ctx, p, now, 40)
+            try cover(ctx, p, f64(l.spot.x), f64(l.spot.z), now, 40)
             try ctx.player_move_by(p, Vec3 { x: 0.0, y: f64(-UP), z: 0.0 })
             for name in ["lift_music", "lift_way"] {
                 try hush(ctx, p, name)
@@ -739,6 +739,10 @@ pub fn ride_on(ctx: RegionCtx, world: World, p: Player, at: Location, now: i64) 
         let ok(chunk) = ctx.chunk_at(world, ride.spot.x >> 4, ride.spot.z >> 4) else return true
         var lifts = try Lifts.of(ctx, chunk)
         if ride.comes {
+            if now - lifts.seen > LOST {
+                // it stood open there as the server went down
+                lifts.all.retain(|l| l.spot != ride.spot)
+            }
             if not lifts.all.any(|l| l.spot == ride.spot) {
                 try shut(ctx, world, ride.spot)
                 lifts.all.push(Lift { spot: ride.spot, does: NEARS, at: round_from(now, ROUND + i64.saturate(120.0 * try chance(ctx))), since: now })

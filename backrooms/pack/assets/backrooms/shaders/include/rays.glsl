@@ -84,7 +84,7 @@ vec4 found(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r, 
             }
             if (there < min(out_, end) + 1e-3) {
                 at = p + r * there;
-                vec3 lit = unpack_light(textureLod(atlas, (vec2(corner) + FLOOR_LIGHT + mod(at.xz + n.xz * 0.2 + vec2(to), vec2(SHEET)) * 8.0) / size, 0.0).rgb, now);
+                vec3 lit = unpack_light(leveled(atlas, (vec2(corner) + FLOOR_LIGHT + mod(at.xz + n.xz * 0.2 + vec2(to), vec2(SHEET)) * 8.0) / size).rgb, now);
                 seen = color_of(atlas, corner, which) * lit * (0.62 + 0.38 * n.y) * (0.55 + 0.45 * smoothstep(0.0, 0.9, at.y));
                 t = there;
                 met = true;
@@ -121,9 +121,9 @@ vec4 found(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r, 
             int number = slot.r + slot.g * 256 - 1;
             vec3 lit;
             if (number >= 0) {
-                lit = unpack_light(textureLod(atlas, wall_tile(corner, number, fract(x ? at.z : at.x), clamp(TOP - at.y, 0.0, TOP)) / size, 0.0).rgb, now);
+                lit = unpack_light(leveled(atlas, wall_tile(corner, number, fract(x ? at.z : at.x), clamp(TOP - at.y, 0.0, TOP)) / size).rgb, now);
             } else {
-                lit = unpack_light(textureLod(atlas, (vec2(corner) + FLOOR_LIGHT + mod(at.xz + n.xz * 0.1 + vec2(to), vec2(SHEET)) * 8.0) / size, 0.0).rgb, now);
+                lit = unpack_light(leveled(atlas, (vec2(corner) + FLOOR_LIGHT + mod(at.xz + n.xz * 0.1 + vec2(to), vec2(SHEET)) * 8.0) / size).rgb, now);
             }
             vec3 color = wall_seen(at.y, now);
             float foot = smoothstep(0.02 + 0.3 * rough, 0.0, at.y - 0.10);
@@ -137,7 +137,7 @@ vec4 found(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r, 
     if (!met) {
         bool up = r.y > 0.0;
         vec2 there = at.xz + vec2(to);
-        vec3 lit = unpack_light(textureLod(atlas, (vec2(corner) + (up ? CEILING_LIGHT + mod(there, vec2(SHEET)) * 4.0 : FLOOR_LIGHT + mod(there, vec2(SHEET)) * 8.0)) / size, 0.0).rgb, now);
+        vec3 lit = unpack_light(leveled(atlas, (vec2(corner) + (up ? CEILING_LIGHT + mod(there, vec2(SHEET)) * 4.0 : FLOOR_LIGHT + mod(there, vec2(SHEET)) * 8.0)) / size).rgb, now);
         seen = lit * (up ? mix(CEILING, CONCRETE, now.cellar) : floor_seen(now));
         if (up) {
             int lamp = plan(atlas, corner, cell + to, 0).b & 15;

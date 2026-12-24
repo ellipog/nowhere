@@ -331,12 +331,17 @@ vec4 hung(sampler2D atlas, ivec2 corner, vec2 xz, vec2 fx, vec2 fy, vec2 lean, f
 // How much of another area it takes until its own floor and walls show, where the carpet and the paper are torn. It would be `when` if
 // they ended straight. `u` is how far right along a wall it is, and `plane` which wall.
 float torn(sampler2D atlas, ivec2 corner, vec3 p, bool over, float u, float plane, float when, float other) {
-    if (other <= 0.0 || other >= 1.0) {
+    if (other <= 0.0) {
         return when;
+    }
+    // well inside, nothing of the edge is left
+    float most = mix(1.0, 0.3, smoothstep(0.75, 0.99, other));
+    if (other > 0.99) {
+        return min(when, most);
     }
     vec2 at = over ? p.xz : vec2(u + plane * 3.7, p.y * 0.6);
     vec3 rag = stain(atlas, corner, at / 5.0);
     vec3 shred = stain(atlas, corner, at / 0.8);
     when = over ? 0.5 + 0.75 * (rag.g - 0.5) + 0.05 * (shred.g - 0.5) : mix(0.5, when, 0.6) + 0.8 * (rag.r - 0.5) + 0.35 * (rag.b - 0.5) + 0.06 * (shred.g - 0.5);
-    return clamp(when, 0.04, 0.96);
+    return clamp(when, 0.04, min(most, 0.96));
 }

@@ -20,6 +20,7 @@ public final class Act {
     private static double breath, steps;
     private static double glanceYaw, glancePitch, glanceNext, glanceEnd;
     private static boolean sprint;
+    private static boolean trace;
     private static double stuck, lastX, lastZ;
     /** How the head was left, to notice when the server turned it. */
     private static double left;
@@ -53,6 +54,8 @@ public final class Act {
         switch (word) {
             case "act" -> start(mc);
             case "fear" -> scared = n[0];
+            // says where it is and looks in every picture
+            case "trace" -> trace = rest.equals("on");
             case "go", "run" -> {
                 PATH.clear();
                 lastX = mc.player.getX();
@@ -231,5 +234,6 @@ public final class Act {
         left = outYaw;
         mc.player.setYRot((float) outYaw);
         mc.player.setXRot((float) Math.max(-89, Math.min(89, outPitch)));
+        if (trace) System.out.printf(java.util.Locale.ROOT, "[rig] at %.3f %.3f %.3f looks %.2f %.2f, wants %.1f %.1f%n", eye.x, eye.y, eye.z, outYaw, outPitch, toYaw, toPitch);
     }
 }

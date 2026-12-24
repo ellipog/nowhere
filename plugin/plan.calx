@@ -10,10 +10,9 @@ pub const LIFT: i32 = 11
 
 /// One in so many doors opens.
 const DOOR_IN: u32 = 4
-/// Pieces each way one leads to if it can, so the way there is with those who walk through already, and how far it is otherwise. Then how
-/// near is too near.
+/// Pieces each way one leads to, so whoever walks through has what is there already. Then how near
+/// is too near.
 const REACH: i32 = 5
-const FAR: i32 = 31
 const NEAR: i32 = 2
 
 /// Whether there's wall at a place.
@@ -85,9 +84,8 @@ pub fn leads(x: i32, z: i32, faces: i32) -> Landing? {
     let kind = kind_at(x, z)
     let (dx, dz) = [(0, 1), (-1, 0), (0, -1), (1, 0)][usize.wrap(faces)]
     for k in 0u32..1000 {
-        let reach = if k < 500 { REACH } else { FAR }
-        let across = u32.wrap(2 * reach + 1)
-        let (a, b) = (i32.wrap(pick(x, z, 820 + 3 * k) % across) - reach, i32.wrap(pick(x, z, 821 + 3 * k) % across) - reach)
+        let across = u32.wrap(2 * REACH + 1)
+        let (a, b) = (i32.wrap(pick(x, z, 820 + 3 * k) % across) - REACH, i32.wrap(pick(x, z, 821 + 3 * k) % across) - REACH)
         if (a.abs() < NEAR and b.abs() < NEAR) or set_at(px + a, pz + b) != 0 {
             continue
         }

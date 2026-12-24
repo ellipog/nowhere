@@ -1,6 +1,7 @@
 {
     "targets": {
         "video": { "width": 640, "height": 480 },
+        "kept": { "width": 640, "height": 480, "persistent": true },
         "meter": { "width": 3, "height": 1, "persistent": true },
         "meter_next": { "width": 3, "height": 1 },
         "glow1": { "width": 320, "height": 240 },
@@ -17,8 +18,17 @@
         {
             "vertex_shader": "minecraft:core/screentriangle",
             "fragment_shader": "camcorder:post/lens",
-            "inputs": [{ "sampler_name": "In", "target": "minecraft:main", "bilinear": true }],
+            "inputs": [
+                { "sampler_name": "In", "target": "minecraft:main", "bilinear": true },
+                { "sampler_name": "Kept", "target": "kept" }
+            ],
             "output": "video"
+        },
+        {
+            "vertex_shader": "minecraft:core/screentriangle",
+            "fragment_shader": "camcorder:post/copy",
+            "inputs": [{ "sampler_name": "In", "target": "video" }],
+            "output": "kept"
         },
         {
             "vertex_shader": "minecraft:core/screentriangle",

@@ -160,7 +160,7 @@ vec3 picture_at(sampler2D atlas, ivec2 corner, vec4 picture, vec4 front, vec2 at
     if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) {
         return vec3(0.0);
     }
-    return to_linear(textureLod(atlas, (vec2(corner) + picture.xy + q * picture.zw) / vec2(textureSize(atlas, 0)), 0.0).rgb) * 1.25;
+    return to_linear(leveled(atlas, (vec2(corner) + picture.xy + q * picture.zw) / vec2(textureSize(atlas, 0))).rgb) * 1.25;
 }
 
 // What shines at a place on the front of something, as one sees it elsewhere. `texel` is what shines near the block `near`, `there`

@@ -8,7 +8,7 @@ module looks
 import std.fs.{is_dir, list, make_dir_all, read_text, remove_file, write_text}
 import std.json
 import std.json.{Json}
-import patches.{TALL, WIDE, is_thing}
+import patches.{TALL, WIDE, is_thing, patches}
 
 const PACK: str = "pack/assets"
 const PLAIN: str = "\"texture\": \"#all\""
@@ -148,6 +148,10 @@ fn layers(name: String, props: Props) -> List<(List<(String, i32)>, bool)> ! Err
 
 /// Whether a model has a side with some of the furniture's pictures on it.
 fn has_things(name: String) -> bool ! Error {
+    // tiles that came down, and what's in a wall or the ceiling by itself. The rooms seen through a door are drawn without those
+    if name == "vent" or name.starts_with("fallen_") or name.starts_with("wall_socket_") {
+        return true
+    }
     let model = try parsed("{PACK}/backrooms/models/block/{name}.json")
     let elements = model.get("elements") ?? Json.Null
     for i in 0usize..elements.len() {
@@ -250,6 +254,11 @@ pub fn looks() ! Error {
     for m in OWN {
         try colored(String(m))
     }
+    // what one sees out of a lift's car, on the picture that says so
+    let on = patches().find(|p| p.name == "doorway") else fail "there's no picture of a doorway"
+    let (across, down) = (16.0 / f64.nearest(WIDE), 16.0 / f64.nearest(TALL))
+    let uv = "{f64(on.x) * across}, {f64(on.y) * down}, {f64(on.x + on.w) * across}, {f64(on.y + on.h) * down}"
+    try write_text("{PACK}/nowhere/models/item/car_view.json", "\{\n    \"textures\": \{ \"all\": \"backrooms:block/level\", \"particle\": \"backrooms:block/dust\" \},\n    \"elements\": [\n        \{ \"from\": [4, -16, 14.7], \"to\": [28, 20, 14.7], \"faces\": \{ \"north\": \{ \"uv\": [{uv}], \"texture\": \"#all\", \"tintindex\": 0 \} \} \}\n    ]\n\}\n")
     // what there was before and isn't anymore
     if is_dir(items.copy()) {
         for file in try list(items.copy()) {

@@ -357,7 +357,7 @@ fn furnish(ctx: RegionCtx, world: World, d: Door, now: i64) ! AbiError {
         let p = try ctx.player_by_uuid(id)
         let is_close = close.contains(id)
         if is_close {
-            try cover(ctx, p, now, 12)
+            try cover(ctx, p, f64(to.x + 2 * to.dx) + 0.5, f64(to.z + 2 * to.dz) + 0.5, now, 12)
         }
         for there in [false, true] {
             if (there and not is_close) or (try keeps(ctx, p, o, there, now, 12)) {
@@ -393,7 +393,7 @@ fn pass(ctx: RegionCtx, world: World, d: Door, now: i64) -> bool ! AbiError {
     let by = Vec3 { x: f64(to.x - d.x + 2 * to.dx), y: 0.0, z: f64(to.z - d.z + 2 * to.dz) }
     for g in who {
         let p = try ctx.player_by_uuid(g.who)
-        try cover(ctx, p, now, LOADS)
+        try cover(ctx, p, f64(to.x + 2 * to.dx) + 0.5, f64(to.z + 2 * to.dz) + 0.5, now, LOADS)
         _ = try keeps(ctx, p, Opening { x: d.x, z: d.z, way: 0, dx: 0, dz: 0, car: 0 }, true, now, LOADS)
         try ctx.player_move_by(p, by)
     }

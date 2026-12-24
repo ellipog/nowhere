@@ -28,27 +28,43 @@ pub struct Cover {
     pub on: bool = false
     /// Until when they have it.
     pub until: i64 = 0
+    /// Where it is.
+    pub x: f64 = 0.0
+    pub z: f64 = 0.0
 }
 
-/// Gives it to someone for so many ticks, or longer if they have it for longer.
-pub fn cover(ctx: RegionCtx, p: Player, now: i64, ticks: i64) ! AbiError {
+/// How far from someone it still does.
+const NEAR: f64 = 32.0
+
+/// Gives it to someone for so many ticks, or longer if they have it for longer. It's where they'll be: a game leaves out what's in chunks it
+/// doesn't have, and those of where they came from can be gone at once.
+pub fn cover(ctx: RegionCtx, p: Player, x: f64, z: f64, now: i64, ticks: i64) ! AbiError {
     var c = try Cover.of(ctx, p)
+    if c.on and ((c.x - x).abs() > NEAR or (c.z - z).abs() > NEAR) {
+        try take(ctx, p)
+        c.on = false
+    }
     if not c.on {
-        try put(ctx, p)
-        c.on = true
+        try put(ctx, p, x, z)
+        c = Cover { on: true, x: x, z: z }
     }
     c.until = c.until.max(now + ticks)
     try c.put(ctx, p)
 }
 
-fn put(ctx: RegionCtx, p: Player) ! AbiError {
-    let at = try ctx.player_location(p)
+fn take(ctx: RegionCtx, p: Player) ! AbiError {
+    var out: List<u8> = [1]
+    varint(mut out, NUMBER)
+    try send(ctx, p, REMOVE, out)
+}
+
+fn put(ctx: RegionCtx, p: Player, x: f64, z: f64) ! AbiError {
     var out: List<u8> = []
     varint(mut out, NUMBER)
     out.extend(NUMBER_ID)
     varint(mut out, DISPLAY)
     // below the world, where the game draws everything there is, whether it has the blocks there or not
-    for v in [at.x, -8.0, at.z] {
+    for v in [x, -8.0, z] {
         put_f64_be(mut out, v)
     }
     out.extend([0u8, 0, 0, 0, 0])
@@ -74,8 +90,6 @@ pub fn uncover(ctx: RegionCtx, p: Player, now: i64, anyway: bool) ! AbiError {
     if not c.on or (now < c.until and not anyway) {
         return
     }
-    var out: List<u8> = [1]
-    varint(mut out, NUMBER)
-    try send(ctx, p, REMOVE, out)
+    try take(ctx, p)
     try Cover.clear(ctx, p)
 }

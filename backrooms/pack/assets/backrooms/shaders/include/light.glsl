@@ -16,6 +16,51 @@ const ivec2 PLAN = ivec2(2480, 1776);
 const float TOP = 3.0;
 const float HEAD = 2.0;
 
+#if defined(ROOMS_ONLY) || defined(THINGS)
+// The game has the texture smooth for blocks, but for items it takes the nearest pixel, and never from the smaller copies of it for what's
+// far off. So here that's done by hand. This is how many of those there are, which is one of the player's settings.
+int copies = 0;
+
+// It shows in a patch of the texture that's all one colour, and at least three times as wide as a pixel of the smallest copy.
+void count_copies(sampler2D atlas, ivec2 corner) {
+    ivec2 at = corner + ivec2(DOORWAY.xy + DOORWAY.zw * 0.5);
+    vec3 whole = texelFetch(atlas, at, 0).rgb;
+    copies = 4;
+    while (copies > 0 && any(greaterThan(abs(texelFetch(atlas, at >> copies, copies).rgb - whole), vec3(2.5 / 255.0)))) {
+        copies--;
+    }
+}
+
+vec4 between(sampler2D atlas, vec2 uv, int level) {
+    vec2 at = uv * vec2(textureSize(atlas, level)) - 0.5;
+    ivec2 i = ivec2(floor(at));
+    vec2 f = at - vec2(i);
+    return mix(mix(texelFetch(atlas, i, level), texelFetch(atlas, i + ivec2(1, 0), level), f.x), mix(texelFetch(atlas, i + ivec2(0, 1), level), texelFetch(atlas, i + ivec2(1, 1), level), f.x), f.y);
+}
+
+vec4 leveled(sampler2D atlas, vec2 uv) {
+    return between(atlas, uv, 0);
+}
+
+vec4 graded(sampler2D atlas, vec2 uv, vec2 dx, vec2 dy) {
+    vec2 size = vec2(textureSize(atlas, 0));
+    dx *= size;
+    dy *= size;
+    float small = clamp(0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-9)), 0.0, float(copies));
+    int level = int(small);
+    vec4 c = between(atlas, uv, level);
+    return small > float(level) ? mix(c, between(atlas, uv, level + 1), small - float(level)) : c;
+}
+#else
+vec4 leveled(sampler2D atlas, vec2 uv) {
+    return textureLod(atlas, uv, 0.0);
+}
+
+vec4 graded(sampler2D atlas, vec2 uv, vec2 dx, vec2 dy) {
+    return textureGrad(atlas, uv, dx, dy);
+}
+#endif
+
 // The corner of our texture in the atlas, in pixels. The biggest sprite comes first, after an edge whose width depends on
 // the player's mipmap and anisotropy settings.
 bool find_level(sampler2D atlas, vec2 uv, out ivec2 corner) {
@@ -25,6 +70,9 @@ bool find_level(sampler2D atlas, vec2 uv, out ivec2 corner) {
         ivec3 b = ivec3(texelFetch(atlas, ivec2(p + 1, p), 0).rgb * 255.0 + 0.5);
         if (a == ivec3(11, 87, 199) && b == ivec3(203, 5, 61)) {
             corner = ivec2(p);
+#if defined(ROOMS_ONLY) || defined(THINGS)
+            count_copies(atlas, corner);
+#endif
             vec2 at = uv * vec2(textureSize(atlas, 0)) - vec2(corner);
             return all(greaterThan(at, vec2(-0.5))) && all(lessThan(at, WHOLE + 0.5));
         }
@@ -53,7 +101,7 @@ vec3 surface(sampler2D atlas, ivec2 corner, vec2 part, vec2 at, vec2 gx, vec2 gy
     for (int i = 0; i < n; i++) {
         vec2 q = at + step_ * (float(i) - 0.5 * float(n - 1));
         vec2 uv = (vec2(corner) + part * 512.0 + 16.0 + fract(q) * 480.0) / size;
-        sum += textureGrad(atlas, uv, dx, dy);
+        sum += graded(atlas, uv, dx, dy);
     }
     return mix(sum.rgb / float(n), mean / 255.0, smoothstep(fine, fine * 4.5, each));
 }
@@ -66,7 +114,7 @@ float line_cover(float off, float half_, float wide) {
 // Noise that repeats when `at` goes up by 1.
 vec3 stain(sampler2D atlas, ivec2 corner, vec2 at) {
     vec2 q = clamp(fract(at) * 512.0, 1.0, 511.0);
-    return textureLod(atlas, (vec2(corner) + vec2(1536.0, 512.0) + q) / vec2(textureSize(atlas, 0)), 0.0).rgb;
+    return leveled(atlas, (vec2(corner) + vec2(1536.0, 512.0) + q) / vec2(textureSize(atlas, 0))).rgb;
 }
 
 // Four blended samples that together weigh the 16 nearest pixels, so the light has no visible steps.
@@ -82,10 +130,10 @@ vec3 smooth_light(sampler2D atlas, vec2 at) {
     vec2 b = w2 + w3;
     vec2 p = (i + w1 / a - 0.5) / size;
     vec2 q = (i + 1.5 + w3 / b) / size;
-    return textureLod(atlas, vec2(p.x, p.y), 0.0).rgb * a.x * a.y
-         + textureLod(atlas, vec2(q.x, p.y), 0.0).rgb * b.x * a.y
-         + textureLod(atlas, vec2(p.x, q.y), 0.0).rgb * a.x * b.y
-         + textureLod(atlas, vec2(q.x, q.y), 0.0).rgb * b.x * b.y;
+    return leveled(atlas, vec2(p.x, p.y)).rgb * a.x * a.y
+         + leveled(atlas, vec2(q.x, p.y)).rgb * b.x * a.y
+         + leveled(atlas, vec2(p.x, q.y)).rgb * a.x * b.y
+         + leveled(atlas, vec2(q.x, q.y)).rgb * b.x * b.y;
 }
 
 vec3 unpack_light(vec3 t, Now now) {

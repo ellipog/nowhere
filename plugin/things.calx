@@ -293,7 +293,9 @@ pub fn clear_away(ctx: RegionCtx, p: Player, now: i64, anyway: bool) ! AbiError 
 
 /// Sends one, or only what's different if they have it already.
 fn put(ctx: RegionCtx, p: Player, number: usize, o: Opening, t: Thing, there: bool, again: bool) ! AbiError {
-    let (x, z) = (f64(o.x) + 0.5, f64(o.z) + 0.5)
+    // a game leaves out what's in chunks it doesn't have, so what's there is there already
+    let (bx, bz) = if there { begins(o) } else { (o.x, o.z) }
+    let (x, z) = (f64(bx) + 0.5, f64(bz) + 0.5)
     if not again {
         var out: List<u8> = []
         varint(mut out, number)

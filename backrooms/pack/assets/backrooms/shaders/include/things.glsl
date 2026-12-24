@@ -30,7 +30,7 @@ vec2 through_opening(vec3 origin, vec3 way, vec3 door, ivec2 is, float time) {
     float t1 = in_ / along_;
     if (t0 < 0.0) {
         // they're in it already
-        return in_ > -0.95 && abs(over) < 0.5 && is.x < 4 ? vec2(0.06, 0.02) : vec2(-1.0);
+        return in_ > (is.x < 4 ? -0.95 : -1.6) && abs(over) < (is.x < 4 ? 0.5 : LIFT_DOOR.x) ? vec2(0.06, 0.02) : vec2(-1.0);
     }
     vec2 at = vec2(over + steep * t0, from.y + way.y * t0);
     vec2 next = is.x > 3 ? vec2(over + steep * t1, from.y + way.y * t1) : at;
@@ -53,6 +53,9 @@ bool behind_a_wall(sampler2D atlas, ivec2 corner, vec3 there, ivec2 base, vec3 w
     return seen.a < far - 0.3;
 }
 
-bool is_thing(vec2 texel) {
-    return texel.y >= MORE_THINGS || texel.x < 2048.0 && texel.y >= 2432.0 || texel.x >= SHINY.x && texel.y >= SHINY.y;
+// Whether a picture is of the furniture, or of what's in the walls and on the floor of the level by itself: sockets, vents, and tiles that came
+// down, with `y` for how high that is.
+bool is_thing(vec2 texel, float y) {
+    bool more = texel.x > 1279.0 && texel.x < 1537.0 && texel.y > 556.0 && texel.y < 906.0 || texel.x < 512.0 && texel.y > 512.0 && texel.y < 1024.0 && y < 1.0;
+    return more || texel.y >= MORE_THINGS || texel.x < 2048.0 && texel.y >= 2432.0 || texel.x >= SHINY.x && texel.y >= SHINY.y;
 }

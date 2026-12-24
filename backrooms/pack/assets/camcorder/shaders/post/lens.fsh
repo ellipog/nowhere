@@ -6,6 +6,8 @@
 
 // What the lens sees: a little bulged, red and blue not quite in the same place, by an unsteady hand.
 uniform sampler2D InSampler;
+// What it saw last.
+uniform sampler2D KeptSampler;
 
 layout(location = 0) in vec2 texCoord;
 layout(location = 0) out vec4 fragColor;
@@ -49,7 +51,8 @@ void main() {
     float t = seconds();
     vec2 size = vec2(textureSize(InSampler, 0));
     if (nothing_yet(ivec2(size))) {
-        fragColor = pack_light(vec3(0.0));
+        // the last picture stays, which goes dark if that takes long
+        fragColor = pack_light(light_at(KeptSampler, ivec2(gl_FragCoord.xy)) * 0.99);
         return;
     }
     float screen = size.x / size.y;

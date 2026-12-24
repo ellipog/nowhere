@@ -57,6 +57,8 @@ layout(location = 0) out vec4 fragColor;
 bool of_level(out vec4 c) {
     vec3 px = dFdx(eye);
     vec3 py = dFdy(eye);
+    vec2 tx = dFdx(uv);
+    vec2 ty = dFdy(uv);
     ivec2 corner;
     c = vec4(0.0);
     if (lit.w == 1.0 || lit.w == 2.0 || color.rgb == vec3(1.0) || !find_level(Sampler0, uv, corner)) {
@@ -67,7 +69,7 @@ bool of_level(out vec4 c) {
     if (lit.w == 3.0) {
         vec3 facing = normalize(cross(px, py) + 1e-12);
         facing *= dot(facing, eye) > 0.0 ? -1.0 : 1.0;
-        c = vec4(as_a_block(Sampler0, corner, to_linear(texture(Sampler0, uv).rgb), eye, facing, plain, CameraOffset, CameraBlockPos, now_at(area, lit.xy, ahead, time)), 1.0);
+        c = vec4(as_a_block(Sampler0, corner, to_linear(graded(Sampler0, uv, tx, ty).rgb), eye, facing, plain, CameraOffset, CameraBlockPos, now_at(area, lit.xy, ahead, time)), 1.0);
         return true;
     }
     bool rooms = lit.w == 4.0;
@@ -78,7 +80,8 @@ bool of_level(out vec4 c) {
     }
     Start start;
     if (rooms) {
-        start = from_here(origin, CameraOffset, CameraBlockPos);
+        // someone who walks out of a lift's car sees where they get, until they're there. In the car that's in a wall, so there's nothing
+        start = from_here(origin, CameraOffset, CameraBlockPos - ivec3(0, CameraBlockPos.y > 64 + int(CAR_UP) / 2 ? int(CAR_UP) : 0, 0));
     } else if (lit.w == 5.0) {
         // out of the car, and out of the wall that's in. Its frame is as deep
         vec3 n = normalize(normal);
@@ -87,7 +90,8 @@ bool of_level(out vec4 c) {
         vec3 way = normalize(eye - origin);
         vec3 on = way * (CAR_DOOR + 0.012) / max(abs(dot(way, n)), 1e-3);
         float over_ = (part.x - 0.5) * 2.0 * LIFT_DOOR.x;
-        float open = plain == float(CAR_LEAVES) ? 1.0 - opening(time) : plain == float(CAR_ARRIVES) ? opening(time) : 1.0;
+        int does = int(plain + 0.5);
+        float open = does == CAR_LEAVES ? 1.0 - opening(time) : does == CAR_ARRIVES ? opening(time) : 1.0;
         float high = (1.0 - part.y) * LIFT_DOOR.y + on.y;
         if (abs(over_) > LIFT_DOOR.x * open || abs(over_ + dot(on, side)) > LIFT_DOOR.x || high < 0.0 || high > LIFT_DOOR.y) {
             discard;
@@ -121,7 +125,7 @@ vec3 furniture_there() {
     vec2 ty = dFdy(uv);
     ivec2 corner;
     // the walls and the floor that some of it brings along are drawn with the rooms
-    if (!gl_FrontFacing || !find_level(Sampler0, uv, corner) || !is_thing(uv * vec2(textureSize(Sampler0, 0)) - vec2(corner))) {
+    if (!gl_FrontFacing || !find_level(Sampler0, uv, corner) || !is_thing(uv * vec2(textureSize(Sampler0, 0)) - vec2(corner), there.y)) {
         discard;
     }
     vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);
@@ -137,7 +141,9 @@ vec3 furniture_there() {
         vec4 at = vec4(origin + way * in_opening(t.x, dist), 1.0);
         gl_FragDepth = dot(deep, at) / dot(wide, at);
     }
-    return draw_level(Sampler0, corner, uv, there, base.xy, eye, plain, base.z, px, py, tx, ty, now);
+    // counted from where the blocks there count it from, which can be further on
+    ivec2 from = part_of(base.xy + ivec2(floor(there.xz)), 240) * 240;
+    return draw_level(Sampler0, corner, uv, there + vec3(base.xy - from, 0.0).xzy, from, eye, plain, base.z, px, py, tx, ty, now);
 }
 #endif
 
