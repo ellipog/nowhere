@@ -1,6 +1,0 @@
-{"multipart": [
-{"when": {"type": "bottom"}, "apply": {"model": "backrooms:block/bench"}},
-{"when": {"type": "bottom"}, "apply": [{"model": "backrooms:block/bench_1_0"}, {"model": "backrooms:block/bench_1_1"}, {"model": "backrooms:block/bench_1_2"}, {"model": "backrooms:block/bench_1_3"}, {"model": "backrooms:block/bench_1_4"}, {"model": "backrooms:block/bench_1_5"}, {"model": "backrooms:block/bench_1_6"}]},
-{"when": {"type": "top"}, "apply": {"model": "minecraft:block/cobblestone_slab_top"}},
-{"when": {"type": "double"}, "apply": {"model": "minecraft:block/cobblestone"}}
-]}

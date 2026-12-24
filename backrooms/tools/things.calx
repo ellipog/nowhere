@@ -1448,8 +1448,27 @@ pub fn things() -> List<(str, List<Layer>)> {
     return out
 }
 
+/// How many sorts of tiles that came down there are, and of cables.
+pub const FALLEN: i32 = 7
+pub const CABLES: i32 = 5
+
+fn numbered(name: str, many: i32) -> List<String> {
+    var out: List<String> = []
+    for i in 0..many {
+        out.push("{name}_{i}")
+    }
+    return out
+}
+
 /// The models of each layer of a thing, or only the one with its name if it isn't one of those.
 pub fn models_of(name: String) -> List<List<String>> {
+    // these are made by models.calx
+    if name == "fallen_tile" {
+        return [numbered("fallen", FALLEN)]
+    }
+    if name == "cable" {
+        return [numbered("cable", CABLES)]
+    }
     var out: List<List<String>> = []
     for (n, layers) in things() {
         if name == n {

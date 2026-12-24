@@ -37,6 +37,7 @@ impl Part for Nowhere {
         try add(ctx, "dark", ["seconds"], 0, "global")
         try add(ctx, "figure", ["who"], 0, "global")
         try add(ctx, "wipe", [], 0, "global")
+        try add(ctx, "build", [], 0, "region")
         try add(ctx, "spot", ["name"], 1, "region")
         try add(ctx, "mark", ["spot", "at"], 0, "region")
         try add(ctx, "unmark", ["at"], 0, "region")
@@ -99,6 +100,7 @@ fn run(global: GlobalCtx, region: RegionCtx, cmd: CommandInput) -> Text ! Text {
         "dark" => try dark(global, cmd),
         "figure" => try send_figure(global, cmd),
         "wipe" => try wipe(global),
+        "build" => try build(region, cmd),
         "spot" => try spot(region, cmd),
         "mark" => try marked(region, cmd),
         "unmark" => try unmarked(region, cmd),
@@ -234,6 +236,15 @@ fn whole(v: f64) -> i32 {
 fn minutes(ticks: i32) -> String {
     let m = ticks / 1200
     return if m == 1 { String("1 minute") } else { "{m} minutes" }
+}
+
+/// Lets whoever runs it break and place blocks in there, until they run it again.
+fn build(ctx: RegionCtx, cmd: CommandInput) -> Text ! Text {
+    let p = try runner(cmd)
+    var trip = try Trip.of(ctx, p)
+    trip.builds = not trip.builds
+    try trip.put(ctx, p)
+    return Text.plain(if trip.builds { "You can build in there." } else { "You can't build in there anymore." })
 }
 
 // ---- spots with a name

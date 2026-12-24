@@ -1,13 +1,13 @@
 /// Going in and out of the level, and what someone hears and has on while they're there.
 module trips
 
-import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_SURVIVAL, GlobalCtx, HEIGHTMAP_MOTION_BLOCKING, LOG_LEVEL_WARN, Location, Player, REGISTRY_DAMAGE_TYPE, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DISCARDED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, STATUS_BUDGET_EXCEEDED, STATUS_NOT_FOUND, STATUS_PENDING, Task, Uuid, World}
+import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_CREATIVE, GAME_MODE_SURVIVAL, GlobalCtx, HEIGHTMAP_MOTION_BLOCKING, LOG_LEVEL_WARN, Location, Player, REGISTRY_DAMAGE_TYPE, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DISCARDED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, STATUS_BUDGET_EXCEEDED, STATUS_NOT_FOUND, STATUS_PENDING, Task, Uuid, World}
 import calcite.attrs.{Owner, Priority, every, message, on, save, session, task}
 import calcite.kit.{Delivery, Event, Place, TaskOn, Text, To, from_bytes, log, str_field, tell, to_bytes}
 import belongings.{give_back, put_away}
 import config.{Admin, Config}
 import copier.{tidy}
-import cover.{for_sodium, uncover}
+import cover.{Drawn, for_sodium, uncover}
 import doors.{mend}
 import figure.{forget, watch}
 import held.{drop, still_there}
@@ -17,7 +17,7 @@ import lifts.{ride_on}
 import load.{room, spend}
 import marks.{Mark, touches}
 import noises.{Ears, floor, listen}
-import pack.{ID, darken, pop, push, show_mode}
+import pack.{ID, darken, pop, push, show_mode, show_wings}
 import privates.{OPEN, Owned, Wanted, belongs, own_of}
 import place.{WORLD, is_level, is_own}
 import puddles.{dry, wade}
@@ -55,7 +55,6 @@ pub struct Closed {
 }
 
 pub const NONE: i32 = 0
-pub const ASKED: i32 = 1
 pub const LOADING: i32 = 2
 pub const LOADED: i32 = 3
 pub const REFUSED: i32 = 4
@@ -67,6 +66,8 @@ pub const FETCHED: i32 = 5
 pub struct Trip {
     /// How far the client is with the pack.
     pub pack: i32 = 0
+    /// Whether they have the other one too, for games that draw the terrain by themselves.
+    pub alone: bool = false
     /// Whether they're on their way in, and until when.
     pub going: bool = false
     pub until: i64 = 0
@@ -80,8 +81,12 @@ pub struct Trip {
     /// Where they last stood free.
     pub free: Place = Place {}
     pub met: bool = false
-    /// Whether their client was told they are in adventure mode.
-    pub quiet: bool = false
+    /// Whether they were in the level at the last look, so there's something to tidy up once they aren't.
+    pub within: bool = false
+    /// The game mode they had when their client was told it's adventure mode, or 0.
+    pub quiet: u32 = 0
+    /// Whether they're building, which only admins may where the config doesn't let everyone.
+    pub builds: bool = false
     /// Whether they just came back, and may still stand on what they slipped through.
     pub back: bool = false
 }
@@ -166,13 +171,13 @@ pub fn slip_in(ctx: RegionCtx, p: Player, to: String, group: String, rules: List
     if (try (tells.Slip { player: p.raw, group: group.copy() }).fire(ctx)).cancelled {
         fail Text.plain("Another plugin keeps them here.")
     }
-    if trip.pack != LOADED {
-        // one who was asked at join and has yet to answer needs no second question
-        if trip.pack != ASKED and not (try push(ctx, p, cfg.question)) {
+    if trip.pack == NONE {
+        if not (try push(ctx, p, cfg.question, false)) {
             fail Text.plain("The resource pack isn't up, or the server doesn't know its own address. Its owner can set plugin-resource-pack-url.")
         }
         trip.pack = LOADING
     }
+    try dress(ctx, p, mut trip)
     trip.going = true
     trip.waited = 0
     try pace(ctx, p, mut trip, BEAT)
@@ -310,8 +315,8 @@ pub fn joined(ctx: RegionCtx, e: Event) ! AbiError {
     }
     let cfg = try Config.get(ctx)
     var trip = Trip {}
-    if cfg.ask_at_join and not (try is_inside(ctx, p)) and (try push(ctx, p, cfg.question)) {
-        trip.pack = ASKED
+    if cfg.ask_at_join and not (try Drawn.of(ctx, p)).yes and (try push(ctx, p, cfg.question, false)) {
+        trip.pack = LOADING
     }
     try pace(ctx, p, mut trip, BEAT)
     try trip.put(ctx, p)
@@ -357,10 +362,6 @@ pub fn answered(ctx: RegionCtx, e: Event) ! AbiError {
     if did == RESOURCE_PACK_ACTION_ACCEPTED or did == RESOURCE_PACK_ACTION_DOWNLOADED {
         if trip.pack == LOADING and did == RESOURCE_PACK_ACTION_DOWNLOADED {
             trip.pack = FETCHED
-        } else if trip.pack == ASKED {
-            // a yes is all it's for: the client goes on fetching the file, so it's there when they slip
-            try pop(ctx, p)
-            trip.pack = NONE
         }
     } else if did == RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED {
         trip.pack = LOADED
@@ -479,9 +480,10 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         if trip.wall {
             trip.wall = not (try arrive(ctx, p, world, inside))
         }
-        if trip.pack == NONE and (try push(ctx, p, cfg.question)) {
+        if trip.pack == NONE and (try push(ctx, p, cfg.question, false)) {
             trip.pack = LOADING
         }
+        try dress(ctx, p, mut trip)
         let now = try ctx.server_tick()
         try still_there(ctx, p, at, now)
         try for_sodium(ctx, p, at.x, at.z, now, inside.since, cfg.sodium_hint)
@@ -503,10 +505,17 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             }
             try ears.put(ctx, p)
         }
-        if not trip.quiet and not cfg.building and (try ctx.player_game_mode(p)) == GAME_MODE_SURVIVAL and not (try Admin.check(ctx, p)) {
+        let mode = try ctx.player_game_mode(p)
+        if cfg.building or trip.builds {
+            try loud(ctx, p, mut trip)
+        } else if trip.quiet != mode + 1 and (mode == GAME_MODE_SURVIVAL or mode == GAME_MODE_CREATIVE) {
             try show_mode(ctx, p, GAME_MODE_ADVENTURE)
-            trip.quiet = true
+            if mode == GAME_MODE_CREATIVE {
+                try show_wings(ctx, p)
+            }
+            trip.quiet = mode + 1
         }
+        trip.within = true
         inside.since += BEAT
         if inside.inside {
             try inside.put(ctx, p)
@@ -526,9 +535,8 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         }
         return
     }
-    if trip.pack == LOADED or trip.pack == LOADING or trip.pack == FETCHED {
-        try pop(ctx, p)
-        trip.pack = NONE
+    if trip.within {
+        trip.within = false
         if (try Ears.of(ctx, p)).dark {
             try darken(ctx, p, false)
         }
@@ -540,10 +548,15 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try uncover(ctx, p, 0, true)
         try clear_away(ctx, p, 0, true)
     }
-    if trip.quiet {
-        try show_mode(ctx, p, try ctx.player_game_mode(p))
-        trip.quiet = false
+    if (trip.pack == LOADED or trip.alone) and (try Drawn.of(ctx, p)).yes {
+        if trip.alone {
+            try pop(ctx, p, true)
+            trip.alone = false
+        }
+        try pop(ctx, p, false)
+        trip.pack = NONE
     }
+    try loud(ctx, p, mut trip)
     if inside.inside {
         // whoever was in there when the server went down can be put elsewhere as they join
         if first {
@@ -573,6 +586,25 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     if slips or (cfg.at_random_hours > 0.0 and not cfg.never_from.contains(name) and f64.nearest((try ctx.random_u64()) >> 11) / 9007199254740992.0 < f64(trip.every) / (cfg.at_random_hours * 72000.0)) {
         let by = touched ?? Mark {}
         _ = slipped(ctx, p, by.to, by.rules)
+    }
+}
+
+/// Gives someone in the level, or on their way, the other pack too if their game needs it, or takes it away if it doesn't.
+fn dress(ctx: RegionCtx, p: Player, trip: mut Trip) ! AbiError {
+    let needs = (try Drawn.of(ctx, p)).yes
+    if needs and not trip.alone and trip.pack != REFUSED {
+        trip.alone = try push(ctx, p, String(), true)
+    } else if trip.alone and not needs {
+        try pop(ctx, p, true)
+        trip.alone = false
+    }
+}
+
+/// Has someone's client know their game mode again.
+fn loud(ctx: RegionCtx, p: Player, trip: mut Trip) ! AbiError {
+    if trip.quiet != 0 {
+        try show_mode(ctx, p, try ctx.player_game_mode(p))
+        trip.quiet = 0
     }
 }
 
@@ -697,10 +729,10 @@ pub fn placed(ctx: RegionCtx, e: Event) ! AbiError {
     try keep_out(ctx, e)
 }
 
-/// Leaves the level as it is, for all but its admins.
+/// Leaves the level as it is, for all but who's building.
 fn keep_out(ctx: RegionCtx, e: Event) ! AbiError {
     let p = e.player("player") else return
-    if (try is_inside(ctx, p)) and not (over(try Config.get(ctx), (try Inside.of(ctx, p)).rules)).building and not (try Admin.check(ctx, p)) {
+    if (try is_inside(ctx, p)) and not (over(try Config.get(ctx), (try Inside.of(ctx, p)).rules)).building and not (try Trip.of(ctx, p)).builds {
         try Event.cancel(ctx, true)
     }
 }

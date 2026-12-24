@@ -1,0 +1,10 @@
+{"multipart": [
+{"when": {"facing": "north"}, "apply": {"model": "backrooms:block/ever_carved_pumpkin"}},
+{"when": {"facing": "north"}, "apply": [{"model": "backrooms:block/danger_0_0", "y": 180}, {"model": "backrooms:block/danger_0_1", "y": 180}, {"model": "backrooms:block/danger_0_2", "y": 180}]},
+{"when": {"facing": "east"}, "apply": {"model": "backrooms:block/ever_carved_pumpkin", "y": 90}},
+{"when": {"facing": "east"}, "apply": [{"model": "backrooms:block/danger_0_0", "y": 270}, {"model": "backrooms:block/danger_0_1", "y": 270}, {"model": "backrooms:block/danger_0_2", "y": 270}]},
+{"when": {"facing": "south"}, "apply": {"model": "backrooms:block/ever_carved_pumpkin", "y": 180}},
+{"when": {"facing": "south"}, "apply": [{"model": "backrooms:block/danger_0_0"}, {"model": "backrooms:block/danger_0_1"}, {"model": "backrooms:block/danger_0_2"}]},
+{"when": {"facing": "west"}, "apply": {"model": "backrooms:block/ever_carved_pumpkin", "y": 270}},
+{"when": {"facing": "west"}, "apply": [{"model": "backrooms:block/danger_0_0", "y": 90}, {"model": "backrooms:block/danger_0_1", "y": 90}, {"model": "backrooms:block/danger_0_2", "y": 90}]}
+]}

@@ -1,0 +1,14 @@
+{"multipart": [
+{"when": {"facing": "down", "powered": "false"}, "apply": {"model": "minecraft:block/oxidized_lightning_rod", "x": 180}},
+{"when": {"facing": "down", "powered": "true"}, "apply": {"model": "minecraft:block/lightning_rod_on", "x": 180}},
+{"when": {"facing": "up", "powered": "false"}, "apply": {"model": "minecraft:block/oxidized_lightning_rod"}},
+{"when": {"facing": "up", "powered": "true"}, "apply": [{"model": "backrooms:block/drip_stand_0_0"}, {"model": "backrooms:block/drip_stand_0_1"}, {"model": "backrooms:block/drip_stand_0_2"}, {"model": "backrooms:block/drip_stand_0_3"}, {"model": "backrooms:block/drip_stand_0_4"}]},
+{"when": {"facing": "north", "powered": "false"}, "apply": {"model": "minecraft:block/oxidized_lightning_rod", "x": 90}},
+{"when": {"facing": "north", "powered": "true"}, "apply": {"model": "minecraft:block/lightning_rod_on", "x": 90}},
+{"when": {"facing": "east", "powered": "false"}, "apply": {"model": "minecraft:block/oxidized_lightning_rod", "x": 90, "y": 90}},
+{"when": {"facing": "east", "powered": "true"}, "apply": {"model": "minecraft:block/lightning_rod_on", "x": 90, "y": 90}},
+{"when": {"facing": "south", "powered": "false"}, "apply": {"model": "minecraft:block/oxidized_lightning_rod", "x": 90, "y": 180}},
+{"when": {"facing": "south", "powered": "true"}, "apply": {"model": "minecraft:block/lightning_rod_on", "x": 90, "y": 180}},
+{"when": {"facing": "west", "powered": "false"}, "apply": {"model": "minecraft:block/oxidized_lightning_rod", "x": 90, "y": 270}},
+{"when": {"facing": "west", "powered": "true"}, "apply": {"model": "minecraft:block/lightning_rod_on", "x": 90, "y": 270}}
+]}

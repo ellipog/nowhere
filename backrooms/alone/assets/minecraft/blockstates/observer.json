@@ -1,0 +1,22 @@
+{"multipart": [
+{"when": {"facing": "down", "powered": "false"}, "apply": [{"model": "backrooms:block/hooks_0_0"}, {"model": "backrooms:block/hooks_0_1"}, {"model": "backrooms:block/hooks_0_2"}, {"model": "backrooms:block/hooks_0_3"}, {"model": "backrooms:block/hooks_0_4"}]},
+{"when": {"facing": "down", "powered": "true"}, "apply": {"model": "backrooms:block/bedside", "y": 180}},
+{"when": {"facing": "down", "powered": "true"}, "apply": [{"model": "backrooms:block/bedside_1_0", "y": 180}, {"model": "backrooms:block/bedside_1_1", "y": 180}, {"model": "backrooms:block/bedside_1_2", "y": 180}, {"model": "backrooms:block/bedside_1_3", "y": 180}, {"model": "backrooms:block/bedside_1_4", "y": 180}, {"model": "backrooms:block/bedside_1_5", "y": 180}]},
+{"when": {"facing": "up", "powered": "false"}, "apply": [{"model": "backrooms:block/hooks_0_0", "y": 90}, {"model": "backrooms:block/hooks_0_1", "y": 90}, {"model": "backrooms:block/hooks_0_2", "y": 90}, {"model": "backrooms:block/hooks_0_3", "y": 90}, {"model": "backrooms:block/hooks_0_4", "y": 90}]},
+{"when": {"facing": "up", "powered": "true"}, "apply": {"model": "backrooms:block/bedside", "y": 270}},
+{"when": {"facing": "up", "powered": "true"}, "apply": [{"model": "backrooms:block/bedside_1_0", "y": 270}, {"model": "backrooms:block/bedside_1_1", "y": 270}, {"model": "backrooms:block/bedside_1_2", "y": 270}, {"model": "backrooms:block/bedside_1_3", "y": 270}, {"model": "backrooms:block/bedside_1_4", "y": 270}, {"model": "backrooms:block/bedside_1_5", "y": 270}]},
+{"when": {"facing": "north", "powered": "false"}, "apply": {"model": "backrooms:block/exit", "y": 180}},
+{"when": {"facing": "north", "powered": "true"}, "apply": {"model": "backrooms:block/bedside"}},
+{"when": {"facing": "north", "powered": "true"}, "apply": [{"model": "backrooms:block/bedside_1_0"}, {"model": "backrooms:block/bedside_1_1"}, {"model": "backrooms:block/bedside_1_2"}, {"model": "backrooms:block/bedside_1_3"}, {"model": "backrooms:block/bedside_1_4"}, {"model": "backrooms:block/bedside_1_5"}]},
+{"when": {"facing": "south", "powered": "false"}, "apply": {"model": "backrooms:block/exit", "y": 270}},
+{"when": {"facing": "south", "powered": "true"}, "apply": {"model": "backrooms:block/bedside", "y": 90}},
+{"when": {"facing": "south", "powered": "true"}, "apply": [{"model": "backrooms:block/bedside_1_0", "y": 90}, {"model": "backrooms:block/bedside_1_1", "y": 90}, {"model": "backrooms:block/bedside_1_2", "y": 90}, {"model": "backrooms:block/bedside_1_3", "y": 90}, {"model": "backrooms:block/bedside_1_4", "y": 90}, {"model": "backrooms:block/bedside_1_5", "y": 90}]},
+{"when": {"facing": "west", "powered": "false"}, "apply": {"model": "backrooms:block/exit"}},
+{"when": {"facing": "west", "powered": "true"}, "apply": {"model": "backrooms:block/trolley", "y": 180}},
+{"when": {"facing": "west", "powered": "true"}, "apply": [{"model": "backrooms:block/trolley_1_0", "y": 180}, {"model": "backrooms:block/trolley_1_1", "y": 180}, {"model": "backrooms:block/trolley_1_2", "y": 180}, {"model": "backrooms:block/trolley_1_3", "y": 180}, {"model": "backrooms:block/trolley_1_4", "y": 180}, {"model": "backrooms:block/trolley_1_5", "y": 180}, {"model": "backrooms:block/trolley_1_6", "y": 180}]},
+{"when": {"facing": "west", "powered": "true"}, "apply": [{"model": "backrooms:block/trolley_2_0", "y": 180}, {"model": "backrooms:block/trolley_2_1", "y": 180}, {"model": "backrooms:block/trolley_2_2", "y": 180}, {"model": "backrooms:block/trolley_2_3", "y": 180}, {"model": "backrooms:block/trolley_2_4", "y": 180}]},
+{"when": {"facing": "east", "powered": "false"}, "apply": {"model": "backrooms:block/exit", "y": 90}},
+{"when": {"facing": "east", "powered": "true"}, "apply": {"model": "backrooms:block/trolley", "y": 270}},
+{"when": {"facing": "east", "powered": "true"}, "apply": [{"model": "backrooms:block/trolley_1_0", "y": 270}, {"model": "backrooms:block/trolley_1_1", "y": 270}, {"model": "backrooms:block/trolley_1_2", "y": 270}, {"model": "backrooms:block/trolley_1_3", "y": 270}, {"model": "backrooms:block/trolley_1_4", "y": 270}, {"model": "backrooms:block/trolley_1_5", "y": 270}, {"model": "backrooms:block/trolley_1_6", "y": 270}]},
+{"when": {"facing": "east", "powered": "true"}, "apply": [{"model": "backrooms:block/trolley_2_0", "y": 270}, {"model": "backrooms:block/trolley_2_1", "y": 270}, {"model": "backrooms:block/trolley_2_2", "y": 270}, {"model": "backrooms:block/trolley_2_3", "y": 270}, {"model": "backrooms:block/trolley_2_4", "y": 270}]}
+]}

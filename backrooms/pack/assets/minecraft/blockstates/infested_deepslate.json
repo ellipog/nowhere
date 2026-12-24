@@ -1,0 +1,5 @@
+{"multipart": [
+{"when": {"axis": "x"}, "apply": {"model": "backrooms:block/wall_foot"}},
+{"when": {"axis": "y"}, "apply": [{"model": "minecraft:block/deepslate"}, {"model": "minecraft:block/deepslate_mirrored"}, {"model": "minecraft:block/deepslate", "y": 180}, {"model": "minecraft:block/deepslate_mirrored", "y": 180}]},
+{"when": {"axis": "z"}, "apply": [{"model": "minecraft:block/deepslate", "x": 90}, {"model": "minecraft:block/deepslate_mirrored", "x": 90}, {"model": "minecraft:block/deepslate", "x": 90, "y": 180}, {"model": "minecraft:block/deepslate_mirrored", "x": 90, "y": 180}]}
+]}

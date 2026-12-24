@@ -1,5 +1,0 @@
-{"multipart": [
-{"when": {"type": "bottom"}, "apply": [{"model": "backrooms:block/wheelchair_0_0", "y": 180}, {"model": "backrooms:block/wheelchair_0_1", "y": 180}, {"model": "backrooms:block/wheelchair_0_2", "y": 180}, {"model": "backrooms:block/wheelchair_0_3", "y": 180}]},
-{"when": {"type": "top"}, "apply": {"model": "minecraft:block/pale_oak_slab_top"}},
-{"when": {"type": "double"}, "apply": {"model": "minecraft:block/pale_oak_planks"}}
-]}

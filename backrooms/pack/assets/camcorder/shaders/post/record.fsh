@@ -2,6 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <minecraft:globals.glsl>
+#include <backrooms:there.glsl>
 #include <camcorder:camera.glsl>
 
 // What goes on the tape: noise from the dark, and what the camera writes over the picture.
@@ -44,6 +45,10 @@ bool reads() {
 }
 
 void main() {
+    if (!in_there(CameraBlockPos)) {
+        fragColor = vec4(0.0);
+        return;
+    }
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec3 c = texelFetch(InSampler, p, 0).rgb;
     float t = seconds();

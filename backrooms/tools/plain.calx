@@ -35,7 +35,8 @@ pub fn make_plain() ! Error {
     var n = 0
     for file in try walk("pack/assets/backrooms/models/block") {
         let text = (try read_text(file.path)) ?? ""
-        if not text.contains(HEAD) or text.contains(EVEN) {
+        // the game shades its own blocks itself, and what looks like them
+        if not text.contains(HEAD) or text.contains(EVEN) or file.path.contains("ever_") {
             continue
         }
         let path = file.path.replace("\\", "/")

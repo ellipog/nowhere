@@ -7,7 +7,7 @@ import pieces.{ACROSS, DOWN, SIDE, kind_at, kind_of, piece_at, set_at}
 import config.{Config}
 import plan.{is_wall, leads, lift_in}
 import rules.{DEFAULT, NAMES, over, problem, with}
-import slips.{Landing, hidden_spot, landing, named, slip_at, way_out}
+import slips.{Landing, MIDDLE, hidden_spot, landing, named, slip_at, way_out}
 import std.fs.{read_text}
 
 const SHADERS: str = "backrooms/pack/assets/backrooms/shaders/include"
@@ -139,6 +139,9 @@ fn the_shaders_have_the_same_numbers() ! Error {
         let here = (try after(calx.copy(), "const {name}: i32 = ", "\n")).trim()
         assert(there == here, "{name} is {there} in pieces.glsl, and {here} in pieces.calx")
     }
+    // where the level is
+    let there = try after(try file("{SHADERS}/there.glsl"), "const int MIDDLE = ", ";")
+    assert(there == "{MIDDLE * SIDE}", "the level is around {there} in there.glsl, and {MIDDLE * SIDE} in slips.calx")
     // how the same place gets the same number
     for number in ["374761393", "668265263", "2246822519", "1274126177", "2654435769", "h >> 13", "h >> 16", "h >> 12"] {
         assert(glsl.contains(number) and calx.contains(number), "pick isn't the same in pieces.glsl and pieces.calx: {number}")

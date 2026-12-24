@@ -47,12 +47,12 @@ pub struct Config {
     pub dying: String = "stay"
     /// What becomes of what you have on you. "keep" leaves it with you, and "wait" has you come in empty-handed and gives it all back when you're out.
     pub items: String = "keep"
-    /// Everyone can break and place blocks in there, not only who has nowhere.admin.
+    /// Everyone can break and place blocks in there, not only admins after /nowhere build.
     pub building: bool = false
-    /// Asks for the resource pack when someone joins, not the first time they slip.
+    /// Sends the resource pack when someone joins, not the first time they slip. It stays on, and only the Backrooms look different with it.
     pub ask_at_join: bool = true
     /// Tells players once, in the chat, that they need /sodium true if they play with Sodium or another mod that draws the terrain by itself.
     pub sodium_hint: bool = true
     /// What the question says.
-    pub question: String = "Some places here need a resource pack. It's only on while you're in one."
+    pub question: String = "One place here needs a resource pack. Everything else looks as it always does."
 }

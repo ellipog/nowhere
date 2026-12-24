@@ -2,6 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <minecraft:globals.glsl>
+#include <backrooms:there.glsl>
 #include <camcorder:camera.glsl>
 
 // Played back in the middle of the screen, in the shape it was filmed.
@@ -31,6 +32,10 @@ vec3 smooth_at(vec2 at) {
 }
 
 void main() {
+    if (!in_there(CameraBlockPos)) {
+        // the picture stays as it is
+        discard;
+    }
     vec2 px = fwidth(texCoord);
     float shape = (px.y / px.x) / (VIDEO.x / VIDEO.y);
     vec2 at = (texCoord - 0.5) * vec2(max(shape, 1.0), max(1.0 / shape, 1.0)) + 0.5;

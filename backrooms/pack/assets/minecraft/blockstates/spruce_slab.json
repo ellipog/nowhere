@@ -1,6 +1,0 @@
-{"multipart": [
-{"when": {"type": "bottom"}, "apply": [{"model": "backrooms:block/bed_0_0", "y": 270}, {"model": "backrooms:block/bed_0_1", "y": 270}, {"model": "backrooms:block/bed_0_2", "y": 270}, {"model": "backrooms:block/bed_0_3", "y": 270}]},
-{"when": {"type": "bottom"}, "apply": [{"model": "backrooms:block/bed_1_0", "y": 270}, {"model": "backrooms:block/bed_1_1", "y": 270}, {"model": "backrooms:block/bed_1_2", "y": 270}, {"model": "backrooms:block/bed_1_3", "y": 270}, {"model": "backrooms:block/bed_1_4", "y": 270}]},
-{"when": {"type": "top"}, "apply": {"model": "minecraft:block/spruce_slab_top"}},
-{"when": {"type": "double"}, "apply": {"model": "minecraft:block/spruce_planks"}}
-]}

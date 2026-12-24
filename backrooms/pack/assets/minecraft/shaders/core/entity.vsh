@@ -10,6 +10,8 @@
 #ifndef NO_CARDINAL_LIGHTING
 #include <minecraft:light.glsl>
 #endif
+#include <minecraft:sample_lightmap.glsl>
+#include <backrooms:there.glsl>
 #include <backrooms:pieces.glsl>
 #include <backrooms:lamps.glsl>
 #include <backrooms:glass.glsl>
@@ -38,7 +40,8 @@ layout(location = 3) out vec2 glint_uv;
 layout(location = 4) out vec3 eye;
 layout(location = 5) out vec3 normal;
 layout(location = 6) out vec2 area;
-// How far the lamps are out, how many are dead by the camera, how lit it is, and whether it's on the screen and not in there
+// How far the lamps are out, how many are dead by the camera, how lit it is, and 1 for what's on the screen and not in there, or 2 for all
+// that's outside of the level
 layout(location = 7) flat out vec4 lit;
 // What the game's own lights add up to, on the front and on the back
 layout(location = 8) out vec2 plain;
@@ -46,10 +49,13 @@ layout(location = 8) out vec2 plain;
 layout(location = 9) flat out vec4 glass;
 // And where they really see it from, which sways as one walks
 layout(location = 10) flat out vec3 from;
+// The game's own light, for outside of the level
+layout(location = 11) out vec3 daylight;
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
-    if (at_a_screen(float(CameraBlockPos.y) - CameraOffset.y) && dot(Position, Position) < 2.0) {
+    bool inside = in_there(CameraBlockPos);
+    if (inside && at_a_screen(float(CameraBlockPos.y) - CameraOffset.y) && dot(Position, Position) < 2.0) {
         // out of sight
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     }
@@ -68,7 +74,24 @@ void main() {
     over = texelFetch(Sampler1, UV1, 0);
 #endif
 
-    // There's no light from a sky in the level, so with any it isn't in there
+    plain = vec2(1.0);
+#ifndef NO_CARDINAL_LIGHTING
+    vec2 toward = minecraft_compute_light(Light0_Direction, Light1_Direction, Normal);
+    plain = vec2(minecraft_mix_light_separate(toward, vec4(1.0)).r, minecraft_mix_light_separate(-toward, vec4(1.0)).r);
+#endif
+    daylight = vec3(1.0);
+    if (!inside) {
+#if !defined(EMISSIVE) && !defined(OIT_ALPHA_ONLY)
+        daylight = sample_lightmap(Sampler2, UV2).rgb;
+#endif
+        lit = vec4(0.0, 0.0, 0.0, 2.0);
+        area = vec2(0.0);
+        glass = vec4(0.0);
+        from = vec3(0.0);
+        return;
+    }
+
+    // There's no light from a sky in the level, so what has any is on the screen
     lit = vec4(0.0, 0.0, clamp(float(UV2.x) / 240.0, 0.0, 1.0), UV2.y > 8 ? 1.0 : 0.0);
 #if !defined(EMISSIVE) && !defined(OIT_ALPHA_ONLY)
     lit.xy = texelFetch(Sampler2, ivec2(0, 8), 0).rg;
@@ -112,10 +135,4 @@ void main() {
         place = (from + way * min((64.0 - float(CameraBlockPos.y) + CameraOffset.y - from.y) / min(way.y, -0.01), 1.0)).xz - CameraOffset.xz;
     }
     area = area_at(CameraBlockPos.xz + ivec2(floor(place)), fract(place));
-
-    plain = vec2(1.0);
-#ifndef NO_CARDINAL_LIGHTING
-    vec2 toward = minecraft_compute_light(Light0_Direction, Light1_Direction, Normal);
-    plain = vec2(minecraft_mix_light_separate(toward, vec4(1.0)).r, minecraft_mix_light_separate(-toward, vec4(1.0)).r);
-#endif
 }

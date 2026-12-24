@@ -35,6 +35,7 @@ layout(location = 6) flat in ivec2 level_base;
 layout(location = 7) in float level_lit;
 layout(location = 8) in vec2 level_area;
 layout(location = 9) flat in vec2 level_dark;
+// Which furniture is around, or -1 outside of the level
 layout(location = 10) flat in int level_sets;
 layout(location = 11) in vec3 level_flash;
 #ifdef ALPHA_CUTOUT
@@ -88,7 +89,7 @@ void main() {
     vec2 tx = dFdx(uv);
     vec2 ty = dFdy(uv);
     ivec2 corner;
-    if (find_level(Sampler0, uv, corner)) {
+    if (level_sets >= 0 && find_level(Sampler0, uv, corner)) {
         vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);
         Now now = now_at(level_area, level_dark, ahead, GameTime * 1200.0);
         now.flash = level_flash;

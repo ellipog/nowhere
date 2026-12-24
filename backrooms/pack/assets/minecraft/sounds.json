@@ -1,5 +1,5 @@
 {
-    "block.wood.step": {
+    "block.creaking_heart.step": {
         "replace": true,
         "sounds": [
             { "name": "nowhere:step1", "volume": 1.8 },
@@ -10,7 +10,7 @@
             { "name": "nowhere:step6", "volume": 1.8 }
         ]
     },
-    "block.wood.fall": {
+    "block.creaking_heart.fall": {
         "replace": true,
         "sounds": ["nowhere:step1", "nowhere:step3", "nowhere:step5"]
     }

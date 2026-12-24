@@ -1,5 +1,0 @@
-{"multipart": [
-{"when": {"type": "bottom"}, "apply": [{"model": "backrooms:block/lounger_0_0", "y": 180}, {"model": "backrooms:block/lounger_0_1", "y": 180}, {"model": "backrooms:block/lounger_0_2", "y": 180}, {"model": "backrooms:block/lounger_0_3", "y": 180}]},
-{"when": {"type": "top"}, "apply": {"model": "minecraft:block/andesite_slab_top"}},
-{"when": {"type": "double"}, "apply": {"model": "minecraft:block/andesite"}}
-]}

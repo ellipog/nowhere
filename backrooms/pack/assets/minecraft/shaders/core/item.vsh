@@ -7,6 +7,8 @@
 #include <minecraft:dynamictransforms.glsl>
 #include <minecraft:projection.glsl>
 #include <minecraft:light.glsl>
+#include <minecraft:sample_lightmap.glsl>
+#include <backrooms:there.glsl>
 #include <backrooms:pieces.glsl>
 #include <backrooms:lamps.glsl>
 #include <backrooms:water.glsl>
@@ -44,7 +46,7 @@ layout(location = 5) out vec3 normal;
 layout(location = 6) out vec2 area;
 // How bright the lamps are, the light there, and what it is: something in the level, 1 for what's on the screen, 2 for a sheet that someone
 // reads, 3 for a thing that's of the level itself, 4 for the rooms, and 5 for those one sees out of a lift's car, with what that does in its
-// light
+// light. 10 is for all that's outside of the level, with the game's own light in `wide`
 layout(location = 7) flat out vec4 lit;
 layout(location = 8) out float plain;
 // What makes a depth of a place, for the rooms
@@ -117,11 +119,12 @@ void thing_at_last(vec3 at, bool through) {
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
-    if (at_a_screen(float(CameraBlockPos.y) - CameraOffset.y) && dot(Position, Position) < 2.0) {
+    bool inside = in_there(CameraBlockPos);
+    if (inside && at_a_screen(float(CameraBlockPos.y) - CameraOffset.y) && dot(Position, Position) < 2.0) {
         // out of sight
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     }
-    bool sign_ = is_color(1.0);
+    bool sign_ = inside && is_color(1.0);
     bool rooms = is_color(7.0);
     bool thing = is_color(253.0);
     if (sign_) {
@@ -146,12 +149,27 @@ void main() {
     over = texelFetch(Sampler1, UV1, 0);
     lit.xy = texelFetch(Sampler2, ivec2(0, 8), 0).rg;
 #endif
-    lit.w = sign_ ? 2.0 : lit.w;
-    vec2 place = Position.xz - CameraOffset.xz;
-    area = area_at(CameraBlockPos.xz + ivec2(floor(place)), fract(place));
     plain = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, vec4(1.0)).r;
     deep = vec4(0.0);
     wide = vec4(0.0);
+#ifdef THINGS
+    there = vec3(0.0);
+    base = ivec3(0);
+    door = vec3(0.0);
+    door_is = ivec2(0);
+#endif
+    if (!inside) {
+#ifndef OIT_ALPHA_ONLY
+        wide = sample_lightmap(Sampler2, UV2);
+#endif
+        lit = vec4(0.0, 0.0, 0.0, 10.0);
+        area = vec2(0.0);
+        origin = vec3(0.0);
+        return;
+    }
+    lit.w = sign_ ? 2.0 : lit.w;
+    vec2 place = Position.xz - CameraOffset.xz;
+    area = area_at(CameraBlockPos.xz + ivec2(floor(place)), fract(place));
     mat4 all_ = ProjMat * ModelViewMat;
     if (lit.w == 0.0 && lit.z > 0.99 && by_a_car(Position.y - CameraOffset.y + float(CameraBlockPos.y))) {
         // what someone in a lift's mirror holds, as entity.vsh has them
@@ -196,10 +214,6 @@ void main() {
         plain = float(UV2.x >> 4);
     }
 #ifdef THINGS
-    there = vec3(0.0);
-    base = ivec3(0);
-    door = vec3(0.0);
-    door_is = ivec2(0);
     if (Position.y > 512.0) {
         // what it's of, in place of what only others have
         ivec2 sheet;

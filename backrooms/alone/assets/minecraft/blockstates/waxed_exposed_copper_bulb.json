@@ -1,0 +1,5 @@
+{"multipart": [
+{"when": {"lit": "false", "powered": "false"}, "apply": [{"model": "backrooms:block/key_rack_0_0", "y": 270}, {"model": "backrooms:block/key_rack_0_1", "y": 270}, {"model": "backrooms:block/key_rack_0_2", "y": 270}, {"model": "backrooms:block/key_rack_0_3", "y": 270}]},
+{"when": {"lit": "false", "powered": "true"}, "apply": {"model": "backrooms:block/counter", "y": 90}},
+{"when": {"lit": "false", "powered": "true"}, "apply": [{"model": "backrooms:block/counter_1_0", "y": 90}, {"model": "backrooms:block/counter_1_1", "y": 90}, {"model": "backrooms:block/counter_1_2", "y": 90}, {"model": "backrooms:block/counter_1_3", "y": 90}, {"model": "backrooms:block/counter_1_4", "y": 90}, {"model": "backrooms:block/counter_1_5", "y": 90}, {"model": "backrooms:block/counter_1_6", "y": 90}]}
+]}

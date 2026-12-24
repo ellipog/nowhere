@@ -6,6 +6,9 @@ import pieces.{ACROSS, SIDE, kind_of, piece_at}
 
 /// A slip covers about this many blocks each way, so people who go through the same wall meet.
 const SIZE: i32 = 32
+/// The middle of the level, in pieces both ways. It's this far out as nobody gets there in any other world: a client keeps the pack on wherever
+/// it is, and that's how the pack knows. there.glsl has the same, in blocks.
+pub const MIDDLE: i32 = 83340
 /// How far out a slip can come out, in pieces of the level from the middle each way.
 const FAR: i32 = 10000
 /// One piece in this many has a way out.
@@ -109,8 +112,8 @@ pub fn landing(slip: u64) -> Landing {
     var (x, z) = (0, 0)
     for k in 0..TRIES {
         h = mix(slip, 1 + k * 16)
-        x = i32.wrap(i64.wrap(h % wide)) - FAR
-        z = i32.wrap(i64.wrap((h >> 24) % wide)) - FAR
+        x = i32.wrap(i64.wrap(h % wide)) - FAR + MIDDLE
+        z = i32.wrap(i64.wrap((h >> 24) % wide)) - FAR + MIDDLE
         if kind_of(x, z) == 0 {
             break
         }

@@ -1,0 +1,7 @@
+{"multipart": [
+{"when": {"dusted": "0"}, "apply": {"model": "minecraft:block/suspicious_gravel_0"}},
+{"when": {"dusted": "1"}, "apply": {"model": "backrooms:block/ever_suspicious_gravel_1"}},
+{"when": {"dusted": "1"}, "apply": {"model": "backrooms:block/boiler_top", "y": 90}},
+{"when": {"dusted": "2"}, "apply": {"model": "minecraft:block/suspicious_gravel_2"}},
+{"when": {"dusted": "3"}, "apply": {"model": "minecraft:block/suspicious_gravel_3"}}
+]}

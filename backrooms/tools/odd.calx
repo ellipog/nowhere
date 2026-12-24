@@ -1,0 +1,469 @@
+/// The states of the game's own blocks that a client is shown the plugin's as.
+///
+/// A player keeps the pack on wherever they are, so these are states nobody comes across, or that there are only a few of. Those that can be
+/// somewhere have both looks in their model, the game's own and ours, and terrain.vsh leaves out the one that doesn't belong where the camera
+/// is. It knows ours by the texture, and the game's by that it's a hundredth of a pixel off.
+module odd
+
+import std.fs.{make_dir_all, write_text}
+
+/// Which way things face, and how far the game turns a model that faces south to that.
+pub const FACINGS: [(str, i32); 4] = [("north", 180), ("east", 270), ("south", 0), ("west", 90)]
+
+/// One state, by the block and its properties, and how long it takes to break. The server only takes a block that's as hard as what it's shown as.
+pub struct Odd {
+    pub block: String
+    pub props: String
+    pub hard: str
+}
+
+impl Odd {
+    pub fn state(self) -> String {
+        return "minecraft:{self.block}[{self.props}]"
+    }
+}
+
+const SIX: [str; 6] = ["down", "up", "north", "south", "west", "east"]
+const AGES: [str; 4] = ["", "exposed_", "weathered_", "oxidized_"]
+const MUSHROOMS: [str; 3] = ["red_mushroom_block", "brown_mushroom_block", "mushroom_stem"]
+const GLAZED: [str; 2] = ["brown_glazed_terracotta", "cyan_glazed_terracotta"]
+
+/// Which way the game turns what faces some way, on its side and around.
+fn turn_of(facing: str) -> (i32, i32) {
+    return match facing {
+        "down" => (90, 0),
+        "up" => (270, 0),
+        "south" => (0, 180),
+        "west" => (0, 270),
+        "east" => (0, 90),
+        _ => (0, 0),
+    }
+}
+
+/// How a mushroom's sides are, of 64 ways: the first four bits for north, east, south and west, then down and up.
+fn sides(n: usize) -> String {
+    return "down={n & 16 != 0},east={n & 2 != 0},north={n & 1 != 0},south={n & 4 != 0},up={n & 32 != 0},west={n & 8 != 0}"
+}
+
+/// Whether a huge mushroom has some of a kind like that, or one that somebody took along and put down has.
+fn grows(kind: usize, n: usize) -> bool {
+    let around = n & 15
+    let corner = [3usize, 6, 9, 12].contains(around)
+    let edge = [0usize, 1, 2, 4, 8].contains(around)
+    if n == 63 {
+        return true
+    }
+    if kind == 2 {
+        return n == 15
+    }
+    // the tops, and the sides of the red ones, which have no corners
+    return (n & 48 == 32 and (corner or edge)) or (kind == 0 and n & 48 == 0 and edge)
+}
+
+/// Every one there is for a whole block. Of those that are as hard, what nobody comes across is first.
+fn all_whole() -> List<Odd> {
+    var out: List<Odd> = []
+    for (kind, block) in MUSHROOMS.enumerate() {
+        for n in 0usize..64 {
+            if not grows(kind, n) {
+                out.push(Odd { block: String(block), props: sides(n), hard: "0.2f" })
+            }
+        }
+    }
+    for power in 1..16 {
+        out.push(Odd { block: String("target"), props: "power={power}", hard: "0.5f" })
+    }
+    for powered in [true, false] {
+        for facing in SIX {
+            out.push(Odd { block: String("observer"), props: "facing={facing},powered={powered}", hard: "3.0f" })
+        }
+        for wax in ["", "waxed_"] {
+            for age in AGES {
+                out.push(Odd { block: "{wax}{age}copper_bulb", props: "lit=false,powered={powered}", hard: "3.0f" })
+            }
+        }
+    }
+    for natural in [true, false] {
+        for axis in ["x", "z", "y"] {
+            for state in ["uprooted", "dormant", "awake"] {
+                out.push(Odd { block: String("creaking_heart"), props: "axis={axis},creaking_heart_state={state},natural={natural}", hard: "10.0f" })
+            }
+        }
+    }
+    for block in ["suspicious_sand", "suspicious_gravel"] {
+        for dusted in 1..4 {
+            out.push(Odd { block: String(block), props: "dusted={dusted}", hard: "0.25f" })
+        }
+    }
+    for facing in SIX {
+        for block in ["sticky_piston", "piston"] {
+            out.push(Odd { block: String(block), props: "extended=false,facing={facing}", hard: "1.5f" })
+        }
+    }
+    out.push(Odd { block: String("infested_deepslate"), props: String("axis=x"), hard: "1.5f" })
+    for (facing, _) in FACINGS {
+        out.push(Odd { block: String("carved_pumpkin"), props: "facing={facing}", hard: "1.0f" })
+    }
+    for block in GLAZED {
+        for (facing, _) in FACINGS {
+            out.push(Odd { block: String(block), props: "facing={facing}", hard: "1.4f" })
+        }
+    }
+    return out
+}
+
+/// What takes four states, one for each way it faces: those shown as mushrooms, and the others by how hard theirs are and which is the first.
+/// States there can be many of outside, the last of each, are for things with few sides, as those are there too.
+const SOFT: [str; 41] = ["cabinet", "cupboard", "cupboard_top", "shelf", "boxes", "copier", "cooler", "vending", "pool_locker", "door", "clock", "board", "white_left", "white_right", "extinguisher", "fuse_box", "sink", "mirror", "skeleton", "wash", "bedhead", "tv", "shower", "life_ring", "sconce", "room_door", "cage_lamp", "valve", "rungs", "hose_reel", "window", "radiator", "camera", "fan", "lift", "lift_coming", "lift_opening", "lift_open", "lift_closing", "lift_foot", "socket"]
+const OTHERS: [(str, str, usize); 20] = [("armchair", "0.5f", 0), ("side_table", "0.5f", 4), ("luggage_cart", "0.5f", 8), ("bedside", "3.0f", 0), ("trolley", "3.0f", 4), ("counter", "3.0f", 8), ("hooks", "3.0f", 12), ("exit", "3.0f", 16), ("painting", "3.0f", 20), ("key_rack", "3.0f", 24), ("tall_clock", "10.0f", 6), ("tall_clock_top", "10.0f", 10), ("boiler", "10.0f", 14), ("boiler_top", "0.25f", 0), ("switch", "1.5f", 0), ("films", "1.5f", 4), ("eye_chart", "1.5f", 8), ("danger", "1.0f", 0), ("no_diving", "1.4f", 0), ("depth", "1.4f", 4)]
+/// What looks the same from everywhere takes one. The carpet sounds like its state, which the pack has other sounds for.
+const ONES: [(str, str, usize); 10] = [("carpet", "10.0f", 0), ("ceiling", "10.0f", 1), ("lamp", "10.0f", 2), ("vent", "10.0f", 3), ("missing", "10.0f", 4), ("nothing", "10.0f", 5), ("wall", "0.2f", 164), ("wall_foot", "1.5f", 12), ("barrel", "0.5f", 12), ("crate", "0.5f", 13)]
+
+/// The states a thing that's a whole block is shown as, one or four.
+pub fn states_for(name: str) -> List<Odd> {
+    let (hard, first, many) = if let k = SOFT.position(|n| name == n) {
+        ("0.2f", k * 4, 4usize)
+    } else if let k = OTHERS.position(|o| name == o.0) {
+        (OTHERS[k].1, OTHERS[k].2, 4)
+    } else if let k = ONES.position(|o| name == o.0) {
+        (ONES[k].1, ONES[k].2, 1)
+    } else {
+        panic("no state for {name}")
+    }
+    return all_whole().filter(|o| o.hard == hard)[first..first + many].copy()
+}
+
+/// Half as high as a block: sensors that hear nothing but have power, which they never do.
+pub fn half(n: usize) -> Odd {
+    let power = n % 15 + 1
+    let phase = if n / 15 % 2 == 0 { "inactive" } else { "cooldown" }
+    if n < 30 {
+        return Odd { block: String("sculk_sensor"), props: "power={power},sculk_sensor_phase={phase},waterlogged=false", hard: "1.5f" }
+    }
+    let way = ["north", "south"][(n - 30) / 30]
+    return Odd { block: String("calibrated_sculk_sensor"), props: "facing={way},power={power},sculk_sensor_phase={phase},waterlogged=false", hard: "1.5f" }
+}
+
+// ---- what they look like anywhere else
+
+/// A side of a box: which, its place in the picture, the picture, which neighbour hides it, and how far it's turned.
+type Side = (str, (f64, f64, f64, f64), String, str, i32)
+
+const ALL_OF_IT: (f64, f64, f64, f64) = (0.0, 0.0, 16.0, 16.0)
+const OFF: f64 = 0.01
+
+fn piece(from: (f64, f64, f64), to: (f64, f64, f64), faces: List<Side>) -> String {
+    var all: List<String> = []
+    for (side, uv, texture, cull, turn) in faces {
+        let hidden = if cull == "" { String() } else { ", \"cullface\": \"{cull}\"" }
+        let turned = if turn == 0 { String() } else { ", \"rotation\": {turn}" }
+        all.push("\"{side}\": \{\"uv\": [{uv.0}, {uv.1}, {uv.2}, {uv.3}], \"texture\": \"minecraft:block/{texture}\"{hidden}{turned}\}")
+    }
+    return "\{\"from\": [{from.0 + OFF}, {from.1 + OFF}, {from.2 + OFF}], \"to\": [{to.0 + OFF}, {to.1 + OFF}, {to.2 + OFF}], \"faces\": \{{all.join(", ")}\}\}"
+}
+
+/// Pictures go into a model by a name, so each gets one. Without `soft` there's no shade in the corners.
+fn ever(textures: List<String>, pieces: List<String>, soft: bool) -> String {
+    var text = "\{\"parent\": \"minecraft:block/block\", {if soft { "" } else { "\"ambientocclusion\": false, " }}\"textures\": \{\"particle\": \"minecraft:block/{textures[0]}\""
+    var body = pieces.join(",\n")
+    for (i, t) in textures.enumerate() {
+        text.push_str(", \"t{i}\": \"minecraft:block/{t}\"")
+        body = body.replace("\"texture\": \"minecraft:block/{t}\"", "\"texture\": \"#t{i}\"")
+    }
+    text.push_str("\}, \"elements\": [\n{body}\n]\}\n")
+    return text
+}
+
+fn names(all: [str; 6]) -> List<String> {
+    return all.map(|n| String(n)).to_list()
+}
+
+fn same_all(name: String) -> List<String> {
+    return SIX.map(|_| name.copy()).to_list()
+}
+
+/// A whole block with a picture on each side, in the order of SIX, and how far each is turned.
+fn block_of(sides_of: List<String>, turns: [i32; 6] = [0; 6]) -> String {
+    var faces: List<Side> = []
+    var textures: List<String> = []
+    for (i, t) in sides_of.enumerate() {
+        faces.push((SIX[i], ALL_OF_IT, t.copy(), SIX[i], turns[i]))
+        if not textures.contains(t) {
+            textures.push(t.copy())
+        }
+    }
+    return ever(textures, [piece((0.0, 0.0, 0.0), (16.0, 16.0, 16.0), faces)], true)
+}
+
+/// Something flat of bars, by what both of its sides show. Those on the other side are the other way around.
+fn flat(t: String, x0: f64, z0: f64, x1: f64, z1: f64, side: str, a: f64, b: f64, other: str) -> String {
+    return piece((x0, 0.0, z0), (x1, 16.0, z1), [(side, (a, 0.0, b, 16.0), t.copy(), "", 0), (other, (b, 0.0, a, 16.0), t.copy(), "", 0)])
+}
+
+/// The ends of bars, below and above.
+fn ends(t: String, z0: f64, z1: f64, down: (f64, f64, f64, f64)) -> List<String> {
+    var out: List<String> = []
+    for y in [0.001, 15.999] {
+        out.push(piece((7.0, y, z0), (9.0, y, z1), [("down", down, t.copy(), "", 0), ("up", (7.0, z0, 9.0, z1), t.copy(), "", 0)]))
+    }
+    return out
+}
+
+fn write_ever(models: str) ! Error {
+    var all: List<(String, String)> = []
+    for t in ["red_mushroom_block", "brown_mushroom_block", "mushroom_stem", "mushroom_block_inside"] {
+        all.push((String(t), ever([String(t)], [piece((0.0, 0.0, 0.0), (16.0, 16.0, 0.0), [("north", ALL_OF_IT, String(t), "north", 0)])], true)))
+    }
+    for t in AGES {
+        for how in ["", "_powered"] {
+            all.push(("{t}copper_bulb{how}", block_of(same_all("{t}copper_bulb{how}"))))
+        }
+    }
+    for t in ["suspicious_sand", "suspicious_gravel"] {
+        for k in 1..4 {
+            all.push(("{t}_{k}", block_of(same_all("{t}_{k}"))))
+        }
+    }
+    for state in ["", "_dormant", "_awake"] {
+        let (end, around) = ("creaking_heart_top{state}", "creaking_heart{state}")
+        for (along, turn) in [("", 0), ("_horizontal", 180)] {
+            all.push(("creaking_heart{state}{along}", block_of([end.copy(), end.copy(), around.copy(), around.copy(), around.copy(), around.copy()], [0, turn, 0, 0, 0, 0])))
+        }
+    }
+    for (t, top) in [("piston", "piston_top"), ("sticky_piston", "piston_top_sticky")] {
+        all.push((String(t), block_of(names(["piston_side", "piston_side", top, "piston_bottom", "piston_side", "piston_side"]), [180, 0, 0, 0, 270, 90])))
+    }
+    for t in GLAZED {
+        all.push((String(t), block_of(same_all(String(t)), [0, 0, 90, 270, 0, 180])))
+    }
+    all.push((String("carved_pumpkin"), block_of(names(["pumpkin_top", "pumpkin_top", "carved_pumpkin", "pumpkin_side", "pumpkin_side", "pumpkin_side"]))))
+    all.push((String("target"), block_of(names(["target_top", "target_top", "target_side", "target_side", "target_side", "target_side"]))))
+    for (t, back) in [("observer", "observer_back"), ("observer_on", "observer_back_on")] {
+        all.push((String(t), block_of(names(["observer_top", "observer_top", "observer_front", back, "observer_side", "observer_side"]))))
+    }
+    // the frame of a portal, without its eye and with it
+    let side = String("end_portal_frame_side")
+    let of_eye = String("end_portal_frame_eye")
+    let (low, eye) = ((0.0, 3.0, 16.0, 16.0), (4.0, 0.0, 12.0, 3.0))
+    let frame = piece((0.0, 0.0, 0.0), (16.0, 13.0, 16.0), [("down", ALL_OF_IT, String("end_stone"), "down", 0), ("up", ALL_OF_IT, String("end_portal_frame_top"), "", 0), ("north", low, side.copy(), "north", 0), ("south", low, side.copy(), "south", 0), ("west", low, side.copy(), "west", 0), ("east", low, side.copy(), "east", 0)])
+    let ball = piece((4.0, 13.0, 4.0), (12.0, 16.0, 12.0), [("up", (4.0, 4.0, 12.0, 12.0), of_eye.copy(), "up", 0), ("north", eye, of_eye.copy(), "", 0), ("south", eye, of_eye.copy(), "", 0), ("west", eye, of_eye.copy(), "", 0), ("east", eye, of_eye.copy(), "", 0)])
+    all.push((String("end_portal_frame"), ever([side.copy(), "end_portal_frame_top", "end_stone"], [frame.copy()], true)))
+    all.push((String("end_portal_frame_filled"), ever([side.copy(), "end_portal_frame_top", "end_stone", of_eye.copy()], [frame, ball], true)))
+    // a piston that's out
+    let (body, by) = ((0.0, 4.0, 16.0, 16.0), String("piston_side"))
+    let base = piece((0.0, 0.0, 4.0), (16.0, 16.0, 16.0), [("down", body, by.copy(), "down", 180), ("up", body, by.copy(), "up", 0), ("north", ALL_OF_IT, String("piston_inner"), "", 0), ("south", ALL_OF_IT, String("piston_bottom"), "south", 0), ("west", body, by.copy(), "west", 270), ("east", body, by.copy(), "east", 90)])
+    all.push((String("piston_base"), ever([by.copy(), "piston_inner", "piston_bottom"], [base], true)))
+    // and bars, which are flat and have an edge where they end
+    for age in ["weathered", "oxidized"] {
+        let t = "{age}_copper_bars"
+        let edge = (7.0, 0.0, 9.0, 16.0)
+        var far: List<String> = [flat(t.copy(), 8.0, 0.0, 8.0, 8.0, "west", 16.0, 8.0, "east"), piece((7.0, 0.0, 0.0), (9.0, 16.0, 7.0), [("north", edge, t.copy(), "north", 0)])]
+        far.extend(ends(t.copy(), 0.0, 7.0, (9.0, 0.0, 7.0, 7.0)))
+        var near: List<String> = [flat(t.copy(), 8.0, 8.0, 8.0, 16.0, "west", 8.0, 0.0, "east"), piece((7.0, 0.0, 9.0), (9.0, 16.0, 16.0), [("south", edge, t.copy(), "south", 0), ("down", (9.0, 9.0, 7.0, 16.0), t.copy(), "", 0), ("up", (7.0, 9.0, 9.0, 16.0), t.copy(), "", 0)])]
+        near.extend(ends(t.copy(), 9.0, 16.0, (9.0, 9.0, 7.0, 16.0)))
+        let of: List<(str, List<String>)> = [
+            ("post_ends", ends(t.copy(), 7.0, 9.0, (7.0, 7.0, 9.0, 9.0))),
+            ("post", [flat(t.copy(), 8.0, 7.0, 8.0, 9.0, "west", 7.0, 9.0, "east"), flat(t.copy(), 7.0, 8.0, 9.0, 8.0, "north", 7.0, 9.0, "south")]),
+            ("cap", [flat(t.copy(), 8.0, 8.0, 8.0, 9.0, "west", 8.0, 7.0, "east"), flat(t.copy(), 7.0, 9.0, 9.0, 9.0, "north", 9.0, 7.0, "south")]),
+            ("cap_alt", [flat(t.copy(), 8.0, 7.0, 8.0, 8.0, "west", 8.0, 9.0, "east"), flat(t.copy(), 7.0, 7.0, 9.0, 7.0, "north", 7.0, 9.0, "south")]),
+            ("side", far),
+            ("side_alt", near),
+        ]
+        for (name, pieces) in of {
+            all.push(("{t}_{name}", ever([t.copy()], pieces, false)))
+        }
+    }
+    for (name, text) in all {
+        try write_text("{models}/ever_{name}.json", text)
+    }
+}
+
+/// One model for a blockstates file, turned.
+pub fn one(name: String, lean: i32, turn: i32, more: str = "") -> String {
+    let x = if lean == 0 { String() } else { ", \"x\": {lean}" }
+    let y = if turn == 0 { String() } else { ", \"y\": {turn}" }
+    return "\{\"model\": \"{name}\"{x}{y}{more}\}"
+}
+
+/// The states a row is for, from how a state is written.
+pub fn when_of(props: String) -> String {
+    var all: List<String> = []
+    for p in props.split(",") {
+        if let (k, v) = p.split_once("=") {
+            all.push("\"{k}\": \"{v}\"")
+        }
+    }
+    return "\{{all.join(", ")}\}"
+}
+
+/// A state, and what the game shows for it: its own models, and ours of the same looks where it needs those.
+struct Look {
+    props: String
+    plain: List<String>
+    ever: List<String>
+}
+
+/// One with a single model.
+fn look(props: own String, name: String, lean: i32, turn: i32) -> Look {
+    return Look { props: props, plain: [one("minecraft:block/{name}", lean, turn)], ever: [one("backrooms:block/ever_{name}", lean, turn)] }
+}
+
+/// The same for a state nobody comes across if it's one of ours.
+fn plain(props: own String, name: String, lean: i32, turn: i32) -> Look {
+    return Look { props: props, plain: [one("minecraft:block/{name}", lean, turn)], ever: [] }
+}
+
+/// All the states of a block, but for those that differ in something its looks don't.
+fn states_of(block: String) -> List<Look> {
+    var out: List<Look> = []
+    if MUSHROOMS.any(|m| block == m) {
+        for n in 0usize..64 {
+            var l = Look { props: sides(n), plain: [], ever: [] }
+            for (bit, lean, turn) in [(1usize, 0, 0), (2, 0, 90), (4, 0, 180), (8, 0, 270), (32, 270, 0), (16, 90, 0)] {
+                let skin = n & bit != 0
+                let name = if skin { block.copy() } else { String("mushroom_block_inside") }
+                let lock = if skin and bit != 1 { ", \"uvlock\": true" } else { "" }
+                l.plain.push(one("minecraft:block/{name}", lean, turn, lock))
+                l.ever.push(one("backrooms:block/ever_{name}", lean, turn, lock))
+            }
+            out.push(l)
+        }
+    } else if block == "target" {
+        for power in 0..16 {
+            out.push(look("power={power}", block, 0, 0))
+        }
+    } else if block == "observer" {
+        for facing in SIX {
+            let (lean, turn) = turn_of(facing)
+            out.push(look("facing={facing},powered=false", block, lean, turn))
+            out.push(look("facing={facing},powered=true", "{block}_on", lean, turn))
+        }
+    } else if block.ends_with("copper_bulb") {
+        let name = block.trim_prefix("waxed_")
+        out.push(look(String("lit=false,powered=false"), name, 0, 0))
+        out.push(look(String("lit=false,powered=true"), "{name}_powered", 0, 0))
+        out.push(look(String("lit=true,powered=false"), "{name}_lit", 0, 0))
+        out.push(look(String("lit=true,powered=true"), "{name}_lit_powered", 0, 0))
+    } else if block == "creaking_heart" {
+        for (state, name) in [("uprooted", ""), ("dormant", "_dormant"), ("awake", "_awake")] {
+            for (axis, along, lean, turn) in [("x", "_horizontal", 90, 90), ("y", "", 0, 0), ("z", "_horizontal", 90, 0)] {
+                for natural in [false, true] {
+                    out.push(look("axis={axis},creaking_heart_state={state},natural={natural}", "{block}{name}{along}", lean, turn))
+                }
+            }
+        }
+    } else if block.starts_with("suspicious_") {
+        for k in 0..4 {
+            out.push(look("dusted={k}", "{block}_{k}", 0, 0))
+        }
+    } else if block == "carved_pumpkin" {
+        for (facing, turn) in FACINGS {
+            out.push(look("facing={facing}", block, 0, (turn + 180) % 360))
+        }
+    } else if GLAZED.any(|g| block == g) {
+        for (facing, turn) in FACINGS {
+            out.push(look("facing={facing}", block, 0, turn))
+        }
+    } else if block == "infested_deepslate" {
+        // the game picks one of these for each place. It's never on its side
+        for (axis, lean, turn, other) in [("x", 90, 90, 90), ("y", 0, 0, 180), ("z", 90, 0, 180)] {
+            var all: List<String> = []
+            for way in [turn, other] {
+                for name in ["deepslate", "deepslate_mirrored"] {
+                    all.push(one("minecraft:block/{name}", lean, way))
+                }
+            }
+            out.push(Look { props: "axis={axis}", plain: ["[{all.join(", ")}]"], ever: [] })
+        }
+    } else if block.ends_with("sculk_sensor") {
+        let ways: List<(str, i32)> = if block == "sculk_sensor" { [("", 0)] } else { [("facing=north,", 0), ("facing=east,", 90), ("facing=south,", 180), ("facing=west,", 270)] }
+        for (way, turn) in ways {
+            for power in 0..16 {
+                for phase in ["inactive", "active", "cooldown"] {
+                    out.push(plain("{way}power={power},sculk_sensor_phase={phase}", "{block}_{if phase == "inactive" { phase } else { "active" }}", 0, turn))
+                }
+            }
+        }
+    } else if block == "end_portal_frame" {
+        for (facing, turn) in FACINGS {
+            out.push(look("eye=false,facing={facing}", block, 0, turn))
+            out.push(look("eye=true,facing={facing}", "{block}_filled", 0, turn))
+        }
+    } else if block.ends_with("piston") {
+        for facing in SIX {
+            let (lean, turn) = turn_of(facing)
+            out.push(look("extended=false,facing={facing}", block, lean, turn))
+            out.push(look("extended=true,facing={facing}", String("piston_base"), lean, turn))
+        }
+    } else if block == "waxed_oxidized_lightning_rod" {
+        for (facing, lean, turn) in [("down", 180, 0), ("up", 0, 0), ("north", 90, 0), ("east", 90, 90), ("south", 90, 180), ("west", 90, 270)] {
+            out.push(plain("facing={facing},powered=false", String("oxidized_lightning_rod"), lean, turn))
+            out.push(plain("facing={facing},powered=true", String("lightning_rod_on"), lean, turn))
+        }
+    } else {
+        panic("no looks for {block}")
+    }
+    return out
+}
+
+/// Whether a state is the one that's written with all its properties, whatever the first way to write it leaves out.
+fn same(some_: String, all: String) -> bool {
+    let has = all.split(",")
+    return some_.split(",").all(|p| has.contains(p))
+}
+
+/// A small pack of its own that goes over the other one, for games whose terrain isn't drawn by terrain.vsh, as with Sodium. There the blocks
+/// only have our looks, and the plugin takes both packs off when somebody leaves the level.
+pub const ALONE: str = "alone/assets/minecraft/blockstates"
+
+/// Writes the blockstates of each block some thing is shown as: what's shown for it there, and what the game has.
+pub fn write_odd(models: str, states: str, shown: List<(Odd, List<String>)>) ! Error {
+    try make_dir_all(states)
+    try make_dir_all(ALONE)
+    try write_ever(models)
+    var blocks: List<String> = []
+    for (o, _) in shown {
+        if not blocks.contains(o.block) {
+            blocks.push(o.block.copy())
+        }
+    }
+    for block in blocks {
+        var rows: List<String> = []
+        var alone: List<String> = []
+        for l in states_of(block) {
+            let when = when_of(l.props)
+            var looks: List<String> = []
+            if let k = shown.position(|s| s.0.block == block and same(l.props, s.0.props)) {
+                // the game's own first, as what flies off a block is of the first
+                looks.extend(l.ever.copy())
+                looks.extend(shown[k].1.copy())
+                for apply in shown[k].1 {
+                    alone.push("\{\"when\": {when}, \"apply\": {apply}\}")
+                }
+            } else {
+                looks.extend(l.plain.copy())
+            }
+            for apply in looks {
+                rows.push("\{\"when\": {when}, \"apply\": {apply}\}")
+            }
+        }
+        try write_text("{ALONE}/{block}.json", "\{\"multipart\": [\n{alone.join(",\n")}\n]\}\n")
+        try write_text("{states}/{block}.json", "\{\"multipart\": [\n{rows.join(",\n")}\n]\}\n")
+    }
+}
+
+/// The rows for the game's own bars, as ours are, whichever sides they go to.
+pub fn bars(age: str) -> List<String> {
+    let start = "backrooms:block/ever_{age}_copper_bars"
+    var out: List<String> = ["\{\"apply\": {one("{start}_post_ends", 0, 0)}\}"]
+    for (side, name, turn) in [("none", "", 0), ("north", "", 0), ("east", "", 90), ("south", "_alt", 0), ("west", "_alt", 90)] {
+        let only = when_of(["north", "east", "south", "west"].map(|s| "{s}={s == side}").to_list().join(","))
+        if side == "none" {
+            out.push("\{\"when\": {only}, \"apply\": {one("{start}_post", 0, 0)}\}")
+            continue
+        }
+        out.push("\{\"when\": {only}, \"apply\": {one("{start}_cap{name}", 0, turn)}\}")
+        out.push("\{\"when\": \{\"{side}\": \"true\"\}, \"apply\": {one("{start}_side{name}", 0, turn)}\}")
+    }
+    return out
+}

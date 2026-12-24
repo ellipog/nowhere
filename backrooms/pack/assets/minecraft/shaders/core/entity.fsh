@@ -2,7 +2,9 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <minecraft:dynamictransforms.glsl>
+#include <minecraft:fog.glsl>
 #include <minecraft:oit.glsl>
+#include <backrooms:outdoors.glsl>
 #include <backrooms:lamps.glsl>
 #include <backrooms:alive.glsl>
 #include <backrooms:glass.glsl>
@@ -27,6 +29,7 @@ layout(location = 7) flat in vec4 lit;
 layout(location = 8) in vec2 plain;
 layout(location = 9) flat in vec4 glass;
 layout(location = 10) flat in vec3 from;
+layout(location = 11) in vec3 daylight;
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
@@ -92,6 +95,19 @@ void main() {
         shade = plain.y;
     }
 #endif
+#ifdef GLINT
+    vec3 glint = GlintAlpha * texture(GlintSampler, glint_uv).rgb;
+#else
+    vec3 glint = vec3(0.0);
+#endif
+    if (lit.w > 1.5) {
+        c.rgb = outdoors(mix(over.rgb, c.rgb * shade, over.a), daylight, glint, eye);
+#ifdef OIT_ACCUMULATE
+        c = sampleColorForAccumulation(c);
+#endif
+        fragColor = c;
+        return;
+    }
     c.rgb = mix(over.rgb, c.rgb, over.a);
 
     bool screen = lit.w > 0.5;
@@ -105,10 +121,7 @@ void main() {
         c.rgb = in_the_level(c.rgb, eye, n, lit.z, now_at(area, lit.xy, ahead, GameTime * 1200.0));
         c.rgb *= glass.x > 0.5 ? GLASS_TINT : vec3(1.0);
     }
-#ifdef GLINT
-    vec3 glint = GlintAlpha * texture(GlintSampler, glint_uv).rgb;
     c.rgb += glint * glint;
-#endif
 #ifdef OIT_ACCUMULATE
     c = sampleColorForAccumulation(c);
 #endif

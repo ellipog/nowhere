@@ -2,6 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <minecraft:globals.glsl>
+#include <backrooms:there.glsl>
 #include <camcorder:camera.glsl>
 
 // The light meter. The first pixel is how far the light is turned up, the second when that was, the third how long the
@@ -12,6 +13,10 @@ uniform sampler2D LastSampler;
 layout(location = 0) out vec4 fragColor;
 
 void main() {
+    if (!in_there(CameraBlockPos)) {
+        fragColor = vec4(0.0);
+        return;
+    }
     if (gl_FragCoord.x > 2.0) {
         float since = GameTime - unpack_number(texelFetch(LastSampler, ivec2(1, 0), 0).rgb);
         fragColor = vec4(pack_number(since > 0.0 && since * 1200.0 < 0.5 ? since * 1200.0 : 0.0167), 1.0);

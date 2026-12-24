@@ -1,18 +1,25 @@
-/// The resource pack, which a player has only while they're in the level.
+/// The resource pack. A player keeps it on wherever they are, as putting it on or taking it off takes a loading screen, and outside of the
+/// level it changes nothing.
+///
+/// That takes its shader for the terrain. A game that draws the terrain by itself, as with Sodium, gets another small one that goes over it, and
+/// has both only while it's in there.
 module pack
 
 import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, PROTOCOL_STATE_PLAY, Player, RegionCtx}
 import calcite.attrs.{io, on}
 import calcite.kit.{Event, IoResult, PackSource, Text, log, packs, publish_pack}
-import pack_file.{PACK}
+import pack_file.{ALONE, PACK}
 
 const NAME: str = "backrooms"
+const OTHER: str = "alone"
 /// The pack's UUID, which a client answers with.
 pub const ID: str = "6e6f7768-6572-6500-8000-000000000001"
-const ID_BYTES: [u8; 16] = [0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, 1]
-/// Play's `boss_event`, `game_event`, `resource_pack_pop`, `resource_pack_push` and `stop_sound` in protocol 779.
+/// All of the packs' UUIDs but the last byte.
+const ID_BYTES: [u8; 15] = [0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0]
+/// Play's `boss_event`, `game_event`, `player_abilities`, `resource_pack_pop`, `resource_pack_push` and `stop_sound` in protocol 779.
 const BOSS_EVENT: u32 = 10
 const GAME_EVENT: u32 = 40
+const ABILITIES: u32 = 66
 const POP: u32 = 82
 const PUSH: u32 = 83
 const STOP_SOUND: u32 = 122
@@ -22,6 +29,9 @@ pub fn publish(ctx: GlobalCtx, _e: Event) ! AbiError {
     var bytes: List<u8> = []
     bytes.extend(PACK)
     _ = try publish_pack(ctx, String(NAME), PackSource.Zip(bytes), Published.callback())
+    var more: List<u8> = []
+    more.extend(ALONE)
+    _ = try publish_pack(ctx, String(OTHER), PackSource.Zip(more), Published.callback())
 }
 
 @io
@@ -46,18 +56,20 @@ fn put_text(out: mut List<u8>, text: String) {
     out.extend(bytes)
 }
 
-/// Offers a player the pack. False where it isn't up, or the server doesn't know its own address for them.
-pub fn push(ctx: RegionCtx, p: Player, question: String) -> bool ! AbiError {
+/// Offers a player the pack, or the one that goes over it. False where it isn't up, or the server doesn't know its own address for them.
+pub fn push(ctx: RegionCtx, p: Player, question: String, other: bool) -> bool ! AbiError {
     let conn = try ctx.player_connection(p)
-    let ok(url) = ctx.resource_pack_url(conn, String(NAME)) else return false
+    let name = if other { OTHER } else { NAME }
+    let ok(url) = ctx.resource_pack_url(conn, String(name)) else return false
     var hash = String()
     for up in try packs(ctx) {
-        if up.name == NAME {
+        if up.name == name {
             hash = up.sha1.copy()
         }
     }
     var out: List<u8> = []
     out.extend(ID_BYTES)
+    out.push(if other { 3 } else { 1 })
     put_text(mut out, url)
     put_text(mut out, hash)
     out.push(0)
@@ -67,10 +79,11 @@ pub fn push(ctx: RegionCtx, p: Player, question: String) -> bool ! AbiError {
     return true
 }
 
-/// Takes the pack off a player.
-pub fn pop(ctx: RegionCtx, p: Player) ! AbiError {
+/// Takes the pack off a player, or the one that goes over it.
+pub fn pop(ctx: RegionCtx, p: Player, other: bool) ! AbiError {
     var out: List<u8> = [1]
     out.extend(ID_BYTES)
+    out.push(if other { 3 } else { 1 })
     try ctx.packet_send(try ctx.player_connection(p), PROTOCOL_STATE_PLAY, POP, out)
 }
 
@@ -83,6 +96,19 @@ pub fn show_mode(ctx: RegionCtx, p: Player, mode: u32) ! AbiError {
         out.push(u8.wrap(bits >> u32.wrap(shift)))
     }
     try ctx.packet_send(try ctx.player_connection(p), PROTOCOL_STATE_PLAY, GAME_EVENT, out)
+}
+
+/// Lets a player whose client was told that go on flying, if they can.
+pub fn show_wings(ctx: RegionCtx, p: Player) ! AbiError {
+    // can't be hurt and may fly, at the speeds everyone has
+    var out: List<u8> = [1 | 4]
+    for speed in [0.05f32, 0.1] {
+        let bits = speed.to_bits()
+        for shift in [24, 16, 8, 0] {
+            out.push(u8.wrap(bits >> u32.wrap(shift)))
+        }
+    }
+    try ctx.packet_send(try ctx.player_connection(p), PROTOCOL_STATE_PLAY, ABILITIES, out)
 }
 
 /// The bar that has a client darken its world, as it does for some bosses. The pack draws nothing of it.

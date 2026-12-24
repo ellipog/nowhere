@@ -1,0 +1,20 @@
+{"multipart": [
+{"when": {"extended": "false", "facing": "down"}, "apply": {"model": "backrooms:block/ever_sticky_piston", "x": 90}},
+{"when": {"extended": "false", "facing": "down"}, "apply": {"model": "backrooms:block/switch", "y": 180}},
+{"when": {"extended": "true", "facing": "down"}, "apply": {"model": "minecraft:block/piston_base", "x": 90}},
+{"when": {"extended": "false", "facing": "up"}, "apply": {"model": "backrooms:block/ever_sticky_piston", "x": 270}},
+{"when": {"extended": "false", "facing": "up"}, "apply": {"model": "backrooms:block/switch"}},
+{"when": {"extended": "true", "facing": "up"}, "apply": {"model": "minecraft:block/piston_base", "x": 270}},
+{"when": {"extended": "false", "facing": "north"}, "apply": {"model": "backrooms:block/ever_sticky_piston"}},
+{"when": {"extended": "false", "facing": "north"}, "apply": {"model": "backrooms:block/films", "y": 180}},
+{"when": {"extended": "true", "facing": "north"}, "apply": {"model": "minecraft:block/piston_base"}},
+{"when": {"extended": "false", "facing": "south"}, "apply": {"model": "backrooms:block/ever_sticky_piston", "y": 180}},
+{"when": {"extended": "false", "facing": "south"}, "apply": {"model": "backrooms:block/films"}},
+{"when": {"extended": "true", "facing": "south"}, "apply": {"model": "minecraft:block/piston_base", "y": 180}},
+{"when": {"extended": "false", "facing": "west"}, "apply": {"model": "backrooms:block/ever_sticky_piston", "y": 270}},
+{"when": {"extended": "false", "facing": "west"}, "apply": {"model": "backrooms:block/eye_chart", "y": 180}},
+{"when": {"extended": "true", "facing": "west"}, "apply": {"model": "minecraft:block/piston_base", "y": 270}},
+{"when": {"extended": "false", "facing": "east"}, "apply": {"model": "backrooms:block/ever_sticky_piston", "y": 90}},
+{"when": {"extended": "false", "facing": "east"}, "apply": {"model": "backrooms:block/eye_chart"}},
+{"when": {"extended": "true", "facing": "east"}, "apply": {"model": "minecraft:block/piston_base", "y": 90}}
+]}

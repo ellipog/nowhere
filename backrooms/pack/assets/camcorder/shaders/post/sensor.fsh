@@ -2,6 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <minecraft:globals.glsl>
+#include <backrooms:there.glsl>
 #include <camcorder:camera.glsl>
 
 // The sensor: glow, the camera's own curve, and brightness apart from colour, as video keeps them.
@@ -25,6 +26,10 @@ vec3 curve(vec3 x) {
 }
 
 void main() {
+    if (!in_there(CameraBlockPos)) {
+        fragColor = vec4(0.0);
+        return;
+    }
     ivec2 p = ivec2(gl_FragCoord.xy);
     float e = exposure(MeterSampler);
     vec3 c = light_at(VideoSampler, p) * e;

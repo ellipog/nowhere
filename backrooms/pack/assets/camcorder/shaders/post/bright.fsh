@@ -2,6 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <minecraft:globals.glsl>
+#include <backrooms:there.glsl>
 #include <camcorder:camera.glsl>
 
 // What's bright enough to spill over, at half the size.
@@ -11,6 +12,10 @@ uniform sampler2D MeterSampler;
 layout(location = 0) out vec4 fragColor;
 
 void main() {
+    if (!in_there(CameraBlockPos)) {
+        fragColor = vec4(0.0);
+        return;
+    }
     ivec2 p = ivec2(gl_FragCoord.xy) * 2;
     float e = exposure(MeterSampler);
     vec3 sum = vec3(0.0);

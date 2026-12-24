@@ -1,0 +1,4 @@
+{"multipart": [
+{"when": {"lit": "false", "powered": "false"}, "apply": [{"model": "backrooms:block/key_rack_0_0"}, {"model": "backrooms:block/key_rack_0_1"}, {"model": "backrooms:block/key_rack_0_2"}, {"model": "backrooms:block/key_rack_0_3"}]},
+{"when": {"lit": "false", "powered": "true"}, "apply": [{"model": "backrooms:block/hooks_0_0", "y": 180}, {"model": "backrooms:block/hooks_0_1", "y": 180}, {"model": "backrooms:block/hooks_0_2", "y": 180}, {"model": "backrooms:block/hooks_0_3", "y": 180}, {"model": "backrooms:block/hooks_0_4", "y": 180}]}
+]}

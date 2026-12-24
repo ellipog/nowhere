@@ -1,0 +1,14 @@
+{"multipart": [
+{"when": {"eye": "false", "facing": "north"}, "apply": [{"model": "backrooms:block/desk_0_0", "y": 180}, {"model": "backrooms:block/desk_0_1", "y": 180}, {"model": "backrooms:block/desk_0_2", "y": 180}, {"model": "backrooms:block/desk_0_3", "y": 180}]},
+{"when": {"eye": "true", "facing": "north"}, "apply": {"model": "backrooms:block/booth", "y": 180}},
+{"when": {"eye": "true", "facing": "north"}, "apply": [{"model": "backrooms:block/booth_1_0", "y": 180}, {"model": "backrooms:block/booth_1_1", "y": 180}, {"model": "backrooms:block/booth_1_2", "y": 180}, {"model": "backrooms:block/booth_1_3", "y": 180}, {"model": "backrooms:block/booth_1_4", "y": 180}]},
+{"when": {"eye": "false", "facing": "east"}, "apply": [{"model": "backrooms:block/desk_0_0", "y": 270}, {"model": "backrooms:block/desk_0_1", "y": 270}, {"model": "backrooms:block/desk_0_2", "y": 270}, {"model": "backrooms:block/desk_0_3", "y": 270}]},
+{"when": {"eye": "true", "facing": "east"}, "apply": {"model": "backrooms:block/booth", "y": 270}},
+{"when": {"eye": "true", "facing": "east"}, "apply": [{"model": "backrooms:block/booth_1_0", "y": 270}, {"model": "backrooms:block/booth_1_1", "y": 270}, {"model": "backrooms:block/booth_1_2", "y": 270}, {"model": "backrooms:block/booth_1_3", "y": 270}, {"model": "backrooms:block/booth_1_4", "y": 270}]},
+{"when": {"eye": "false", "facing": "south"}, "apply": [{"model": "backrooms:block/desk_0_0"}, {"model": "backrooms:block/desk_0_1"}, {"model": "backrooms:block/desk_0_2"}, {"model": "backrooms:block/desk_0_3"}]},
+{"when": {"eye": "true", "facing": "south"}, "apply": {"model": "backrooms:block/booth"}},
+{"when": {"eye": "true", "facing": "south"}, "apply": [{"model": "backrooms:block/booth_1_0"}, {"model": "backrooms:block/booth_1_1"}, {"model": "backrooms:block/booth_1_2"}, {"model": "backrooms:block/booth_1_3"}, {"model": "backrooms:block/booth_1_4"}]},
+{"when": {"eye": "false", "facing": "west"}, "apply": [{"model": "backrooms:block/desk_0_0", "y": 90}, {"model": "backrooms:block/desk_0_1", "y": 90}, {"model": "backrooms:block/desk_0_2", "y": 90}, {"model": "backrooms:block/desk_0_3", "y": 90}]},
+{"when": {"eye": "true", "facing": "west"}, "apply": {"model": "backrooms:block/booth", "y": 90}},
+{"when": {"eye": "true", "facing": "west"}, "apply": [{"model": "backrooms:block/booth_1_0", "y": 90}, {"model": "backrooms:block/booth_1_1", "y": 90}, {"model": "backrooms:block/booth_1_2", "y": 90}, {"model": "backrooms:block/booth_1_3", "y": 90}, {"model": "backrooms:block/booth_1_4", "y": 90}]}
+]}

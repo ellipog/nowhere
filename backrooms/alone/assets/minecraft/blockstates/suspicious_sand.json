@@ -1,0 +1,5 @@
+{"multipart": [
+{"when": {"dusted": "1"}, "apply": {"model": "backrooms:block/boiler_top", "y": 180}},
+{"when": {"dusted": "2"}, "apply": {"model": "backrooms:block/boiler_top", "y": 270}},
+{"when": {"dusted": "3"}, "apply": {"model": "backrooms:block/boiler_top"}}
+]}

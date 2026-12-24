@@ -2,6 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <minecraft:globals.glsl>
+#include <backrooms:there.glsl>
 #include <camcorder:camera.glsl>
 
 // The tape: lines that don't line up, brightness that rings, and colour that's late and smeared.
@@ -15,6 +16,10 @@ vec3 at(float x, float y) {
 }
 
 void main() {
+    if (!in_there(CameraBlockPos)) {
+        fragColor = vec4(0.0);
+        return;
+    }
     float t = seconds();
     float field = floor(t * 59.94);
     float x = gl_FragCoord.x;

@@ -25,12 +25,14 @@ pub const SIDES: [str; 6] = ["north", "south", "west", "east", "up", "down"]
 
 /// A whole block of one surface, by its square of the texture, without a side nobody can get to.
 pub fn cube(column: f64, row: f64, without: str = "") -> String {
+    // A client takes furniture for whole blocks, which would hide the walls behind it and the floor under it, so nothing hides those
+    let open: List<str> = if without == "down" { ["up"] } else if without == "" { ["north", "south", "west", "east"] } else { [] }
     let x = column * 512.0 + 16.0
     let y = row * 512.0 + 16.0
     var faces: List<String> = []
     for s in SIDES {
         if s != without {
-            faces.push(face(s, x, y, x + 480.0, y + 480.0, s))
+            faces.push(face(s, x, y, x + 480.0, y + 480.0, if open.contains(s) { "" } else { s }))
         }
     }
     return part((0.0, 0.0, 0.0), (16.0, 16.0, 16.0), faces)

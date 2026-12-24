@@ -1,0 +1,8 @@
+{"multipart": [
+{"when": {"extended": "false", "facing": "down"}, "apply": {"model": "backrooms:block/switch", "y": 180}},
+{"when": {"extended": "false", "facing": "up"}, "apply": {"model": "backrooms:block/switch"}},
+{"when": {"extended": "false", "facing": "north"}, "apply": {"model": "backrooms:block/films", "y": 180}},
+{"when": {"extended": "false", "facing": "south"}, "apply": {"model": "backrooms:block/films"}},
+{"when": {"extended": "false", "facing": "west"}, "apply": {"model": "backrooms:block/eye_chart", "y": 180}},
+{"when": {"extended": "false", "facing": "east"}, "apply": {"model": "backrooms:block/eye_chart"}}
+]}

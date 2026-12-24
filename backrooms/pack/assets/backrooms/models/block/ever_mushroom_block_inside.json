@@ -1,0 +1,3 @@
+{"parent": "minecraft:block/block", "textures": {"particle": "minecraft:block/mushroom_block_inside", "t0": "minecraft:block/mushroom_block_inside"}, "elements": [
+{"from": [0.01, 0.01, 0.01], "to": [16.01, 16.01, 0.01], "faces": {"north": {"uv": [0.0, 0.0, 16.0, 16.0], "texture": "#t0", "cullface": "north"}}}
+]}

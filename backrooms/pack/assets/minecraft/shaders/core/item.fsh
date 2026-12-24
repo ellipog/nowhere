@@ -2,7 +2,9 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <minecraft:dynamictransforms.glsl>
+#include <minecraft:fog.glsl>
 #include <minecraft:oit.glsl>
+#include <backrooms:outdoors.glsl>
 #if !defined(OIT_ALPHA_ONLY) && !defined(GLINT)
 // only what's drawn as it is needs all of that
 #define LEVEL
@@ -156,8 +158,37 @@ vec3 furniture_there() {
 }
 #endif
 
+// All that's outside of the level.
+void as_ever() {
+    vec4 c = texture(Sampler0, uv);
+#ifdef ALPHA_CUTOUT
+    if (c.a < ALPHA_CUTOUT) {
+        discard;
+    }
+#endif
+    c *= color * ColorModulator;
+    vec3 glint = vec3(0.0);
+#ifdef GLINT
+    c.a = max(c.a, GlintAlpha);
+    glint = GlintAlpha * texture(GlintSampler, glint_uv).rgb;
+#endif
+#ifdef OIT_ALPHA_ONLY
+    executeAlphaOnlyPhase(gl_FragCoord.z, c.a);
+#else
+    c.rgb = outdoors(mix(over.rgb, c.rgb * plain, over.a), wide.rgb, glint, eye);
+#ifdef OIT_ACCUMULATE
+    c = sampleColorForAccumulation(c);
+#endif
+    fragColor = c;
+#endif
+}
+
 void main() {
     gl_FragDepth = gl_FragCoord.z;
+    if (lit.w > 9.5) {
+        as_ever();
+        return;
+    }
 #ifdef THINGS
     if (lit.w > 7.5) {
         fragColor = vec4(furniture_there(), 1.0);

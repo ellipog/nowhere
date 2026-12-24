@@ -4,10 +4,12 @@ module models
 import std.fs.{make_dir_all, write_text}
 import std.math.{PI, cos, sin}
 import dice.{dice}
-import furniture.{bare_stem_rows, furniture_blocks, furniture_models, parted, rows_of, stem_rows, when_of, whole_of, wires}
+import furniture.{furniture_blocks, furniture_models, parted, rows_of, wires}
+import odd.{Odd, one, when_of, states_for}
 import level.{chance}
 import parts.{SWAYS}
 import patches.{patches}
+import things.{CABLES, FALLEN}
 import shapes.{box, cube, face, model, part, skirting, turned}
 
 /// A power socket on one side of a block of wall.
@@ -89,9 +91,6 @@ fn missing() -> String {
     return model(parts)
 }
 
-/// How many ways a tile falls, and a cable hangs.
-const FALLEN: i32 = 7
-const CABLES: i32 = 5
 
 /// A ceiling tile that broke on the floor, and the crumbs.
 fn fallen(seed: i32) -> String {
@@ -170,21 +169,9 @@ fn cable(seed: i32) -> String {
 
 // ---- the plugin's blocks, and what a client is shown for each
 
-/// Mushroom stems with a cap above, none below and pores on some side. They don't grow, and a player only has the pack while in the level.
-const STEMS: [str; 11] = ["wall", "wall_foot", "wall_socket_north", "wall_socket_east", "wall_socket_south", "wall_socket_west", "ceiling", "lamp", "vent", "missing", "carpet"]
-
-fn sides(kind: i32) -> (bool, bool, bool, bool) {
-    return (kind & 1 != 0, kind & 2 != 0, kind & 4 != 0, kind & 8 != 0)
-}
-
-fn stem(look: String) -> String {
-    for (i, name) in STEMS.enumerate() {
-        if name == look {
-            let s = sides(i32.wrap(u32.wrap(i)))
-            return "minecraft:mushroom_stem[up=true,down=false,north={s.0},east={s.1},south={s.2},west={s.3}]"
-        }
-    }
-    panic("no stem for {look}")
+fn shown_as(look: str) -> String {
+    let o = states_for(look)[0].copy()
+    return "hardness:{o.hard},shown:\"{o.state()}\""
 }
 
 pub const WAYS: [str; 4] = ["north", "east", "south", "west"]
@@ -193,27 +180,19 @@ pub const WAYS: [str; 4] = ["north", "east", "south", "west"]
 pub fn blocks() -> List<(String, String)> {
     var out: List<(String, String)> = []
     for (name, look) in [("wall", "wall"), ("skirting", "wall_foot"), ("ceiling", "ceiling"), ("vent", "vent"), ("hole", "missing"), ("carpet", "carpet")] {
-        out.push((String(name), "\{template:\"minecraft:mushroom_stem\",shown:\"{stem(String(look))}\"\}"))
+        out.push((String(name), "\{template:\"minecraft:mushroom_stem\",{shown_as(look)}\}"))
     }
     var sockets: List<String> = []
-    for way in WAYS {
-        sockets.push("\{when:\{facing:\"{way}\"\},shown:\"{stem("wall_socket_{way}")}\"\}")
+    let of = states_for("socket")
+    for (i, way) in WAYS.enumerate() {
+        sockets.push("\{when:\{facing:\"{way}\"\},shown:\"{of[i].state()}\"\}")
     }
     let facing = "properties:\{facing:[\"north\",\"east\",\"south\",\"west\"]\}"
-    out.push((String("socket"), "\{template:\"minecraft:mushroom_stem\",shown:\"{stem(String("wall_socket_north"))}\",{facing},states:[{sockets.join(",")}]\}"))
-    out.push((String("lamp"), "\{template:\"minecraft:mushroom_stem\",shown:\"{stem(String("lamp"))}\",properties:\{state:[\"on\",\"off\",\"flicker\"]\}\}"))
-    // Unlit campfires that say they'd smoke, and iron trapdoors that are powered but shut, which nobody has. A client works out for itself what using one does, so these keep all of its properties.
-    let ways = "facing:[\"north\",\"south\",\"west\",\"east\"]"
-    let either = "[\"true\",\"false\"]"
-    for (name, of) in [("chair", "campfire"), ("tipped_chair", "soul_campfire")] {
-        out.push((String(name), "\{template:\"minecraft:{of}\",properties:\{{ways},lit:{either},signal_fire:{either},waterlogged:{either}\},default:\{facing:\"north\",lit:\"false\",signal_fire:\"true\",waterlogged:\"false\"\}\}"))
-    }
+    out.push((String("socket"), "\{template:\"minecraft:mushroom_stem\",hardness:{of[0].hard},{facing},states:[{sockets.join(",")}]\}"))
+    out.push((String("lamp"), "\{template:\"minecraft:mushroom_stem\",{shown_as("lamp")},properties:\{state:[\"on\",\"off\",\"flicker\"]\}\}"))
     // Wall one can walk through: tripwire in a state it's in only for a moment, as it's cut
     let tripwire = "minecraft:tripwire[attached=true,disarmed=true,powered=true,north=NORTH,east=false,south=false,west=false]"
     out.push((String("loose_wall"), "\{template:\"minecraft:structure_void\",hardness:0.0f,replaceable:0b,outline:[[0.0d,1.0d,0.0d,16.0d,2.5d,16.0d]],properties:\{part:[\"plain\",\"foot\"]\},states:[\{when:\{part:\"plain\"\},shown:\"{tripwire.replace("NORTH", "false")}\"\},\{when:\{part:\"foot\"\},shown:\"{tripwire.replace("NORTH", "true")}\"\}]\}"))
-    for (name, half) in [("fallen_tile", "bottom"), ("cable", "top")] {
-        out.push((String(name), "\{template:\"minecraft:iron_trapdoor\",properties:\{{ways},half:[\"top\",\"bottom\"],open:{either},powered:{either},waterlogged:{either}\},default:\{facing:\"north\",half:\"{half}\",open:\"false\",powered:\"true\",waterlogged:\"false\"\}\}"))
-    }
     out.extend(furniture_blocks())
     return out
 }
@@ -269,31 +248,15 @@ pub fn models() ! Error {
 
     let states = "pack/assets/minecraft/blockstates"
     try make_dir_all(states)
-    try furniture_models(dir, states)
-    // campfires and iron trapdoors stay as they were, but for the states that stand for our things
-    let ways: [(str, i32, i32); 4] = [("south", 0, 0), ("west", 90, 90), ("north", 180, 180), ("east", 270, 270)]
-    for (block_name, lit, seat) in [("campfire", "campfire", "chair"), ("soul_campfire", "soul_campfire", "chair_tipped")] {
-        var fires: List<String> = []
-        for (facing, y, _) in ways {
-            fires.push("\"facing={facing},lit=true\": \{\"model\": \"minecraft:block/{lit}\", \"y\": {y}\}")
-            fires.push("\"facing={facing},lit=false,signal_fire=false\": \{\"model\": \"minecraft:block/campfire_off\", \"y\": {y}\}")
-            fires.push("\"facing={facing},lit=false,signal_fire=true\": {whole_of(seat, y)}")
-        }
-        try write_text("{states}/{block_name}.json", "\{\"variants\": \{\n{fires.join(",\n")}\n\}\}\n")
+    var others: List<(Odd, List<String>)> = []
+    for name in ["wall", "wall_foot", "ceiling", "vent", "missing", "carpet", "lamp"] {
+        others.push((states_for(name)[0].copy(), [one("backrooms:block/{name}", 0, 0)]))
     }
-    var doors: List<String> = []
-    for (facing, y, open) in [("north", 180, 0), ("east", 270, 90), ("south", 0, 180), ("west", 90, 270)] {
-        for (half, thing, many) in [("bottom", "fallen", FALLEN), ("top", "cable", CABLES)] {
-            var those: List<String> = []
-            for i in 0..many {
-                those.push("\{\"model\": \"backrooms:block/{thing}_{i}\"{if half == "bottom" { ", \"y\": {y}" } else { "" }}\}")
-            }
-            doors.push("\"facing={facing},half={half},open=true\": \{\"model\": \"minecraft:block/iron_trapdoor_open\", \"y\": {open}\}")
-            doors.push("\"facing={facing},half={half},open=false,powered=false\": \{\"model\": \"minecraft:block/iron_trapdoor_{half}\"\}")
-            doors.push("\"facing={facing},half={half},open=false,powered=true\": [{those.join(", ")}]")
-        }
+    for (i, o) in states_for("socket").enumerate() {
+        others.push((o.copy(), [one("backrooms:block/wall_socket_{WAYS[i]}", 0, 0)]))
     }
-    // tripwire too, but for the states that stand for a loose wall and for small furniture
+    try furniture_models(dir, states, others)
+    // tripwire stays as it was, but for the states that stand for a loose wall and for small furniture
     var strings: List<String> = []
     let ours = wires()
     for i in 0..32 {
@@ -314,42 +277,4 @@ pub fn models() ! Error {
         }
     }
     try write_text("{states}/tripwire.json", parted(strings))
-    try write_text("{states}/iron_trapdoor.json", "\{\"variants\": \{\n{doors.join(",\n")}\n\}\}\n")
-    var rows: List<String> = []
-    var others: List<String> = []
-    for i in 0..32 {
-        let s = sides(i)
-        let when = "\{\"up\": \"false\", \"down\": \"{i & 16 != 0}\", \"north\": \"{s.0}\", \"east\": \"{s.1}\", \"south\": \"{s.2}\", \"west\": \"{s.3}\"\}"
-        if let lifts = bare_stem_rows(usize.wrap(i), when.copy()) {
-            rows.extend(lifts)
-        } else {
-            others.push(when)
-        }
-    }
-    for i in 0..16 {
-        let s = sides(i)
-        let when = "\{\"up\": \"true\", \"down\": \"true\", \"north\": \"{s.0}\", \"east\": \"{s.1}\", \"south\": \"{s.2}\", \"west\": \"{s.3}\"\}"
-        if let ours_too = stem_rows(usize.wrap(i), when.copy()) {
-            rows.extend(ours_too)
-        } else {
-            others.push(when)
-        }
-    }
-    for i in 0..15 {
-        let s = sides(i)
-        let when = "\"up\": \"true\", \"down\": \"false\", \"north\": \"{s.0}\", \"east\": \"{s.1}\", \"south\": \"{s.2}\", \"west\": \"{s.3}\""
-        if usize.wrap(i) < STEMS.len() {
-            rows.push("\{\"when\": \{{when}\}, \"apply\": \{\"model\": \"backrooms:block/{STEMS[usize.wrap(i)]}\"\}\}")
-        } else {
-            others.push("\{{when}\}")
-        }
-    }
-    others.push("\{\"up\": \"true\", \"down\": \"false\", \"north\": \"true\", \"east\": \"true\", \"south\": \"true\", \"west\": \"true\"\}")
-    for (side, turn) in [("north", ""), ("east", ", \"y\": 90"), ("south", ", \"y\": 180"), ("west", ", \"y\": 270"), ("up", ", \"x\": 270"), ("down", ", \"x\": 90")] {
-        for (has, looks) in [("true", "mushroom_stem"), ("false", "mushroom_block_inside")] {
-            let lock = if has == "true" and side != "north" { ", \"uvlock\": true" } else { "" }
-            rows.push("\{\"when\": \{\"AND\": [\{\"{side}\": \"{has}\"\}, \{\"OR\": [{others.join(", ")}]\}]\}, \"apply\": \{\"model\": \"minecraft:block/{looks}\"{turn}{lock}\}\}")
-        }
-    }
-    try write_text("{states}/mushroom_stem.json", "\{\"multipart\": [\n{rows.join(",\n")}\n]\}\n")
 }

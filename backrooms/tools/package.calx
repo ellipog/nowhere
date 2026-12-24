@@ -21,9 +21,8 @@ fn clear(im: Image) -> i32 {
     return n
 }
 
-fn main() ! Error {
-    let root = try enter()
-    let dir = "{root}/pack"
+/// Zips a folder. How many files there are, and the zip.
+fn zipped(dir: String) -> (usize, List<u8>) ! Error {
     var files: List<String> = []
     for e in try walk(dir.copy()) {
         if e.kind == What.File and not e.path.ends_with(".md") {
@@ -48,8 +47,17 @@ fn main() ! Error {
         }
         w.add(name, bytes, level: 9)
     }
-    let out = w.finish()
-    try write("{root}/../plugin/pack.zip", out)
-    try write_text("{root}/../plugin/pack_file.calx", "// Made by backrooms/tools/package.calx.\n\npub const PACK: [u8; {out.len()}] = embed(\"pack.zip\")\n")
-    println("{files.len()} files, {out.len() / 1024} KB")
+    return (files.len(), w.finish())
+}
+
+fn main() ! Error {
+    let root = try enter()
+    var text = String("// Made by backrooms/tools/package.calx.\n")
+    for (dir, name) in [("pack", "PACK"), ("alone", "ALONE")] {
+        let (many, out) = try zipped("{root}/{dir}")
+        try write("{root}/../plugin/{dir}.zip", out)
+        text.push_str("\npub const {name}: [u8; {out.len()}] = embed(\"{dir}.zip\")\n")
+        println("{dir}: {many} files, {out.len() / 1024} KB")
+    }
+    try write_text("{root}/../plugin/pack_file.calx", text)
 }

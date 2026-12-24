@@ -1,0 +1,3 @@
+{"multipart": [
+{"when": {"axis": "x"}, "apply": {"model": "backrooms:block/wall_foot"}}
+]}

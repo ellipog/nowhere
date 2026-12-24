@@ -1,5 +1,4 @@
 {"parent": "minecraft:block/block", "ambientocclusion": false, "textures": {"all": "backrooms:block/level", "particle": "backrooms:block/dust"}, "elements": [
-{"from": [0.0, 0.0, 0.0], "to": [16.0, 0.0, 16.0], "shade_direction_override": "up", "faces": {"up": {"uv": [5.416666666666667, 0.06666666666666667, 7.916666666666667, 2.066666666666667], "texture": "#all", "tintindex": 0}}},
 {"from": [0.16, 12.16, 0.8], "to": [15.84, 12.79, 0.8], "shade_direction_override": "up", "faces": {"north": {"uv": [5.1586507, 10.2056478, 6.3630778, 10.2483561], "texture": "#all", "tintindex": 0}}},
 {"from": [0.16, 12.16, 15.4], "to": [15.84, 12.79, 15.4], "shade_direction_override": "up", "faces": {"south": {"uv": [5.1586507, 10.6806478, 6.3630778, 10.7191732], "texture": "#all", "tintindex": 0}}},
 {"from": [0.0, 12.16, 0.96], "to": [0.0, 12.79, 15.24], "shade_direction_override": "up", "faces": {"west": {"uv": [5.1586507, 10.2014811, 6.3630778, 10.2441895], "texture": "#all", "tintindex": 0}}},

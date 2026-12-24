@@ -1,0 +1,10 @@
+{"multipart": [
+{"when": {"facing": "north"}, "apply": {"model": "backrooms:block/ever_cyan_glazed_terracotta", "y": 180}},
+{"when": {"facing": "north"}, "apply": {"model": "backrooms:block/depth", "y": 180}},
+{"when": {"facing": "east"}, "apply": {"model": "backrooms:block/ever_cyan_glazed_terracotta", "y": 270}},
+{"when": {"facing": "east"}, "apply": {"model": "backrooms:block/depth", "y": 270}},
+{"when": {"facing": "south"}, "apply": {"model": "backrooms:block/ever_cyan_glazed_terracotta"}},
+{"when": {"facing": "south"}, "apply": {"model": "backrooms:block/depth"}},
+{"when": {"facing": "west"}, "apply": {"model": "backrooms:block/ever_cyan_glazed_terracotta", "y": 90}},
+{"when": {"facing": "west"}, "apply": {"model": "backrooms:block/depth", "y": 90}}
+]}

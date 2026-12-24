@@ -11,13 +11,14 @@
 #include <minecraft:terrainglobals.glsl>
 #include <minecraft:fog.glsl>
 #include <minecraft:sample_lightmap.glsl>
+#include <backrooms:there.glsl>
 #include <backrooms:pieces.glsl>
 #include <backrooms:cables.glsl>
 #include <backrooms:sparks.glsl>
 #include <backrooms:moves.glsl>
-#ifdef ALPHA_CUTOUT
 #define CORNERS_ONLY
 #include <backrooms:sheet.glsl>
+#ifdef ALPHA_CUTOUT
 #include <backrooms:matter.glsl>
 #endif
 
@@ -53,12 +54,19 @@ layout(location = 11) out vec3 level_flash;
 layout(location = 12) flat out vec3 level_from;
 // What it's of: see matter.glsl
 layout(location = 13) flat out vec4 level_matter;
-uniform sampler2D Sampler0;
 #endif
+uniform sampler2D Sampler0;
 
 // Stains and such repeat after this many blocks, a whole number of pieces and of sections. The carpet is at GROUND.
 const int REPEAT = 240;
 const int GROUND = 64;
+
+// Whether a corner is of what the game shows for one of the states that the level's blocks have. Those are a hundredth of a pixel off, see
+// tools/odd.calx.
+bool as_ever(vec3 point) {
+    vec3 off = abs(point * 16.0 - round(point * 16.0));
+    return all(greaterThan(off, vec3(0.004))) && all(lessThan(off, vec3(0.016)));
+}
 
 int byte_of(uint word, int n) {
     return int((word >> uint(8 * n)) & 255u);
@@ -81,11 +89,14 @@ void main() {
     // Fifteenths of a block, and up to 7 of them below nothing, for plants that stand a little off
     vec3 place = point.xyz + (vec3(byte_of(face.x, 0), byte_of(face.x, 1), byte_of(face.x, 2)) - 7.0) / 15.0;
     ivec3 block = ChunkPosition + ivec3(byte_of(face.x, 0), byte_of(face.x, 1), byte_of(face.x, 2)) / 15;
+    bool inside = in_there(CameraBlockPos);
     vec2 pixel = uv * vec2(TextureSize);
+    ivec2 sheet;
+    bool ours = find_level(Sampler0, uv, sheet);
 #ifdef ALPHA_CUTOUT
     // only what's drawn with the furniture has any of this
     vec2 off = fract(pixel);
-    bool moves = is_moving(off);
+    bool moves = inside && is_moving(off);
     if (moves) {
         float time = GameTime * 1200.0;
         if (abs(off.x - SWAYS) < 0.02) {
@@ -118,16 +129,19 @@ void main() {
 #endif
     vec3 eye = place + vec3(ChunkPosition - CameraBlockPos) + CameraOffset;
     gl_Position = ProjMat * ModelViewMat * vec4(eye, 1.0);
+    if (inside ? !ours && as_ever(point.xyz) : ours) {
+        // the other look of a state that has two
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    }
 
 #ifdef ALPHA_CUTOUT
     level_matter = vec4(0.0);
-    ivec2 sheet;
     // only as far as level.glsl has any use for it, as there are a lot of corners
-    if (dot(eye, eye) < 900.0 && find_level(Sampler0, uv, sheet)) {
+    if (inside && ours && dot(eye, eye) < 900.0) {
         level_matter = matter_of(pixel - vec2(sheet));
     }
     level_from = vec3(0.0);
-    if (dot(eye, eye) < 64.0) {
+    if (inside && dot(eye, eye) < 64.0) {
         vec4 center = inverse(ProjMat * ModelViewMat) * vec4(0.0, 0.0, 1.0, 0.0);
         level_from = abs(center.w) > 1e-9 ? center.xyz / center.w : vec3(0.0);
     }
@@ -144,21 +158,29 @@ void main() {
     // Sections fade in when they load, but never right by the camera
     shown = mix(1.0, ChunkVisibility, clamp(length(eye) / 16.0 - 1.0, 0.0, 1.0));
 
+    camera_place = eye;
+    level_sets = -1;
+    level_base = ivec2(0);
+    level_place = vec3(0.0);
+    level_lit = 0.0;
+    level_area = vec2(0.0);
+    level_flash = vec3(0.0);
+    level_dark = vec2(0.0);
+    if (!inside) {
+        // nothing of the level is out here
+        return;
+    }
+
     // Whole numbers first, or places far out would be too coarse. They divide towards 0, so they're moved above it
     level_base = ((ChunkPosition.xz + REPEAT * 200000) / REPEAT - 200000) * REPEAT;
     level_place = place + vec3(ChunkPosition - ivec3(level_base.x, GROUND, level_base.y));
-    camera_place = eye;
 #ifdef ALPHA_CUTOUT
     level_lit = moves ? pow((off.y - 0.25) * 2.0, 2.0) : hidden_light(pixel);
-#else
-    level_lit = 0.0;
 #endif
     level_area = area_at(block.xz, place.xz + vec2(ChunkPosition.xz - block.xz));
     level_sets = sets_around(block.xz);
     level_flash = sparks_at(block.xz, place - vec3(block.x - ChunkPosition.x, GROUND - ChunkPosition.y, block.z - ChunkPosition.z), GameTime * 1200.0);
-#ifdef OIT_ALPHA_ONLY
-    level_dark = vec2(0.0);
-#else
+#ifndef OIT_ALPHA_ONLY
     // which lightmap.fsh left there
     level_dark = texelFetch(Sampler2, ivec2(0, 8), 0).rg;
 #endif

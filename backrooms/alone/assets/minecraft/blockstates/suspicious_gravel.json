@@ -1,0 +1,3 @@
+{"multipart": [
+{"when": {"dusted": "1"}, "apply": {"model": "backrooms:block/boiler_top", "y": 90}}
+]}

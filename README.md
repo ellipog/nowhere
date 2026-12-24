@@ -4,7 +4,7 @@
 
 A plugin for [Calcite](https://calcitemc.com) Minecraft servers. It adds strange places players can slip into. The only one so far is the Backrooms: one endless level in its own dimension, which everyone on the server shares unless you give groups [their own](#private-levels).
 
-It works with Minecraft 26.4.1 and nothing to install for players. The Backrooms need a resource pack, which the server sends. A player who turns it down can't slip.
+It works with Minecraft 26.4.1 and nothing to install for players. The Backrooms need a resource pack, which the server sends. It stays on, so nobody waits for it later, and everything outside the Backrooms looks as it always does. A player who turns it down can't slip.
 
 ![The Backrooms](https://raw.githubusercontent.com/ellipog/nowhere/media/screenshots/backrooms/eyes-first.png)
 
@@ -29,7 +29,7 @@ The settings are in `plugins/nowhere/config.toml`:
 | `time_limit` | `0` | minutes until you're back by yourself |
 | `dying` | `"stay"` | `"stay"` puts you back where you came in, `"leave"` takes you out, `"normal"` is a death |
 | `items` | `"keep"` | `"wait"` has you come in with nothing on you, and gives it all back when you're out |
-| `building` | `false` | everyone can break and place blocks in there |
+| `building` | `false` | everyone can break and place blocks in there, not only admins after `/nowhere build` |
 | `lights_out_minutes` | `40.0` | the lamps go out for up to 75 seconds, about once in this many minutes |
 | `figure_minutes` | `15.0` | someone stands far off, about once in this many minutes |
 | `almond_water` | `true` | the machines sell a bottle to each player every five minutes |
@@ -37,7 +37,7 @@ The settings are in `plugins/nowhere/config.toml`:
 | `papers` | `true` | papers, boards, drawers and beds have something to read |
 | `lifts` | `true` | people can call the lifts and ride them |
 | `doors` | `true` | some doors open, onto a place somewhere else in the level |
-| `ask_at_join` | `true` | ask for the resource pack at join, not at the first slip |
+| `ask_at_join` | `true` | send the resource pack at join, not at the first slip |
 | `sodium_hint` | `true` | tell players once that there's `/sodium` |
 | `question` | | what the question says |
 
@@ -51,6 +51,7 @@ The settings are in `plugins/nowhere/config.toml`:
 | `/nowhere mark [spot] [x y z]` | `nowhere.admin` | makes a block, or the one you look at, one that people slip through |
 | `/nowhere unmark [x y z]`, `/nowhere marks` | `nowhere.admin` | takes that away again, and lists the marked blocks around you |
 | `/nowhere set <setting> <value> [x y z]` | `nowhere.admin` | gives a marked block a [setting of its own](#marked-blocks) |
+| `/nowhere build` | `nowhere.admin` | lets you break and place blocks in the level, until you run it again |
 | `/nowhere spot <name>` | `nowhere.admin` | names the wall you stand in front of in the level |
 | `/nowhere spots`, `/nowhere unspot <name>` | `nowhere.admin` | lists the names, and takes one away |
 | `/nowhere dark [seconds]` | `nowhere.admin` | puts the lamps out everywhere in there, or on again with 0 |
@@ -162,7 +163,7 @@ The level is offices for the most part. Some way in there are places with dead l
 
 ### Sodium
 
-The pack draws the level with its own terrain shaders. Mods that draw terrain themselves, such as Sodium, don't use those, and everything looks like plain yellow rooms. A player who has one runs `/sodium true` once. The rooms, the light, the water and the reflections are right then. Furniture is simpler: clocks have no hands, windows no view, and there are small nicks in door frames.
+The pack draws the level with its own terrain shaders. Mods that draw terrain themselves, such as Sodium, don't use those, and everything looks like plain yellow rooms. A player who has one runs `/sodium true` once. The rooms, the light, the water and the reflections are right then. They have the resource pack only while they're in the Backrooms, which takes a loading screen on the way in and out. Furniture is simpler: clocks have no hands, windows no view, and there are small nicks in door frames.
 
 ## Building it
 

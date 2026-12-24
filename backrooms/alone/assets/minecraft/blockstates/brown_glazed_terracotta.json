@@ -1,0 +1,6 @@
+{"multipart": [
+{"when": {"facing": "north"}, "apply": {"model": "backrooms:block/no_diving", "y": 180}},
+{"when": {"facing": "east"}, "apply": {"model": "backrooms:block/no_diving", "y": 270}},
+{"when": {"facing": "south"}, "apply": {"model": "backrooms:block/no_diving"}},
+{"when": {"facing": "west"}, "apply": {"model": "backrooms:block/no_diving", "y": 90}}
+]}

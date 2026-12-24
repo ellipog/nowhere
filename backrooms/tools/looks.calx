@@ -112,6 +112,10 @@ fn choice(of: Json) -> List<(String, i32)> ! Error {
     for i in 0usize..many {
         let one = if of.get("model") == none { of.at(i) ?? Json.Null } else { of.copy() }
         let name = (one.get("model") ?? Json.Null).as_str() else fail "a part without a model"
+        if name.starts_with("backrooms:block/ever_") {
+            // what it looks like anywhere else
+            return []
+        }
         if one.get("x") != none and name.starts_with("backrooms:") {
             fail "{name} is turned over, which looks.calx can't"
         }
@@ -130,7 +134,10 @@ fn layers(name: String, props: Props) -> List<(List<(String, i32)>, bool)> ! Err
         for i in 0usize..parts.len() {
             let part = parts.at(i) ?? Json.Null
             if fits(part.get("when") ?? Json.Null, props) {
-                out.push((try choice(part.get("apply") ?? Json.Null), true))
+                let those = try choice(part.get("apply") ?? Json.Null)
+                if those.len() > 0 {
+                    out.push((those, true))
+                }
             }
         }
         return out

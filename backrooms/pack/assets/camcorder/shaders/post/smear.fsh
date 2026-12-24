@@ -2,6 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <minecraft:globals.glsl>
+#include <backrooms:there.glsl>
 #include <camcorder:camera.glsl>
 
 // Bright lamps leave a line all the way up and down the sensor. This adds each column up.
@@ -10,6 +11,10 @@ uniform sampler2D InSampler;
 layout(location = 0) out vec4 fragColor;
 
 void main() {
+    if (!in_there(CameraBlockPos)) {
+        fragColor = vec4(0.0);
+        return;
+    }
     vec3 sum = vec3(0.0);
     for (int x = -14; x <= 14; x++) {
         float w = exp(-float(x * x) / 72.0) / 15.0;

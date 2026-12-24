@@ -23,7 +23,7 @@ From this folder:
 - `calx run --release tools/find.calx -- desk 20 30` lists the nearest desks to a place in the level.
 - `calx run --release tools/swatches.calx -- rust drum` draws some of the furniture's materials, three times as big. `tools/laid.calx` writes commands that ask a server whether the level is laid as it should be.
 - `calx run --release tools/paper.calx` makes the sheets people read, what's stamped on them and the fonts, and `tools/screen_font.calx` the letters on a computer's screen. `calx run --release print_papers.calx -- papers 20` in `plugin/` writes what papers say, and `tools/note.calx` draws that the way the game lays it out. It says which don't fit or have letters the fonts lack.
-- `calx run --release tools/hud.calx` makes the empty HUD pictures, and `tools/font.calx` the camcorder's letters.
+- `calx run --release tools/font.calx` makes the camcorder's letters.
 - `tools/sounds.sh` cuts the sounds. It needs ffmpeg and bash.
 - `calx run --release tools/synth.calx` makes the sounds there are no recordings of.
 - `calx run --release tools/package.calx` only zips the pack, into `plugin/pack.zip`.
