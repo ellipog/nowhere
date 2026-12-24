@@ -221,6 +221,19 @@ fn wire(attached: bool, n: bool, e: bool, s: bool, w: bool) -> String {
     return "\{\"model\": \"minecraft:block/tripwire{if attached { "_attached" } else { "" }}_{shape}\"{if turn == 0 { String() } else { ", \"y\": {turn}" }}\}"
 }
 
+/// What's inside of a wall one can walk through, or somebody in there would see what's behind it: four sides that face inwards, and one below
+/// or above. It's of the one picture that's all one color, by which terrain.fsh knows it.
+fn lining(end: str, up: f64) -> List<String> {
+    let all = patches()
+    let k = all.position(|p| p.name == "doorway") else panic("there's no picture of a doorway")
+    let (x, y) = (f64(all[k].x) + 8.0, f64(all[k].y) + 8.0)
+    var out: List<String> = []
+    for (side, from, to) in [("south", (0.0, 0.0, 0.1), (16.0, 16.0, 0.1)), ("north", (0.0, 0.0, 15.9), (16.0, 16.0, 15.9)), ("east", (0.1, 0.0, 0.0), (0.1, 16.0, 16.0)), ("west", (15.9, 0.0, 0.0), (15.9, 16.0, 16.0)), (end, (0.0, up, 0.0), (16.0, up, 16.0))] {
+        out.push(part(from, to, [face(side, x, y, x + 32.0, y + 32.0, "")]))
+    }
+    return out
+}
+
 pub fn models() ! Error {
     let dir = "pack/assets/backrooms/models/block"
     try make_dir_all(dir)
@@ -228,6 +241,12 @@ pub fn models() ! Error {
     foot.extend(skirting())
     try write_text("{dir}/wall.json", model([cube(0.0, 0.0)]))
     try write_text("{dir}/wall_foot.json", model(foot))
+    var loose: List<String> = [cube(0.0, 0.0)]
+    loose.extend(lining("down", 15.9))
+    try write_text("{dir}/loose.json", model(loose))
+    var loose_foot = foot.copy()
+    loose_foot.extend(lining("up", 0.1))
+    try write_text("{dir}/loose_foot.json", model(loose_foot))
     for side in ["north", "east", "south", "west"] {
         var with = foot.copy()
         with.push(socket(side))
@@ -268,7 +287,7 @@ pub fn models() ! Error {
             let mine = ours.find(|o| o.0 == attached and o.1 == usize.wrap(first + i % 16))
             let when = when_of("disarmed=true,powered={powered},{where}")
             if attached and first + i % 16 < 2 {
-                strings.push("\{\"when\": {when}, \"apply\": \{\"model\": \"backrooms:block/{if n { "wall_foot" } else { "wall" }}\"\}\}")
+                strings.push("\{\"when\": {when}, \"apply\": \{\"model\": \"backrooms:block/{if n { "loose_foot" } else { "loose" }}\"\}\}")
             } else if let (_, _, name, turn) = mine {
                 strings.extend(rows_of(name, when, turn))
             } else {

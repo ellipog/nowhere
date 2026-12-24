@@ -6,14 +6,26 @@
 #include <camcorder:camera.glsl>
 
 // The light meter. The first pixel is how far the light is turned up, the second when that was, the third how long the
-// picture before lasted. The fourth is for crossed().
+// picture before lasted. The fourth is for crossed(), and the fifth says whether the camera is inside of a wall.
 uniform sampler2D VideoSampler;
 uniform sampler2D LastSampler;
+uniform sampler2D MainSampler;
 
 layout(location = 0) out vec4 fragColor;
 
 void main() {
     bool inside = in_there(CameraBlockPos);
+    if (gl_FragCoord.x > 4.0) {
+        // only in the upper half, as there can be something in the hand in the lower
+        vec2 size = vec2(textureSize(MainSampler, 0));
+        int lined = 0;
+        for (int i = 0; i < 6; i++) {
+            vec2 at = vec2(0.1 + 0.4 * float(i % 3), i < 3 ? 0.62 : 0.9);
+            lined += distance(texelFetch(MainSampler, ivec2(at * size), 0).rgb * 255.0, vec3(1.0, 0.0, 2.0)) < 0.5 ? 1 : 0;
+        }
+        fragColor = vec4(inside && lined > 1 ? 1.0 : 0.0, 0.0, 0.0, 1.0);
+        return;
+    }
     if (gl_FragCoord.x > 3.0) {
         // when they got in or out, and long ago as it begins
         vec4 last = texelFetch(LastSampler, ivec2(3, 0), 0);

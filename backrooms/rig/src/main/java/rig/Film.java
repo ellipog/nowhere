@@ -147,8 +147,8 @@ public final class Film {
             mc.options.keyUp.setDown(!PATH.isEmpty());
         }
         double t = now / 1e9 % 10000.0;
-        mc.player.setYRot((float) (yaw + 0.8 * wobble(t, 1.9, 3.7, 7.3)));
-        mc.player.setXRot((float) (pitch + 0.6 * wobble(t + 50.0, 2.3, 4.6, 8.9)));
+        mc.player.setYRot((float) (yaw));
+        mc.player.setXRot((float) (pitch));
     }
 
     private static void write(String out) {

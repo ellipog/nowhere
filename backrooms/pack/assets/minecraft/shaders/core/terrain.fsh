@@ -38,7 +38,6 @@ layout(location = 9) flat in vec2 level_dark;
 // Which furniture is around, or -1 outside of the level
 layout(location = 10) flat in int level_sets;
 layout(location = 11) in vec3 level_flash;
-layout(location = 14) flat in float level_through;
 #ifdef ALPHA_CUTOUT
 layout(location = 12) flat in vec3 level_from;
 layout(location = 13) flat in vec4 level_matter;
@@ -91,6 +90,11 @@ void main() {
     vec2 ty = dFdy(uv);
     ivec2 corner;
     if (level_sets >= 0 && find_level(Sampler0, uv, corner)) {
+        if (within(uv * vec2(textureSize(Sampler0, 0)) - vec2(corner), DOORWAY)) {
+            // inside of a wall that somebody walks through. The camcorder has only static in there, and meter.fsh knows it by this
+            fragColor = vec4(1.0, 0.0, 2.0, 255.0) / 255.0;
+            return;
+        }
         vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);
         Now now = now_at(level_area, level_dark, ahead, GameTime * 1200.0);
         now.flash = level_flash;
@@ -99,7 +103,6 @@ void main() {
         matter = level_matter;
 #endif
         fragColor = vec4(draw_level(Sampler0, corner, uv, level_place, level_base, camera_place, level_lit, level_sets, px, py, tx, ty, now), 1.0);
-        fragColor.rgb *= 1.0 - level_through;
 #ifndef ALPHA_CUTOUT
         // Water and polished floors are as deep as what they show, so somebody's image stands before that and only there. See puddles.calx
         float dist = length(camera_place);

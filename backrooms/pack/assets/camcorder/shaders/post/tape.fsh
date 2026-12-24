@@ -48,9 +48,11 @@ void main() {
         noisy += in_band * in_band * 0.30;
     }
 
-    // It takes a moment to come on as somebody gets in, and goes as they get out: snow, and a picture that rolls and tears
+    // There's nothing on it inside of a wall, and then it takes a moment until there is, whichever side of it they get to: snow, and a picture
+    // that rolls and tears
     float since = crossed(MeterSampler);
-    float lost = in_there(CameraBlockPos) ? 1.0 - smoothstep(0.10, 0.95, since) : smoothstep(0.0, 0.8 * GOING_OUT, since);
+    bool walled = in_a_wall(MeterSampler);
+    float lost = walled ? 1.0 : in_there(CameraBlockPos) ? 1.0 - smoothstep(0.10, 0.95, since) : 1.0 - smoothstep(0.22, GOING_OUT, since);
     if (lost > 0.001) {
         float jumps = floor(t * 14.0);
         off += lost * lost * (90.0 * wander(line * 0.013 + jumps * 3.7, 41.0) + 26.0 * wander(line * 0.17 + field, 42.0));

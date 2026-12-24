@@ -64,8 +64,10 @@ public final class Rig {
 
     private static void next() throws Exception {
         if (running != null) {
-            Files.move(running, running.resolveSibling(running.getFileName() + ".done"), StandardCopyOption.REPLACE_EXISTING);
+            Path was = running;
             running = null;
+            // whoever put it there may have given up on it
+            if (Files.exists(was)) Files.move(was, was.resolveSibling(was.getFileName() + ".done"), StandardCopyOption.REPLACE_EXISTING);
         }
         if (!Files.isDirectory(IN)) return;
         try (Stream<Path> files = Files.list(IN)) {

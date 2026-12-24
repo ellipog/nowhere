@@ -78,8 +78,13 @@ float crossed(sampler2D meter) {
     return fract(GameTime - unpack_number(last.rgb) + 1.0) * 1200.0;
 }
 
+// Whether they're inside of a wall that they walk through.
+bool in_a_wall(sampler2D meter) {
+    return texelFetch(meter, ivec2(4, 0), 0).r > 0.5;
+}
+
 // How long the camera stays on once they're out.
-const float GOING_OUT = 0.65;
+const float GOING_OUT = 0.80;
 
 bool rolls(sampler2D meter) {
     return in_there(CameraBlockPos) || crossed(meter) < GOING_OUT;

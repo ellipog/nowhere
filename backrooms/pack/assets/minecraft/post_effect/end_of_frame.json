@@ -2,8 +2,8 @@
     "targets": {
         "video": { "width": 640, "height": 480 },
         "kept": { "width": 640, "height": 480, "persistent": true },
-        "meter": { "width": 4, "height": 1, "persistent": true },
-        "meter_next": { "width": 4, "height": 1 },
+        "meter": { "width": 5, "height": 1, "persistent": true },
+        "meter_next": { "width": 5, "height": 1 },
         "glow1": { "width": 320, "height": 240 },
         "glow2": { "width": 160, "height": 120 },
         "glow3": { "width": 80, "height": 60 },
@@ -37,7 +37,8 @@
             "fragment_shader": "camcorder:post/meter",
             "inputs": [
                 { "sampler_name": "Video", "target": "video" },
-                { "sampler_name": "Last", "target": "meter" }
+                { "sampler_name": "Last", "target": "meter" },
+                { "sampler_name": "Main", "target": "minecraft:main" }
             ],
             "output": "meter_next"
         },
