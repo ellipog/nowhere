@@ -68,6 +68,51 @@ bool is_image(vec3 at, vec3 eye, float up, float lit, vec3 from, out vec3 seen, 
     return true;
 }
 
+// The same for a mirror on a wall, whose image is lower, in the middle of its block and a little towards the side the glass is on.
+// plugin/glasses.calx has the same. The glass is that far before the block, and this is its middle, over the carpet, and half its size.
+const float HANGS_UP = 64.85;
+const float HANGS_TOWARDS = 0.3;
+const float HANGS_OUT = 0.0125;
+const vec3 HANGS = vec3(1.5625, 0.2406, 0.3281);
+
+bool hangs(vec3 at, vec3 eye, float up, float lit, vec3 from, out vec3 seen, out vec3 flat_, out vec4 glass) {
+    seen = vec3(0.0);
+    flat_ = vec3(0.0);
+    glass = vec4(0.0);
+    float high = at.y + up - HANGS_UP;
+    vec2 off = fract(at.xz) - 0.5;
+    if (lit < 0.99 || high < -0.02 || high > 0.45 || max(abs(off.x), abs(off.y)) < 0.13) {
+        return false;
+    }
+    bool along_x = abs(off.y) > abs(off.x);
+    float l = along_x ? at.x : at.z;
+    float n = along_x ? at.z : at.x;
+    float way = sign(along_x ? off.y : off.x);
+    float front = floor(n) + 0.5 + way * (0.5 + HANGS_OUT);
+    vec3 own = vec3(l - floor(l) - 0.5, high, n - floor(n) - 0.5 - way * HANGS_TOWARDS) / IMAGE_SIZE;
+    float to_front = way * ((along_x ? eye.z : eye.x) - front);
+    if (to_front < 0.05) {
+        return false;
+    }
+    float feet = max(64.0 - up - eye.y, -1.62);
+    float far = 2.0 * to_front;
+    vec3 there = vec3(own.x, feet + own.y, -way * far + own.z);
+    float d = max(abs(there.z), 0.1);
+    vec3 start = along_x ? from : from.zyx;
+    vec3 close = start + (there - start) * ((-way * (to_front - 0.012 + 0.008 * clamp(d - far, -0.8, 0.8)) - start.z) / (-way * d - start.z));
+    seen = along_x ? there : there.zyx;
+    flat_ = along_x ? close : close.zyx;
+    glass = vec4(along_x ? 6.0 : 7.0, to_front, floor(l) + 0.5 - (along_x ? eye.x : eye.z), 0.0);
+    return true;
+}
+
+bool in_hanging(vec3 seen, vec3 from, vec4 glass, float up) {
+    vec3 start = glass.x < 6.5 ? from : from.zyx;
+    vec3 way = (glass.x < 6.5 ? seen : seen.zyx) - start;
+    vec2 on = start.xy + vec2(-glass.z, up) + way.xy * ((glass.y - sign(way.z) * start.z) / max(abs(way.z), 0.01));
+    return abs(on.x) < HANGS.y && abs(on.y - HANGS.x) < HANGS.z;
+}
+
 // Whether one sees that in the mirror, past the doors. `up` is how high the camera is over the carpet.
 bool in_mirror(vec3 seen, vec3 from, vec4 glass, float up, float time) {
     vec3 start = glass.x < 1.5 ? from : from.zyx;

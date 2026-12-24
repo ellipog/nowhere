@@ -10,7 +10,7 @@ import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import config.{Config}
 import cover.{cover}
 import load.{spend}
-import mirror.{Guest, Image, Looks, go, go_ahead, leave, look_away, look_in, none_ahead, stand, stand_ahead, visit, wipe}
+import mirror.{Guest, Image, Looks, UP_AT, go, go_ahead, leave, look_away, look_in, none_ahead, stand, stand_ahead, visit, wipe}
 import noises.{AHEAD, EYES, Ears, floor, quiet}
 import pack.{hush}
 import pieces.{CELLAR, HOTEL, SIDE, TILES, WARD, kind_at}
@@ -768,7 +768,7 @@ fn before(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
             }
             let yaw = if l.spot.faces % 2 == 0 { 180.0 - s.yaw } else { -s.yaw }
             let now = Looks { who: s.who, yaw: i32(turned(yaw)), pitch: i32(turned(s.pitch)), low: s.low, into: into }
-            try look_in(ctx, try ctx.player_by_uuid(s.who), x, z, now, l.before.find(|b| b.who == s.who))
+            try look_in(ctx, try ctx.player_by_uuid(s.who), 0, (x, UP_AT, z), now, l.before.find(|b| b.who == s.who))
             here.push(now)
         }
     }
@@ -776,7 +776,7 @@ fn before(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
         if not here.any(|h| h.who == b.who) {
             // they can have left
             if let ok(p) = ctx.player_by_uuid(b.who) {
-                try look_away(ctx, p)
+                try look_away(ctx, p, 0)
             }
         }
     }

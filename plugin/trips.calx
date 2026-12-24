@@ -10,6 +10,7 @@ import copier.{tidy}
 import cover.{Drawn, cover, for_sodium, uncover}
 import doors.{mend}
 import figure.{forget, watch}
+import glasses.{look_around}
 import held.{drop, still_there}
 import inside.{Inside, is_inside}
 import lamps.{see}
@@ -492,6 +493,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try uncover(ctx, p, now, false)
         try clear_away(ctx, p, now, false)
         try wade(ctx, p, at, now)
+        try look_around(ctx, p, at)
         try mend(ctx, world, at, now)
         try tidy(ctx, world, at, now)
         if not (try ride_on(ctx, world, p, at, now)) {
