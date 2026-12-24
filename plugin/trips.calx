@@ -562,7 +562,8 @@ pub fn hurt(ctx: RegionCtx, e: Event) ! AbiError {
         return
     }
     let trip = try Trip.of(ctx, p)
-    if trip.going {
+    // someone whose level is gone can be put into the ground as they join, until they're taken to where they came from
+    if trip.going or (stuck and (not trip.met or (try Leaving.of(ctx, p)).until != 0)) {
         try Event.cancel(ctx, true)
         return
     }
