@@ -35,6 +35,11 @@ pub struct Held {
     /// How it's turned in their hand, and until when a click does nothing.
     pub tilt: f64 = 0.0
     pub busy: i64 = 0
+    /// Whether it's sure to be up. The task that brings it up can get lost, and the one that takes it away too.
+    pub up: bool = false
+    /// The one they put down last, and when.
+    pub old: Two = Two {}
+    pub old_at: i64 = 0
 }
 
 /// The sheet and what's on it, and how they're turned.
@@ -163,8 +168,9 @@ fn take(ctx: RegionCtx, two: Two) {
 /// Takes it out of their hands at once.
 pub fn drop(ctx: RegionCtx, p: Player) ! AbiError {
     let h = try Held.of(ctx, p)
-    if h.sheet != 0 {
+    if h.sheet != 0 or h.old.sheet != 0 {
         take(ctx, Two { sheet: h.sheet, words: h.words })
+        take(ctx, h.old)
         try Held.clear(ctx, p)
     }
 }
@@ -178,7 +184,7 @@ pub fn put_down(ctx: RegionCtx, p: Player) ! AbiError {
     let two = Two { sheet: h.sheet, words: h.words, tilt: h.tilt }
     move_to(ctx, two, DOWN, DOWN_IN)
     try rustle(ctx, p, 0.8)
-    try Held.clear(ctx, p)
+    try (Held { old: two, old_at: try ctx.server_tick() }).put(ctx, p)
     _ = try Gone.after(ctx, TaskOn.Player(p), u32.wrap(DOWN_IN + 1), 0, to_bytes(two.to_nbt()))
 }
 
@@ -211,10 +217,19 @@ pub fn clicked(ctx: RegionCtx, p: Player, now: i64) -> bool ! AbiError {
 }
 
 /// Has them put it down when they walk off or turn away from it.
-pub fn still_there(ctx: RegionCtx, p: Player, at: Location) ! AbiError {
-    let h = try Held.of(ctx, p)
+pub fn still_there(ctx: RegionCtx, p: Player, at: Location, now: i64) ! AbiError {
+    var h = try Held.of(ctx, p)
     if h.sheet == 0 {
+        if h.old.sheet != 0 and now > h.old_at + i64(DOWN_IN) + 4 {
+            take(ctx, h.old)
+            try Held.clear(ctx, p)
+        }
         return
+    }
+    if not h.up and now > h.busy + 3 {
+        move_to(ctx, Two { sheet: h.sheet, words: h.words, tilt: h.tilt }, 0.0, 1)
+        h.up = true
+        try h.put(ctx, p)
     }
     let (dx, dz) = (at.x - h.x, at.z - h.z)
     let turned = (f64(at.yaw) - h.yaw) * PI / 180.0
