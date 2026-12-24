@@ -35,7 +35,7 @@ const LEAVES: [str; 8] = ["cherry", "pale_oak", "mangrove", "flowering_azalea", 
 /// On walls: caps of mushrooms. The brown ones with pores on top first, then the red, and then those with skin there.
 const HUNG: [str; 32] = ["door", "door_top", "clock", "exit", "board", "white_left", "white_right", "extinguisher", "fuse_box", "switch", "sink", "mirror", "films", "eye_chart", "skeleton", "wash", "bedhead", "tv", "shower", "no_diving", "depth", "life_ring", "hooks", "sconce", "painting", "key_rack", "room_door", "cage_lamp", "valve", "rungs", "hose_reel", "danger"]
 /// And what there was no cap left for: stems with skin above and below.
-pub const HUNG_TOO: [str; 2] = ["window", "radiator"]
+pub const HUNG_TOO: [str; 4] = ["window", "radiator", "camera", "fan"]
 /// Those of them that are down where the skirting is.
 const LOW: [str; 6] = ["door", "room_door", "extinguisher", "sink", "depth", "radiator"]
 /// Half as high as a block: the lower slabs of all sorts of things. A bench has the two after these.
@@ -50,6 +50,8 @@ const ON_FLOOR: [str; 16] = ["bin", "litter", "more_litter", "wet_floor", "bucke
 const ALONG: [(str, i32); 2] = [("x", 0), ("z", 90)]
 /// The first of them are under power and the rest aren't, as there are only so many ways for a tripwire to be.
 const LONG: [(str, usize); 5] = [("curtain", 12), ("curtain_top", 14), ("rope", 16), ("pipes", 18), ("duct", 20)]
+/// What hangs from the ceiling, from this one on.
+const FROM_CEILING: [str; 2] = ["chandelier", "ceiling_fan"]
 const CHANDELIER: usize = 22
 
 /// As many leaves as there are: each tree's, and then those again that somebody put there.
@@ -108,7 +110,9 @@ pub fn wires() -> List<(bool, usize, String, i32)> {
             out.push((true, first + k, String(name), turn))
         }
     }
-    out.push((true, CHANDELIER, String("chandelier"), 0))
+    for (i, name) in FROM_CEILING.enumerate() {
+        out.push((true, CHANDELIER + i, String(name), 0))
+    }
     return out
 }
 
@@ -190,7 +194,9 @@ pub fn furniture_blocks() -> List<(String, String)> {
     for (name, first) in LONG {
         out.push((String(name), "\{{wire},{on_desk},{by_way([0usize, 1].map(|k| wire_of(true, first + k)))}\}"))
     }
-    out.push((String("chandelier"), "\{{wire},{on_desk},shown:\"{wire_of(true, CHANDELIER)}\"\}"))
+    for (i, name) in FROM_CEILING.enumerate() {
+        out.push((String(name), "\{{wire},{on_desk},shown:\"{wire_of(true, CHANDELIER + i)}\"\}"))
+    }
     for (kind, name) in SLABBED.enumerate() {
         // the server only takes a block that breaks as slowly as the one it's shown as
         let hard = if SOFTER.contains(kind) { "1.5f" } else { "2.0f" }

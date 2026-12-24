@@ -14,6 +14,7 @@
 #include <backrooms:pieces.glsl>
 #include <backrooms:cables.glsl>
 #include <backrooms:sparks.glsl>
+#include <backrooms:moves.glsl>
 
 #ifdef MULTIDRAW_TERRAIN
 layout(location = 0) in ivec3 ChunkPosition;
@@ -61,28 +62,55 @@ float hidden_light(vec2 pixel) {
     return much * much;
 }
 
+vec4 point_of(int shape, int corner) {
+    return uintBitsToFloat(texelFetch(TerrainVertexBuffer, shape + corner * PER_BAKED_FACE_VERTEX_INCREMENT));
+}
+
 void main() {
     int corner = gl_VertexIndex & 3;
     int at = BufferStartOffsets.x + (gl_VertexIndex >> 2) * PER_FACE_INCREMENT;
     uvec4 face = texelFetch(TerrainVertexBuffer, at);
     uvec4 more = texelFetch(TerrainVertexBuffer, at + 1);
 
-    int shape = BufferStartOffsets.y + int(more.y) * PER_BAKED_FACE_INCREMENT + corner * PER_BAKED_FACE_VERTEX_INCREMENT;
-    vec4 point = uintBitsToFloat(texelFetch(TerrainVertexBuffer, shape));
-    uv = vec2(point.w, uintBitsToFloat(texelFetch(TerrainVertexBuffer, shape + 1).x));
+    int shape = BufferStartOffsets.y + int(more.y) * PER_BAKED_FACE_INCREMENT;
+    vec4 point = point_of(shape, corner);
+    uv = vec2(point.w, uintBitsToFloat(texelFetch(TerrainVertexBuffer, shape + corner * PER_BAKED_FACE_VERTEX_INCREMENT + 1).x));
 
     // Fifteenths of a block, and up to 7 of them below nothing, for plants that stand a little off
     vec3 place = point.xyz + (vec3(byte_of(face.x, 0), byte_of(face.x, 1), byte_of(face.x, 2)) - 7.0) / 15.0;
     ivec3 block = ChunkPosition + ivec3(byte_of(face.x, 0), byte_of(face.x, 1), byte_of(face.x, 2)) / 15;
     vec2 pixel = uv * vec2(TextureSize);
-    bool sways = all(lessThan(abs(fract(pixel) - 0.125), vec2(0.02)));
-    if (sways) {
-        // a cable from the ceiling, which sways a little
-        float hangs = max(float(GROUND + 3 - ChunkPosition.y) - place.y, 0.0);
-        float one = float(pick(block.xz, 83u) & 255u) * 0.0245;
+#ifdef ALPHA_CUTOUT
+    // only what's drawn with the furniture has any of this
+    vec2 off = fract(pixel);
+    bool moves = is_moving(off);
+    if (moves) {
         float time = GameTime * 1200.0;
-        place.xz += hangs * (0.6 + 0.4 * hangs) * (0.026 * sin(time * 1.31 + one) * vec2(sin(one * 3.0), cos(one * 3.0)) + 0.012 * sin(time * vec2(2.17, 1.93) + one * 5.0));
+        if (abs(off.x - SWAYS) < 0.02) {
+            float hangs = max(float(GROUND + 3 - ChunkPosition.y) - place.y, 0.0);
+            float one = float(pick(block.xz, 83u) & 255u) * 0.0245;
+            place.xz += hangs * (0.6 + 0.4 * hangs) * (0.026 * sin(time * 1.31 + one) * vec2(sin(one * 3.0), cos(one * 3.0)) + 0.012 * sin(time * vec2(2.17, 1.93) + one * 5.0));
+        } else {
+            vec3 middle = vec3(block - ChunkPosition) + 0.5;
+            vec3 a = point_of(shape, 0).xyz;
+            vec3 b = point_of(shape, 1).xyz;
+            vec3 c = point_of(shape, 2).xyz;
+            if (off.x > 0.5) {
+                // it hangs in front of its wall, which says which way that is
+                vec3 out_ = (a + c) * 0.5 - 0.5;
+                vec3 front = abs(out_.x) > abs(out_.z) ? vec3(sign(out_.x), 0.0, 0.0) : vec3(0.0, 0.0, sign(out_.z));
+                middle += front * CAMERA_OUT;
+                vec3 to = vec3(CameraBlockPos - ChunkPosition) - CameraOffset - middle;
+                place = middle + around(place - middle, vec3(0.0, 1.0, 0.0), camera_turn(block.xz, to, front, time) / 6.2831853);
+            } else {
+                // about the way it's flat
+                vec3 n = abs(cross(b - a, c - b));
+                vec3 axis = n.x > n.y && n.x > n.z ? vec3(1.0, 0.0, 0.0) : n.y > n.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+                place = middle + around(place - middle, axis, fan_at(block.xz, time, off.x < 0.12));
+            }
+        }
     }
+#endif
     vec3 eye = place + vec3(ChunkPosition - CameraBlockPos) + CameraOffset;
     gl_Position = ProjMat * ModelViewMat * vec4(eye, 1.0);
 
@@ -101,7 +129,11 @@ void main() {
     level_base = ((ChunkPosition.xz + REPEAT * 200000) / REPEAT - 200000) * REPEAT;
     level_place = place + vec3(ChunkPosition - ivec3(level_base.x, GROUND, level_base.y));
     camera_place = eye;
-    level_lit = sways ? 0.5 : hidden_light(pixel);
+#ifdef ALPHA_CUTOUT
+    level_lit = moves ? pow((off.y - 0.25) * 2.0, 2.0) : hidden_light(pixel);
+#else
+    level_lit = 0.0;
+#endif
     level_area = area_at(block.xz, place.xz + vec2(ChunkPosition.xz - block.xz));
     level_sets = sets_around(block.xz);
     level_flash = sparks_at(block.xz, place - vec3(block.x - ChunkPosition.x, GROUND - ChunkPosition.y, block.z - ChunkPosition.z), GameTime * 1200.0);

@@ -147,7 +147,7 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
         ivec2 on_sheet = (before + to_sheet(base + before) + base + SHEET * 4) % SHEET;
         ivec3 near = whole_texel(atlas, corner + glows_at(its) + on_sheet);
         if (near != ivec3(0)) {
-            seen += shines_at(atlas, corner, near, before, cell, at, n, its, now);
+            seen += shines_at(atlas, corner, near, before, cell, base, at, n, its, now);
         }
     }
     // it's a long way, with the same stale air

@@ -4,7 +4,7 @@ module cellar
 
 import std.math.{PI, cos, sin}
 import dice.{dice}
-import parts.{ALL, Layer, Thing, V, thing}
+import parts.{ALL, Layer, SPINS, STANDS, Thing, V, thing}
 
 fn loose() -> Thing {
     return thing(none, 0.0)
@@ -301,6 +301,49 @@ fn cage_lamp() -> Thing {
     return t
 }
 
+/// A fan in the wall, with daylight behind it.
+fn fan() -> Thing {
+    var t = hung()
+    let c: V = (8.0, 8.0, 0.0)
+    let r = 6.0
+    t.round("z", c, r + 0.1, 15.9, 16.05, 20, "sky")
+    // shutters on the outside, which hang open
+    for k in 0..6 {
+        let y = 3.0 + 2.0 * f64(k)
+        let half = (r * r - (y - 8.0) * (y - 8.0)).max(0.0).sqrt()
+        t.solid((8.0 - half, y - 0.12, 16.05), (8.0 + half, y + 0.12, 16.3), "dark")
+    }
+    t.tub("z", c, r + 0.4, r + 0.4, 0.4, 15.9, 18.6, 24, "steel")
+    // the plate it sits in, around the hole
+    for (a, b, w, h) in [(0.6, 0.6, 14.8, 1.5), (0.6, 13.9, 14.8, 1.5), (0.6, 2.1, 1.5, 11.8), (13.9, 2.1, 1.5, 11.8)] {
+        t.solid((a, b, 15.9), (a + w, b + h, 16.5), "steel")
+    }
+    for (x, y) in [(2.1, 2.1), (13.9, 2.1), (13.9, 13.9), (2.1, 13.9)] {
+        let (dx, dy) = (if x < 8.0 { 1.0 } else { -1.0 }, if y < 8.0 { 1.0 } else { -1.0 })
+        for (w, h) in [(3.0, 0.7), (1.9, 1.4), (1.0, 2.4)] {
+            t.solid((x.min(x + dx * w), y.min(y + dy * h), 15.9), (x.max(x + dx * w), y.max(y + dy * h), 16.5), "steel")
+        }
+    }
+    for (x, y) in [(1.35, 1.35), (14.65, 1.35), (1.35, 14.65), (14.65, 14.65)] {
+        t.round("z", (x, y, 0.0), 0.32, 16.4, 16.8, 6, "dark")
+    }
+    // what holds the motor
+    t.solid((8.0 - r, 7.55, 18.0), (8.0 + r, 8.45, 18.3), "dark")
+    t.solid((7.55, 8.0 - r, 18.0), (8.45, 8.0 + r, 18.3), "dark")
+    t.round("z", c, 1.5, 17.7, 19.6, 14, "green_steel")
+    t.moves = SPINS
+    for k in 0..5 {
+        t.turn("z", 72.0 * f64(k), c)
+        t.turn("y", 24.0, (8.0, 0.0, 17.1))
+        for (w0, y0, y1) in [(1.1, 8.6, 9.8), (1.6, 9.8, 11.2), (2.0, 11.2, 13.5)] {
+            t.front(8.0 - w0, y0, 8.0 + w0, y1, 17.1, "dark", (0.1, y0 / 20.0, 0.1 + w0 / 6.0, y1 / 20.0))
+        }
+        t.straight()
+    }
+    t.moves = STANDS
+    return t
+}
+
 /// A pipe from the floor to the ceiling with a wheel on it.
 fn valve(seed: i32) -> Thing {
     var t = thing(some(16.0), -16.0)
@@ -583,6 +626,7 @@ fn duct(seed: i32) -> Thing {
 /// What there is for a cellar, as things.calx has the rest.
 pub fn cellar_things() -> List<(str, List<Layer>)> {
     return [
+        ("fan", [(1, |_| fan())]),
         ("barrel", [(7, barrel)]),
         ("crate", [(5, crate)]),
         ("boiler", [(1, |_| boiler())]),

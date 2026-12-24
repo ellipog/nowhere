@@ -99,6 +99,14 @@ impl Frame {
     }
 }
 
+/// What terrain.vsh does with a part: nothing, or it says so by how far off a whole pixel its picture is across. It swings from
+/// the ceiling, turns about the middle of its block, slowly or fast, or turns to whoever looks at it.
+pub const STANDS: f64 = 0.0
+pub const SWAYS: f64 = 0.125
+pub const TURNS: f64 = 0.1875
+pub const SPINS: f64 = 0.0625
+pub const LOOKS: f64 = 0.8125
+
 /// One side of a box, and the part of the texture on it in pixels.
 struct Face {
     frame: Frame
@@ -106,6 +114,7 @@ struct Face {
     from: V
     to: V
     uv: Part
+    moves: f64
 }
 
 /// What's in the way of light.
@@ -127,6 +136,8 @@ pub struct Thing {
     wall: f64?
     /// The height nothing is lit under: the floor's, or a desk's.
     ground: f64
+    /// How what's built next moves, and whether that's in the way of light.
+    pub moves: f64
 }
 
 /// Where the lower, 0, and the higher, 1, end of a box is for the corner of a side where its picture starts, the one under
@@ -386,6 +397,12 @@ fn cut(f: Face, of: Part, light: [f64; 4]) -> Cell {
     // the light of theirs, and the ones down the last three.
     let e = light.map(|l| steps(l))
     let (x0, y0, x1, y1) = f.uv
+    if f.moves != STANDS {
+        // there's only room for one light then, and that's down the picture
+        let down = 0.25 + (light[0] + light[1] + light[2] + light[3]).max(0.0).min(4.0).sqrt() / 4.0
+        let (a, b) = (mix(x0, x1, of.0).floor(), mix(x0, x1, of.2).floor())
+        return Cell { frame: f.frame, side: f.side, from: from, to: to, uv: (a + f.moves, mix(y0, y1, of.1).floor() + down, b + f.moves, mix(y0, y1, of.3).floor() + down) }
+    }
     let left = hide(mix(x0, x1, of.0), 0, e[0] / 8 + e[2] / 8 * 8)
     let right = hide(mix(x0, x1, of.2), 1, e[1] / 8 + e[3] / 8 * 8)
     let up = hide(mix(y0, y1, of.1), 0, e[0] % 8 + e[1] % 8 * 8)
@@ -430,7 +447,7 @@ impl Cell {
 
     /// Its four corners in the order the game draws them, each with its place in the texture.
     pub fn drawn(self) -> [(V, (f64, f64)); 4] {
-        let f = Face { frame: self.frame, side: self.side, from: self.from, to: self.to, uv: self.uv }
+        let f = Face { frame: self.frame, side: self.side, from: self.from, to: self.to, uv: self.uv, moves: STANDS }
         let (u0, v0, u1, v1) = self.uv
         return [(self.frame.place(f.at(0.0, 0.0)), (u0, v0)), (self.frame.place(f.at(0.0, 1.0)), (u0, v1)), (self.frame.place(f.at(1.0, 1.0)), (u1, v1)), (self.frame.place(f.at(1.0, 0.0)), (u1, v0))]
     }
@@ -449,7 +466,7 @@ fn on_ring(axis: str, at: V, far: f64, a: f64) -> V {
 
 /// Something new, that stands on the floor or, `low` under 0, on a desk.
 pub fn thing(wall: f64?, low: f64) -> Thing {
-    return Thing { pictures: patches(), faces: [], solids: [], frame: STILL, base: STILL, wall: wall, ground: low }
+    return Thing { pictures: patches(), faces: [], solids: [], frame: STILL, base: STILL, wall: wall, ground: low, moves: STANDS }
 }
 
 impl Thing {
@@ -475,7 +492,7 @@ impl Thing {
     }
 
     fn side(mut self, side: str, from: V, to: V, uv: Part) {
-        self.faces.push(Face { frame: self.frame, side: side, from: from, to: to, uv: uv })
+        self.faces.push(Face { frame: self.frame, side: side, from: from, to: to, uv: uv, moves: self.moves })
     }
 
     /// A side of one material.
@@ -541,7 +558,7 @@ impl Thing {
     /// A box of one material, with pictures of their own on some of its sides.
     pub fn made(mut self, from: V, to: V, stuff: str, pictures: List<Look>) {
         for s in SIDES {
-            let (w, h) = Face { frame: self.frame, side: s, from: from, to: to, uv: (0.0, 0.0, 0.0, 0.0) }.size()
+            let (w, h) = Face { frame: self.frame, side: s, from: from, to: to, uv: (0.0, 0.0, 0.0, 0.0), moves: STANDS }.size()
             var uv = self.plain(stuff, w, h)
             for (side, picture, part) in pictures {
                 if side == s {
@@ -572,7 +589,7 @@ impl Thing {
                 "west" | "east" => ((from.0, a.1, a.2), (to.0, b.1, b.2)),
                 _ => ((a.0, a.1, from.2), (b.0, b.1, to.2)),
             }
-            let (w, h) = Face { frame: self.frame, side: s, from: p, to: q, uv: (0.0, 0.0, 0.0, 0.0) }.size()
+            let (w, h) = Face { frame: self.frame, side: s, from: p, to: q, uv: (0.0, 0.0, 0.0, 0.0), moves: STANDS }.size()
             var uv = self.plain(stuff, w, h)
             for (side, picture, part) in pictures {
                 if side == s {

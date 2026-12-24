@@ -885,6 +885,32 @@ impl Room {
         }
     }
 
+    /// Fans on the ceiling, where there's room for them to turn.
+    fn fans(mut self, r: mut Random, most: i32) {
+        var all: List<(i32, i32)> = []
+        for z in 2..SIDE - 2 {
+            for x in 2..SIDE - 2 {
+                var good = not self.lamps[cell_of(x, z)]
+                for dz in -1..2 {
+                    for dx in -1..2 {
+                        good = good and self.get(x + dx, z + dz) == OPEN and (dx * dz != 0 or not self.keep[cell_of(x + dx, z + dz)])
+                    }
+                }
+                if good {
+                    all.push((x, z))
+                }
+            }
+        }
+        r.shuffle(mut all)
+        var left = most
+        for (x, z) in all {
+            if left > 0 and not self.things.any(|t| t.y == 2 and (t.x - self.x - x).abs() < 5 and (t.z - self.z - z).abs() < 5 and (t.state.contains("chandelier") or t.state.contains("ceiling_fan") or ((t.x - self.x - x).abs() < 2 and (t.z - self.z - z).abs() < 2))) {
+                self.put((x, z), 2, String("ceiling_fan"))
+                left -= 1
+            }
+        }
+    }
+
     /// Where one would check in: a counter with room behind it, the keys on the wall there, and a rope to queue at.
     fn reception(mut self, r: mut Random) {
         for (long, clear) in [(4, 3), (3, 3), (3, 2), (2, 2)] {
@@ -1332,6 +1358,27 @@ impl Room {
                 }
                 self.sign(mut r)
             },
+        }
+        // what came later, so all of the rest is where it was
+        match use {
+            Use.Suite | Use.Lobby | Use.Floor => {
+                let many = between(mut r, 1, 2)
+                self.fans(mut r, many)
+            },
+            Use.Plant => self.on_wall(mut r, "fan", 2, false),
+            Use.Warehouse => {
+                self.on_wall(mut r, "fan", 2, false)
+                self.on_wall(mut r, "fan", 2, false)
+            },
+            _ => {},
+        }
+        match use {
+            Use.Office | Use.Storage | Use.Booths | Use.Waiting | Use.Passage | Use.Lobby | Use.Warehouse | Use.Pool => {
+                if r.chance(0.7) {
+                    self.on_wall(mut r, "camera", 2, false)
+                }
+            },
+            _ => {},
         }
         self.join()
     }

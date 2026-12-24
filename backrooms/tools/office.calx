@@ -3,7 +3,7 @@ module office
 
 import std.math.{PI, cos, sin}
 import dice.{dice}
-import parts.{ALL, Layer, Thing, V, thing}
+import parts.{ALL, LOOKS, Layer, STANDS, Thing, V, thing}
 
 /// Half of what a window is wide, and where it begins and ends, from the bottom of the block over the skirting. outside.glsl
 /// has the same in blocks.
@@ -105,8 +105,38 @@ fn radiator(seed: i32) -> Thing {
     return t
 }
 
+/// A camera under the ceiling, whose body turns about a point that terrain.vsh has too, as CAMERA_OUT.
+fn camera() -> Thing {
+    var t = hung()
+    let (x, y, z) = (8.0, 9.6, 22.0)
+    t.soft((x - 1.8, 11.4, 15.9), (x + 1.8, 15.2, 16.7), 0.2, "cream", [])
+    t.rod((x, 13.6, 16.5), (x, 13.6, z), 0.42, 8, "cream")
+    t.rod((x, 14.0, z), (x, y + 1.0, z), 0.42, 8, "cream")
+    t.round("y", (x, 0.0, z), 0.75, 12.9, 14.2, 10, "cream")
+    // its wire, up into the ceiling
+    t.rod((x + 1.1, 15.0, 16.35), (x + 1.1, 16.0, 16.35), 0.16, 5, "dark")
+    t.moves = LOOKS
+    t.turn("x", 13.0, (x, y, z))
+    t.soft((x - 1.45, y - 1.35, z - 3.6), (x + 1.45, y + 1.35, z + 3.5), 0.28, "cream", [])
+    // a hood that goes out over the glass
+    t.solid((x - 1.7, y + 1.4, z - 2.6), (x + 1.7, y + 1.6, z + 4.6), "cream")
+    for side in [x - 1.7, x + 1.55] {
+        t.solid((side, y + 0.5, z - 2.6), (side + 0.15, y + 1.4, z + 4.6), "cream")
+    }
+    t.front(x - 1.2, y - 1.1, x + 1.2, y + 1.1, z + 3.53, "dark", (0.1, 0.1, 0.6, 0.6))
+    t.tub("z", (x, y, 0.0), 0.95, 1.05, 0.16, z + 3.4, z + 4.3, 12, "dark")
+    t.round("z", (x, y, 0.0), 0.86, z + 3.3, z + 3.9, 12, "screen")
+    t.front(x + 0.72, y - 0.98, x + 1.0, y - 0.70, z + 3.56, "led", ALL)
+    // where the wire goes in
+    t.rod((x, y, z - 3.5), (x, y, z - 4.4), 0.3, 6, "dark")
+    t.straight()
+    t.moves = STANDS
+    return t
+}
+
 pub fn office_things() -> List<(str, List<Layer>)> {
     return [
+        ("camera", [(1, |_| camera())]),
         ("window", [(1, |_| window()), (7, on_sill)]),
         ("radiator", [(2, radiator)]),
     ]

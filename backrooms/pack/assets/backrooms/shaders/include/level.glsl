@@ -6,6 +6,7 @@
 #include <backrooms:solids.glsl>
 #include <backrooms:places.glsl>
 #include <backrooms:programs.glsl>
+#include <backrooms:moves.glsl>
 #include <backrooms:signs.glsl>
 #include <backrooms:rays.glsl>
 #include <backrooms:stuff.glsl>
@@ -275,6 +276,10 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                 look.color = burning(atlas, corner, (texel - FIRE.xy) / FIRE.zw, one, now.time);
             } else if (within(texel, SHADE) || within(texel, BULB)) {
                 light = vec3(1.30, 1.22, 1.10) * mix(0.10 + 0.4 * lit, 1.0, still_on(lamp_of(cell), now.dark, now.time));
+            } else if (within(texel, LED)) {
+                light = vec3(1.6) * (0.25 + 0.75 * step(0.5, fract(now.time * 0.5 + one)));
+            } else if (within(texel, SKY)) {
+                light = vec3(1.7);
             } else if (!within(texel, EXIT)) {
                 // the machines are on the same wires as the lamps. The signs have batteries
                 light *= mix(1.0, 0.94 + 0.06 * sin(now.time * 40.0 + one * 60.0), step(0.6, one)) * still_on(lamp_of(cell), now.dark, now.time);

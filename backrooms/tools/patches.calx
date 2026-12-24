@@ -52,7 +52,7 @@ pub const PLAIN: [(i32, i32, i32, i32); 4] = [(0, 2432, 2048, 256), (0, 2688, 25
 /// Name, width, height, file and crop.
 type Row = (str, i32, i32, str, Rect)
 
-const GLOWING: [Row; 8] = [
+const GLOWING: [Row; 10] = [
     ("window", 232, 364, "vending", (133.0, 319.0, 522.0, 929.0)),
     ("brand", 270, 64, "vending", (106.0, 128.0, 651.0, 257.0)),
     ("exit", 270, 122, "exit", (205.0, 169.0, 1139.0, 589.0)),
@@ -61,6 +61,8 @@ const GLOWING: [Row; 8] = [
     ("bulb", 32, 32, "", EVERY),
     ("fire", 80, 60, "", EVERY),
     ("pane", 40, 64, "", EVERY),
+    ("sky", 60, 60, "", EVERY),
+    ("led", 12, 12, "", EVERY),
 ]
 
 const GLOSSY: [Row; 13] = [
@@ -446,6 +448,9 @@ fn painted(name: str, x: i32, y: i32, w: i32, h: i32, c: Color) -> Color {
         // brighter where the bulb is behind it, and with a braid along its edges
         "shade" => times(mixed(named("#ffb163"), named("#ffe0a8"), 1.0 - (v - 0.55).abs() * 1.7), (0.55 + 0.45 * clamp(1.0 - (v - 0.55).abs() * 1.8)) * (0.80 + 0.8 * c[1])),
         "bulb" => named("#fff0d0"),
+        "led" => named("#ff1a08"),
+        // an overcast day, through dirt
+        "sky" => mixed(named("#c9d6dc"), named("#8f9c9c"), 0.8 * clouds(u, v, 3, 3, 4, 67)),
         // embers, which level.glsl makes burn
         "fire" => mixed(named("#1c0500"), named("#ffb040"), smooth(0.30, 0.75, clouds(u, v, 6, 5, 4, 61)) * (0.35 + 0.65 * v)),
         // level.glsl paints these

@@ -92,6 +92,20 @@ vec3 falls_in(ivec2 cell, vec2 ahead, vec3 g, vec3 n, float dist, Now now) {
     return c * gets * max(dot(n, way), 0.0) * step(0.0, far) * day_of(cell, scene, now);
 }
 
+// The same for a fan in a wall, whose blades cut it up as they go round. `at_block` is where in the world the fan is.
+vec3 past_blades(ivec2 at_block, vec2 ahead, vec3 g, vec3 n, Now now) {
+    float way_ = float(pick(at_block, 113u) & 255u) / 255.0;
+    vec3 to = vec3(way_ - 0.5, 0.85 + 0.3 * way_, 1.0);
+    vec2 side = vec2(ahead.y, -ahead.x);
+    float far = -dot(g.xz, ahead);
+    vec2 at = to.xy * far - vec2(dot(g.xz, side), g.y);
+    if (far < 0.0 || length(at) > 0.6) {
+        return vec3(0.0);
+    }
+    vec3 way = normalize(vec3(side * to.x + ahead * -to.z, to.y).xzy);
+    return vec3(3.8, 4.3, 4.6) * past_fan(at_block, side, at, 0.010 + 0.014 * far, now.time) * max(dot(n, way), 0.0);
+}
+
 // All that shines on a place by itself: the light of what gives the most, and that of the next. `p` is from `base` and in the
 // block `cell`, `lit` is how bright it already is and `dist` how far off.
 Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell, int sets, float lit, float dist, out vec3 next, Now now) {
@@ -152,6 +166,9 @@ Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell,
         light *= s.much - 0.004 - 0.012 * lit;
         if (kind == DAYLIGHT) {
             light += falls_in(s.cell, AHEAD[s.bits >> 8 & 3], s.g, n, dist, now) * smoothstep(0.004 + 0.012 * lit, 0.03 + 0.012 * lit, s.much);
+        }
+        if (kind == FAN) {
+            light += past_blades(base + s.cell, AHEAD[s.bits >> 8 & 3], s.g, n, now) * smoothstep(0.004 + 0.012 * lit, 0.02 + 0.012 * lit, s.much);
         }
         light *= gets_there(atlas, corner, p + n * off, s.g - n * off, off > 0.0 ? min(wide, 0.10) : wide, base, s.cell);
         if (k == 0) {

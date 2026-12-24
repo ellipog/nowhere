@@ -19,12 +19,13 @@ const int TABLE_LAMP = 7;
 const int CAGE_LAMP = 8;
 const int OVEN = 9;
 const int DAYLIGHT = 10;
+const int FAN = 11;
 // How far each kind goes, how far its front is from the middle of its block, how high up, half its width and its height, and how strong it is.
-const float GLOW_REACH[11] = float[11](0.0, 6.5, 5.5, 3.6, 5.5, 4.5, 6.0, 4.5, 5.0, 5.0, 7.0);
-const vec4 GLOW_SHAPE[11] = vec4[11](vec4(0.0), vec4(0.56, 1.05, 0.33, 0.50), vec4(0.66, 2.35, 0.37, 0.17), vec4(0.15, 1.27, 0.17, 0.12), vec4(0.60, 1.50, 0.40, 0.22),
+const float GLOW_REACH[12] = float[12](0.0, 6.5, 5.5, 3.6, 5.5, 4.5, 6.0, 4.5, 5.0, 5.0, 7.0, 7.0);
+const vec4 GLOW_SHAPE[12] = vec4[12](vec4(0.0), vec4(0.56, 1.05, 0.33, 0.50), vec4(0.66, 2.35, 0.37, 0.17), vec4(0.15, 1.27, 0.17, 0.12), vec4(0.60, 1.50, 0.40, 0.22),
                                      vec4(0.69, 1.69, 0.28, 0.09), vec4(0.0, 2.69, 0.42, 0.06), vec4(0.0, 1.24, 0.20, 0.15), vec4(0.66, 2.37, 0.12, 0.12), vec4(0.47, 0.50, 0.17, 0.12),
-                                     vec4(0.52, 1.55, 0.40, 0.68));
-const float GLOW_POWER[11] = float[11](0.0, 1.62, 0.80, 1.0, 1.15, 0.52, 0.85, 0.65, 0.60, 1.10, 1.30);
+                                     vec4(0.52, 1.55, 0.40, 0.68), vec4(0.57, 2.50, 0.37, 0.37));
+const float GLOW_POWER[12] = float[12](0.0, 1.62, 0.80, 1.0, 1.15, 0.52, 0.85, 0.65, 0.60, 1.10, 1.30, 0.80);
 const vec2 AHEAD[4] = vec2[4](vec2(0.0, -1.0), vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(-1.0, 0.0));
 
 // Which kind twelve bits stand for. The last has the number that's left, which can't be nothing at all, as nothing is that far off.
@@ -35,7 +36,7 @@ int glow_kind(int bits, int set) {
     }
     int kind = bits >> 10;
     if (set >= 7 && kind != SIGN) {
-        return set == 7 ? (kind == 0 ? SCONCE : kind == 1 ? CHANDELIER : TABLE_LAMP) : kind == 0 ? CAGE_LAMP : OVEN;
+        return set == 7 ? (kind == 0 ? SCONCE : kind == 1 ? CHANDELIER : TABLE_LAMP) : kind == 0 ? CAGE_LAMP : kind == 1 ? OVEN : FAN;
     }
     return kind > 0 ? kind : set == 4 || set == 5 ? FILMS : DAYLIGHT;
 }
@@ -79,6 +80,10 @@ vec3 daylight(ivec2 cell, vec2 ahead, Now now) {
 
 // The light of those, in the block `cell`. They're on the wires of the ceiling's lamps, but for the fire.
 vec3 lamp_light(int kind, ivec2 cell, Now now) {
+    if (kind == FAN) {
+        // that's day, which nobody turns off
+        return vec3(0.62, 0.74, 0.80);
+    }
     if (kind == OVEN) {
         float one = hash(vec2(lamp_of(cell)) + 101.0) * 40.0;
         float beat = now.time * 5.0 + one;
@@ -117,7 +122,7 @@ vec3 picture_at(sampler2D atlas, ivec2 corner, vec4 picture, vec4 front, vec2 at
 
 // What shines at a place on the front of something, as one sees it elsewhere. `texel` is what shines near the block `near`, `there`
 // is the block it's on, and `n` is the way it faces.
-vec3 shines_at(sampler2D atlas, ivec2 corner, ivec3 texel, ivec2 near, ivec2 there, vec3 at, vec3 n, int set, Now now) {
+vec3 shines_at(sampler2D atlas, ivec2 corner, ivec3 texel, ivec2 near, ivec2 there, ivec2 base, vec3 at, vec3 n, int set, Now now) {
     ivec2 two = ivec2(texel.r << 4 | texel.g >> 4, (texel.g & 15) << 8 | texel.b);
     int bits = near + ivec2(two.x >> 4 & 15, two.x & 15) - 8 == there ? two.x : near + ivec2(two.y >> 4 & 15, two.y & 15) - 8 == there ? two.y : 0;
     int kind = glow_kind(bits, set);
@@ -127,6 +132,9 @@ vec3 shines_at(sampler2D atlas, ivec2 corner, ivec3 texel, ivec2 near, ivec2 the
         return vec3(0.0);
     }
     vec2 on = vec2(dot(at.xz - vec2(there) - 0.5, around ? vec2(n.z, -n.x) : vec2(ahead.y, -ahead.x)), at.y);
+    if (kind == FAN) {
+        return 1.6 * lamp_light(kind, there, now) * past_fan(base + there, vec2(ahead.y, -ahead.x), on - vec2(0.0, GLOW_SHAPE[kind].y), 0.02, now.time);
+    }
     if (kind >= SCONCE) {
         vec2 off = abs(on - vec2(0.0, GLOW_SHAPE[kind].y)) - GLOW_SHAPE[kind].zw;
         return max(off.x, off.y) >= 0.0 ? vec3(0.0) : kind == DAYLIGHT ? 0.8 * daylight(there, ahead, now) : 1.4 * lamp_light(kind, there, now);
