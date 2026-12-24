@@ -54,7 +54,17 @@ pub fn hole_at(x: i32, z: i32) -> bool {
     return pick(x, z, 59) % 2 == 0
 }
 
-/// Sets of furniture a piece comes in, besides none. The first three are for anywhere, two are for a ward, and the tiles, a hotel
+/// Ticks between two times a torn cable may spark, out of the day's 24000, and for how many it does.
+pub const SPARKS_EVERY: i64 = 40
+pub const SPARKS_FOR: i64 = 14
+
+/// Whether the cable in a place sparks from a tick of the day on. sparks.glsl has the same.
+pub fn sparks_at(x: i32, z: i32, tick: i64) -> bool {
+    return pick(x * 601 + i32.wrap(tick / SPARKS_EVERY), z, 97) % 8 == 0
+}
+
+/// Sets of furniture a piece comes in, besides none.
+/// The first three are for anywhere, two are for a ward, and the tiles, a hotel
 /// and a cellar have one each.
 pub const SETS: usize = 8
 pub const WARD_SET: usize = 4

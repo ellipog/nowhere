@@ -7,6 +7,7 @@ import std.fs.{make_dir_all}
 import std.math.{exp, sin}
 import band.{band}
 import std.random.{Random}
+import panes.{panes}
 import touched.{touched}
 import waves.{OUT, bubble, hiss, hit, hum, save, silence}
 
@@ -80,5 +81,6 @@ fn main() ! Error {
     }
     try save(String("fan"), fan)
     try touched()
+    try panes()
     try band()
 }

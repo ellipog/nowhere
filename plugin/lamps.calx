@@ -5,7 +5,7 @@ import calcite.{AbiError, GlobalCtx, Location, Player, RegionCtx}
 import calcite.attrs.{Owner, every, session}
 import calcite.kit.{TickCtx}
 import config.{Config}
-import noises.{Ears, quiet}
+import noises.{Ears, at_the_window, quiet}
 import pack.{darken}
 import sounds.{chance, play}
 import std.math.{PI, cos, sin}
@@ -55,6 +55,9 @@ pub fn see(ctx: RegionCtx, p: Player, at: Location, now: i64, ears: mut Ears) ! 
     try play(ctx, p, if dark { "out" } else { "on" }, at.x + 12.0 * cos(turn), at.y + 3.0, at.z + 12.0 * sin(turn), 1.0, 1.0)
     if dark {
         try quiet(ctx, p, mut ears)
+        if (try chance(ctx)) < 0.6 {
+            at_the_window(at, now, 80 + i64.saturate(240.0 * try chance(ctx)), mut ears)
+        }
         if (try chance(ctx)) < 0.6 {
             ears.steps.start(at, try chance(ctx))
             ears.steps.wait = 120 + i32.saturate(300.0 * try chance(ctx))

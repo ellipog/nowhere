@@ -2,11 +2,13 @@
 //
 //   calx run --release tools/find.calx -- phone 0 0         the five nearest to x 0, z 0
 //   calx run --release tools/find.calx -- phone 0 0 40      and more of them
+//   calx run --release tools/find.calx -- spark 0 0         the torn cables that spark, and the first few times they do, in seconds
 
 import std.env.{args}
 import furnish.{furnish}
 import level.{FLOOR_Y, make}
-import sheet.{LAYERS, lay}
+import pieces.{ACROSS, SIDE, SPARKS_EVERY, hole_at, piece_at, sparks_at}
+import sheet.{LAYERS, cables, lay}
 import world.{World}
 
 /// How far it looks each way.
@@ -16,6 +18,24 @@ fn main() ! Error {
     let given = args()
     let (x, z) = (i32.parse(given[1]) ?? 0, i32.parse(given[2]) ?? 0)
     let l = make(1)
+    if given[0] == "spark" {
+        for i in 0..81 {
+            let (px, pz) = (x.floor_div(SIDE) + i % 9 - 4, z.floor_div(SIDE) + i / 9 - 4)
+            let (column, row) = piece_at(px, pz)
+            let (cx, cz) = cables(l)[usize.wrap(row * ACROSS + column)]
+            let (bx, bz) = (px * SIDE + cx, pz * SIDE + cz)
+            if cx >= 0 and hole_at(bx, bz) {
+                var when: List<String> = []
+                for k in 0i64..600 {
+                    if when.len() < 4 and sparks_at(bx, bz, k * SPARKS_EVERY) {
+                        when.push("{k * SPARKS_EVERY / 20}")
+                    }
+                }
+                println("{bx} 66 {bz}  at {when.join(", ")}")
+            }
+        }
+        return
+    }
     let world = World { laid: lay(l, furnish(l, 1)) }
     let states = world.laid.palette.states.map(|s| s == "nowhere:{given[0]}" or s.starts_with("nowhere:{given[0]}["))
     var found: List<(i32, String)> = []

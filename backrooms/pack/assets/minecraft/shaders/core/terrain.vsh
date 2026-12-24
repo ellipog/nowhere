@@ -12,6 +12,8 @@
 #include <minecraft:fog.glsl>
 #include <minecraft:sample_lightmap.glsl>
 #include <backrooms:pieces.glsl>
+#include <backrooms:cables.glsl>
+#include <backrooms:sparks.glsl>
 
 #ifdef MULTIDRAW_TERRAIN
 layout(location = 0) in ivec3 ChunkPosition;
@@ -38,6 +40,8 @@ layout(location = 8) out vec2 level_area;
 // How far the lamps are out, and how much of where the camera is has dead ones
 layout(location = 9) flat out vec2 level_dark;
 layout(location = 10) flat out int level_sets;
+// The way to a cable that sparks, as long as it's bright
+layout(location = 11) out vec3 level_flash;
 
 // Stains and such repeat after this many blocks, a whole number of pieces and of sections. The carpet is at GROUND.
 const int REPEAT = 240;
@@ -100,6 +104,7 @@ void main() {
     level_lit = sways ? 0.5 : hidden_light(pixel);
     level_area = area_at(block.xz, place.xz + vec2(ChunkPosition.xz - block.xz));
     level_sets = sets_around(block.xz);
+    level_flash = sparks_at(block.xz, place - vec3(block.x - ChunkPosition.x, GROUND - ChunkPosition.y, block.z - ChunkPosition.z), GameTime * 1200.0);
 #ifdef OIT_ALPHA_ONLY
     level_dark = vec2(0.0);
 #else

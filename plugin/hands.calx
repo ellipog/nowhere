@@ -104,6 +104,19 @@ fn answer(ctx: RegionCtx, p: Player, name: String, state: String, at: BlockPos, 
             try play(ctx, p, "glug", x, y, z, 1.0, 0.95 + 0.1 * luck)
             return 40
         }
+        "window" => {
+            try play(ctx, p, "glass", x, y + 0.3, z, 1.0, 0.95 + 0.1 * luck)
+            // and somebody out there does the same
+            if luck < 0.3 or (ears.dark and luck < 0.7) {
+                let (dx, dz) = ahead(state)
+                ears.after("knocking", x + 0.6 * dx, y + 0.4, z + 0.6 * dz, 1.0, now + 45 + i64.saturate(60.0 * try chance(ctx)))
+            }
+            return 16
+        }
+        "radiator" => {
+            try play(ctx, p, "heat", x, y, z, 1.0, 0.9 + 0.2 * luck)
+            return 30
+        }
         "sink" | "shower" => {
             try play(ctx, p, "tap", x, y, z, 1.0, 1.0)
             return 66

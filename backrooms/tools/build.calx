@@ -18,7 +18,7 @@ import models.{blocks, models}
 import patches.{TALL, WIDE, is_thing, patches}
 import pieces.{ACROSS, DOWN, SIDE}
 import programs.{AMBER, CAMERA, COLOR, DEFRAG, LAND, GREEN, HALL, HEART, LOGO, MAP, PAPER, PONG, Program, STARS, WHITE, programs}
-import sheet.{LAYERS, LEVELS, WITH_CHAIR, WITH_HOLE, lay}
+import sheet.{LAYERS, LEVELS, WITH_CHAIR, WITH_HOLE, cables, lay}
 import std.math.{pow}
 
 const ROOT: str = "."
@@ -28,7 +28,7 @@ const SEED: u64 = 1
 // ---- for the shaders
 
 /// Writes where in the texture the pictures are that the shaders have to find.
-fn places() ! Error {
+fn places(l: Level) ! Error {
     var out = String("// Where some of the furniture's pictures are in the texture: left, top, width and height. Made by tools/build.calx.\n\n")
     for p in patches() {
         if ["clock", "screen_on", "exit", "window", "brand", "xray", "mirror", "tube", "shade", "bulb", "fire", "chrome", "brass", "number", "painting", "pendulum", "pane"].contains(p.name) {
@@ -37,6 +37,8 @@ fn places() ! Error {
     }
     out.push_str("\nbool within(vec2 texel, vec4 place) \{\n    return all(greaterThan(texel, place.xy - 2.0)) && all(lessThan(texel, place.xy + place.zw + 2.0));\n\}\n")
     try write_text("{ROOT}/pack/assets/backrooms/shaders/include/places.glsl", out)
+    let torn = cables(l).map(|c| "ivec2({c.0}, {c.1})")
+    try write_text("{ROOT}/pack/assets/backrooms/shaders/include/cables.glsl", "// Which torn cable of each piece sparks, if one does. Made by tools/build.calx.\n\nconst ivec2 SPARKS[{torn.len()}] = ivec2[{torn.len()}]({torn.join(", ")});\n")
 }
 
 /// One of 64 numbers for each time a program is picked, by the shares they have.
@@ -88,7 +90,7 @@ fn terminals() ! Error {
 // ---- the level, for the plugin
 
 /// What makes a sound, as noises.calx numbers them.
-const NOISY: [str; 9] = ["clock", "vending", "computer_on", "phone", "copier", "cooler", "tall_clock_top", "boiler", "room_door"]
+const NOISY: [str; 11] = ["clock", "vending", "computer_on", "phone", "copier", "cooler", "tall_clock_top", "boiler", "room_door", "window", "radiator"]
 
 /// Which of them a block is, and which way it faces.
 fn noisy(state: String) -> (usize, usize)? {
@@ -179,6 +181,8 @@ fn plugin(l: Level, sets: List<Furniture>) ! Error {
     out.push_str("\n/// Walls one can come in through: where in their piece, and which way they face.\npub const LANDINGS: [(i32, i32, i32, i32); {ways.len()}] = [{ways.join(", ")}]\n")
     out.push_str("\n/// The first of each piece's, and one more for where the last ends.\npub const FIRST: [usize; {first.len()}] = [{first.join(", ")}]\n")
     out.push_str("\n/// The lamps that flicker: the piece's column and row on the sheet, and where in it.\npub const BUZZING: [(i32, i32, i32, i32); {buzzing.len()}] = [{buzzing.join(", ")}]\n")
+    let torn = cables(l).map(|c| "({c.0}, {c.1})")
+    out.push_str("\n/// Which torn cable sparks in each piece, or -1 where none does.\npub const CABLES: [(i32, i32); {torn.len()}] = [{torn.join(", ")}]\n")
     var sounds: List<String> = []
     first = []
     for set in sets {
@@ -232,7 +236,7 @@ fn main() ! Error {
     _ = try enter()
     let l = make(SEED)
     try models()
-    try places()
+    try places(l)
     try terminals()
     try figure()
     let sets = furnish(l, SEED)

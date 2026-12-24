@@ -21,6 +21,9 @@ vec3 expose(vec3 c) {
     return to_srgb(1.0 - exp(-c * EXPOSURE));
 }
 
+// The colour of what a cable throws on what's around it.
+const vec3 SPARK = vec3(0.58, 0.77, 1.10);
+
 // What it's like in the level at the moment.
 struct Now {
     // How much of the area here is dead lamps, standing water, tiles, and a ward, and then a hotel and a cellar. At most one of
@@ -41,6 +44,8 @@ struct Now {
     float time;
     // How much of the light of the lamps that work is there, and of those that flicker.
     vec2 on;
+    // The way to a cable that sparks, as long as it's bright.
+    vec3 flash;
 };
 
 // How far on the bad lamps are, from 0 to 1.
@@ -88,6 +93,7 @@ Now now_at(vec2 area, vec2 dark, vec3 ahead, float time) {
     float left = 1.0 - smoothstep(0.14, 0.86, dark.x);
     left *= mix(1.0, 0.72 + 0.28 * hash(vec2(floor(time * 24.0), 5.0)), smoothstep(0.0, 0.2, dark.x));
     now.on = left * vec2(1.0 - 0.99 * now.area.x, flicker(time));
+    now.flash = vec3(0.0);
     return now;
 }
 

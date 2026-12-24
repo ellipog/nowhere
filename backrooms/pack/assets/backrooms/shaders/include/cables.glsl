@@ -1,0 +1,3 @@
+// Which torn cable of each piece sparks, if one does. Made by tools/build.calx.
+
+const ivec2 SPARKS[36] = ivec2[36](ivec2(17, 14), ivec2(14, 6), ivec2(17, 6), ivec2(13, 8), ivec2(-1, -1), ivec2(6, 6), ivec2(15, 9), ivec2(17, 6), ivec2(9, 10), ivec2(-1, -1), ivec2(8, 8), ivec2(6, 10), ivec2(5, 14), ivec2(12, 7), ivec2(-1, -1), ivec2(-1, -1), ivec2(12, 14), ivec2(12, 16), ivec2(12, 14), ivec2(11, 10), ivec2(11, 13), ivec2(15, 7), ivec2(5, 6), ivec2(12, 12), ivec2(16, 15), ivec2(17, 13), ivec2(9, 16), ivec2(6, 5), ivec2(-1, -1), ivec2(-1, -1), ivec2(-1, -1), ivec2(11, 12), ivec2(16, 16), ivec2(14, 11), ivec2(18, 10), ivec2(-1, -1));

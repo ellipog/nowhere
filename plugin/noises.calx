@@ -1,11 +1,11 @@
 /// What someone in the level hears: the lamps, what stands near them, and what's somewhere else in there.
 module noises
 
-import calcite.{AbiError, Location, Player, RegionCtx}
+import calcite.{AbiError, Location, Player, REGISTRY_PARTICLE_TYPE, RegionCtx, Vec3}
 import calcite.attrs.{Owner, nbt, session}
-import level.{BOTTOM, BUZZING, NOISY, NOISY_FIRST}
+import level.{BOTTOM, BUZZING, CABLES, NOISY, NOISY_FIRST}
 import pack.{hush}
-import pieces.{ACROSS, CELLAR, DEAD_LAMPS, DOWN, HOTEL, SIDE, TILES, WARD, WATER, kind_at, piece_at, set_at}
+import pieces.{ACROSS, CELLAR, DEAD_LAMPS, DOWN, HOTEL, SIDE, SPARKS_EVERY, TILES, WARD, WATER, hole_at, kind_at, piece_at, set_at, sparks_at}
 import sounds.{BEAT, chance, play, play_named}
 import steps.{Steps}
 import std.math.{PI, cos, sin}
@@ -23,6 +23,8 @@ const COOLER: i32 = 5
 const TALL_CLOCK: i32 = 6
 const BOILER: i32 = 7
 const ROOM_DOOR: i32 = 8
+const WINDOW: i32 = 9
+const RADIATOR: i32 = 10
 const LAMP: i32 = 100
 
 /// Which way each side faces, from north around by the east.
@@ -135,7 +137,7 @@ fn sources(at: Location, reach: f64) -> List<Source> {
             let (kind, lx, ly, lz, faces) = NOISY[k]
             let (dx, dz) = AHEAD[faces]
             // a clock is in the block of wall it hangs on
-            let out_by = if i32(kind) == CLOCK or i32(kind) == ROOM_DOOR { 0.6 } else { 0.0 }
+            let out_by = if [CLOCK, ROOM_DOOR, WINDOW, RADIATOR].contains(i32(kind)) { 0.6 } else { 0.0 }
             near(mut out, at, reach, Source { kind: i32(kind), x: left + f64(lx) + 0.5 + dx * out_by, y: f64(BOTTOM + 1 + ly) + 0.5, z: top + f64(lz) + 0.5 + dz * out_by, dx: dx, dz: dz, away: 0.0 })
         }
     }
@@ -198,6 +200,7 @@ pub fn listen(ctx: RegionCtx, p: Player, at: Location, now: i64, ears: mut Ears)
     }
     let around = sources(at, 13.0)
     try machines(ctx, p, around, now, mut ears)
+    try sparks(ctx, p, at, now)
     if now / 20 != ears.second {
         ears.second = now / 20
         try clocks(ctx, p, at, around, ears.dark, ears.second)
@@ -239,10 +242,15 @@ fn machines(ctx: RegionCtx, p: Player, around: List<Source>, now: i64, ears: mut
             VENDING => ("cold", 9.0, 0.8, 200),
             COMPUTER => ("fan", 5.0, 0.5, 200),
             BOILER => ("fire", 11.0, 1.0, 200),
+            WINDOW => ("wind", 4.5, 0.7, 200),
             _ => continue,
         }
         // the machines are on the same wires as the lamps, and the computers aren't
-        if s.away > reach or (ears.dark and s.kind != COMPUTER and s.kind != BOILER) {
+        if s.away > reach or (ears.dark and s.kind != COMPUTER and s.kind != BOILER and s.kind != WINDOW) {
+            continue
+        }
+        // one is enough of those next to each other
+        if s.kind == WINDOW and ears.running.any(|r| (r.x - floor(s.x)).abs() + (r.z - floor(s.z)).abs() < 4) {
             continue
         }
         let (x, z) = (floor(s.x), floor(s.z))
@@ -251,6 +259,44 @@ fn machines(ctx: RegionCtx, p: Player, around: List<Source>, now: i64, ears: mut
         }
         ears.running.push(Running { x: x, z: z, until: now + ticks })
         try play(ctx, p, name, s.x, s.y, s.z, loud, 1.0)
+    }
+}
+
+/// The torn cables near someone spark, as sparks.glsl shows it.
+fn sparks(ctx: RegionCtx, p: Player, at: Location, now: i64) ! AbiError {
+    let tick = now % 24000
+    if tick % SPARKS_EVERY >= i64(BEAT) {
+        return
+    }
+    for i in 0..9 {
+        let (tx, tz) = (floor(at.x).floor_div(SIDE) + i % 3 - 1, floor(at.z).floor_div(SIDE) + i / 3 - 1)
+        let piece = piece_at(tx, tz)
+        let (cx, cz) = CABLES[usize.wrap(piece.1 * ACROSS + piece.0)]
+        let (x, z) = (tx * SIDE + cx, tz * SIDE + cz)
+        let (dx, dz) = (f64(x) + 0.35 - at.x, f64(z) + 0.5 - at.z)
+        if cx < 0 or dx * dx + dz * dz > 20.0 * 20.0 or not hole_at(x, z) or not sparks_at(x, z, tick) {
+            continue
+        }
+        let end = Vec3 { x: f64(x) + 0.35, y: 66.15, z: f64(z) + 0.5 }
+        try play(ctx, p, "spark", end.x, end.y, end.z, 1.0, 0.92 + 0.16 * try chance(ctx))
+        let some_ = Vec3 { x: 0.06, y: 0.12, z: 0.06 }
+        try ctx.player_particles(p, try ctx.id_resolve(REGISTRY_PARTICLE_TYPE, String("minecraft:electric_spark")), end, some_, 14, 0.45)
+        try ctx.player_particles(p, try ctx.id_resolve(REGISTRY_PARTICLE_TYPE, String("minecraft:lava")), end, some_, 2, 0.0)
+    }
+}
+
+/// Somebody knocks on the other side of a window, if there's one near that nobody looks at.
+pub fn at_the_window(at: Location, now: i64, wait: i64, ears: mut Ears) {
+    var least = 14.0
+    var found: Source? = none
+    for s in sources(at, least) {
+        if s.kind == WINDOW and s.away > 1.8 and s.away < least and looks_at(at, s.x, s.y, s.z) < 0.6 and (at.x - s.x) * s.dx + (at.z - s.z) * s.dz > 0.0 {
+            least = s.away
+            found = some(s)
+        }
+    }
+    if let s = found {
+        ears.after("knocking", s.x, s.y + 0.4, s.z, 1.0, now + wait)
     }
 }
 
@@ -341,7 +387,7 @@ pub fn ring_near(at: Location, reach: f64, ears: mut Ears) -> bool {
 fn something(ctx: RegionCtx, p: Player, at: Location, ears: mut Ears) ! AbiError {
     var could: List<Source> = []
     for s in sources(at, 22.0) {
-        if s.away > 6.0 and [COMPUTER, PHONE, COPIER, COOLER].contains(s.kind) {
+        if s.kind == RADIATOR or (s.away > 6.0 and [COMPUTER, PHONE, COPIER, COOLER].contains(s.kind)) {
             could.push(s)
         }
     }
@@ -360,6 +406,7 @@ fn something(ctx: RegionCtx, p: Player, at: Location, ears: mut Ears) ! AbiError
     let name = match s.kind {
         COMPUTER => "typing",
         COPIER => "copy",
+        RADIATOR => "heat",
         _ => "glug",
     }
     try play(ctx, p, name, s.x, s.y, s.z, 1.0, 0.95 + 0.1 * try chance(ctx))

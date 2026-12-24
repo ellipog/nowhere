@@ -424,7 +424,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         } else if (p.y > TOP + 0.003) {
             // up in the dark, over the tiles
             if (in_part.y > 400.0 && in_part.x > 360.0) {
-                gleam = overhead(atlas, corner, p, eye, base, ivec2(floor(p.xz)), flat_light(atlas, corner, on, false, now), now);
+                gleam = overhead(atlas, corner, p, eye, base, ivec2(floor(p.xz)), flat_light(atlas, corner, on, false, now) + SPARK * 0.5 * length(now.flash), now);
                 look.color = vec3(0.0);
             }
             light = light * exp(-(p.y - TOP) * 7.0) * 0.5;
@@ -470,7 +470,12 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     }
     light *= corner_dark;
     vec3 torch = camera_lamp(eye, look.n, now);
-    vec3 c = look.color * (light + (torch + beam.light + shone) * mix(1.0, corner_dark, 0.5)) + gleam;
+    vec3 spark = SPARK * max(dot(look.n, now.flash), 0.0);
+    if (furniture) {
+        // the wire itself
+        gleam += SPARK * 6.0 * smoothstep(6.0, 10.0, length(now.flash));
+    }
+    vec3 c = look.color * (light + (torch + beam.light + shone + spark) * mix(1.0, corner_dark, 0.5)) + gleam;
 
     if (look.gloss > 0.0) {
         // what's in front of it, in it: most at a slant

@@ -120,6 +120,13 @@ near "$work/drum.wav" 0 1.7 "highpass=f=45,$small" -4 0.6 drum
 near "$work/click.wav" 0 0.25 "highpass=f=150" -9 0.1 click
 near "$work/tap.wav" 0 3.5 "highpass=f=160,$small" -11 0.3 tap
 
+# ---- windows, heaters and torn cables
+near "$work/glass.wav" 0 0.8 "highpass=f=70,$small" -6 0.3 glass
+near "$work/knocking.wav" 0 2.4 "highpass=f=60,lowpass=f=2100,$small" -5 0.6 knocking
+near "$work/heat.wav" 0 3.3 "highpass=f=90,$small" -13 0.6 heat
+near "$work/spark.wav" 0 1.0 "highpass=f=120,$small" -7 0.2 spark
+going "$work/wind.wav" 0 "highpass=f=110,lowpass=f=2400" -31 16000 wind
+
 # ---- the tall clock, the boiler and the pipes
 near "$work/tock1.wav" 0 0.33 "highpass=f=70,$small" -6 0.12 tock1
 near "$work/tock2.wav" 0 0.33 "highpass=f=70,$small" -6 0.12 tock2

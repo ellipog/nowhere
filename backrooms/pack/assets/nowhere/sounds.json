@@ -64,6 +64,11 @@
     "drum": { "sounds": [{ "name": "nowhere:drum", "attenuation_distance": 24 }] },
     "click": { "sounds": [{ "name": "nowhere:click", "attenuation_distance": 8 }] },
     "tap": { "sounds": [{ "name": "nowhere:tap", "attenuation_distance": 12 }] },
+    "glass": { "sounds": [{ "name": "nowhere:glass", "attenuation_distance": 14 }] },
+    "knocking": { "sounds": [{ "name": "nowhere:knocking", "attenuation_distance": 22 }] },
+    "heat": { "sounds": [{ "name": "nowhere:heat", "attenuation_distance": 14 }] },
+    "spark": { "sounds": [{ "name": "nowhere:spark", "attenuation_distance": 20 }] },
+    "wind": { "sounds": [{ "name": "nowhere:wind", "attenuation_distance": 6 }] },
     "out": { "sounds": [{ "name": "nowhere:out", "attenuation_distance": 64 }] },
     "on": { "sounds": [{ "name": "nowhere:on", "attenuation_distance": 64 }] },
     "far": {

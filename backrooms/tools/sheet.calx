@@ -2,7 +2,8 @@
 module sheet
 
 import furnish.{Furniture}
-import level.{D, FLICKER, FLOOR_Y, HEAD, HIGH, LIT, Level, NO_LAMP, OFF, W, WALL, filled}
+import level.{D, FLICKER, FLOOR_Y, HEAD, HIGH, LIT, Level, NO_LAMP, OFF, OPEN, W, WALL, filled}
+import pieces.{ACROSS, DOWN, SIDE}
 import models.{WAYS}
 import std.fs.{read_text}
 
@@ -115,4 +116,28 @@ pub fn lay(l: Level, sets: List<Furniture>) -> Sheet {
         cells.extend(with)
     }
     return Sheet { palette: palette, cells: cells }
+}
+
+/// Which of the torn cables sparks in each piece, or -1: the one that's furthest from its edges, if that's far enough for its light.
+pub fn cables(l: Level) -> List<(i32, i32)> {
+    var out: List<(i32, i32)> = []
+    for row in 0..DOWN {
+        for column in 0..ACROSS {
+            var best = (-1, -1)
+            var least = SIDE / 2 - 5
+            for z in 0..SIDE {
+                for x in 0..SIDE {
+                    let off = (x * 2 + 1 - SIDE).abs().max((z * 2 + 1 - SIDE).abs()) / 2
+                    let wx = column * SIDE + x
+                    let wz = row * SIDE + z
+                    if off < least and l.missing(wx, wz) and l.cell(wx, wz) == OPEN {
+                        least = off
+                        best = (x, z)
+                    }
+                }
+            }
+            out.push(best)
+        }
+    }
+    return out
 }
