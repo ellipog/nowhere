@@ -73,7 +73,7 @@ Look formed(sampler2D atlas, ivec2 corner, float u, float y, vec2 gx, vec2 gy, f
 }
 
 // The floor was polished once. `near` is how far the walls are, in blocks.
-Look poured(sampler2D atlas, ivec2 corner, vec2 xz, vec2 fx, vec2 fy, float near, float much, float time, float left) {
+Look poured(sampler2D atlas, ivec2 corner, vec2 xz, vec2 me, vec2 fx, vec2 fy, float near, float much, float time, float left) {
     Look look;
     float wide = max(max(length(fx), length(fy)), 0.001);
     vec3 big = stain(atlas, corner, xz / 16.0);
@@ -100,7 +100,7 @@ Look poured(sampler2D atlas, ivec2 corner, vec2 xz, vec2 fx, vec2 fy, float near
     look.color *= 1.0 - 0.45 * smoothstep(-0.25, 0.0, deep);
     if (deep > 0.0) {
         float pool = smoothstep(0.0, 0.015, deep);
-        vec2 wave = waves(xz, time) * (1.0 - smoothstep(0.02, 0.10, wide));
+        vec2 wave = waves(xz, me, time) * (1.0 - smoothstep(0.02, 0.10, wide));
         look.color = mix(look.color, look.color * vec3(0.55, 0.60, 0.55), pool);
         look.n = mix(look.n, normalize(vec3(-wave.x, 1.0, -wave.y)), pool);
         look.gloss = mix(look.gloss, 1.0, pool);

@@ -69,6 +69,15 @@ void main() {
 
     // Fifteenths of a block, and up to 7 of them below nothing, for plants that stand a little off
     vec3 place = point.xyz + (vec3(byte_of(face.x, 0), byte_of(face.x, 1), byte_of(face.x, 2)) - 7.0) / 15.0;
+    ivec3 block = ChunkPosition + ivec3(byte_of(face.x, 0), byte_of(face.x, 1), byte_of(face.x, 2)) / 15;
+    vec2 pixel = uv * vec2(TextureSize);
+    if (all(lessThan(abs(fract(pixel) - 0.125), vec2(0.02)))) {
+        // a cable from the ceiling, which sways a little
+        float hangs = max(float(GROUND + 3 - ChunkPosition.y) - place.y, 0.0);
+        float one = float(pick(block.xz, 83u) & 255u) * 0.0245;
+        float time = GameTime * 1200.0;
+        place.xz += hangs * (0.6 + 0.4 * hangs) * (0.026 * sin(time * 1.31 + one) * vec2(sin(one * 3.0), cos(one * 3.0)) + 0.012 * sin(time * vec2(2.17, 1.93) + one * 5.0));
+    }
     vec3 eye = place + vec3(ChunkPosition - CameraBlockPos) + CameraOffset;
     gl_Position = ProjMat * ModelViewMat * vec4(eye, 1.0);
 
@@ -87,9 +96,7 @@ void main() {
     level_base = ((ChunkPosition.xz + REPEAT * 200000) / REPEAT - 200000) * REPEAT;
     level_place = place + vec3(ChunkPosition - ivec3(level_base.x, GROUND, level_base.y));
     camera_place = eye;
-    level_lit = hidden_light(uv * vec2(TextureSize));
-
-    ivec3 block = ChunkPosition + ivec3(byte_of(face.x, 0), byte_of(face.x, 1), byte_of(face.x, 2)) / 15;
+    level_lit = hidden_light(pixel);
     level_area = area_at(block.xz, place.xz + vec2(ChunkPosition.xz - block.xz));
     level_sets = sets_around(block.xz);
 #ifdef OIT_ALPHA_ONLY

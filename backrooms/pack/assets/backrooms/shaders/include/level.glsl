@@ -11,6 +11,7 @@
 #include <backrooms:stuff.glsl>
 #include <backrooms:hotel.glsl>
 #include <backrooms:cellar.glsl>
+#include <backrooms:overhead.glsl>
 #include <backrooms:clocks.glsl>
 #include <backrooms:terminal.glsl>
 #include <backrooms:glow.glsl>
@@ -189,7 +190,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
             // clear water stands on some of it, with light playing on the bottom
             float deep = depth_at(atlas, corner, p.xz, 0.80 * now.area.z);
             float pool = smoothstep(0.0, 0.02, deep);
-            vec2 wave = pool > 0.0 ? waves(p.xz, now.time) * (1.0 - smoothstep(0.02, 0.10, max(length(fx), length(fy)))) : vec2(0.0);
+            vec2 wave = pool > 0.0 ? waves(p.xz, eye.xz, now.time) * (1.0 - smoothstep(0.02, 0.10, max(length(fx), length(fy)))) : vec2(0.0);
             look = glazed(atlas, corner, p.xz + wave * 0.6 * pool, max(length(fx), length(fy)), vec3(0.46, 0.54, 0.50), left, n, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0));
             // the edge of it dries and leaves a line
             look.color = mostly(look.color, vec3(0.74, 0.68, 0.50), exp(-abs(deep + 0.04) * 60.0) * 0.6);
@@ -206,12 +207,12 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         } else if (hotel) {
             look = patterned(atlas, corner, p.xz, fx, fy, away, lean, left);
         } else if (cellar) {
-            look = poured(atlas, corner, p.xz, fx, fy, away, now.cellar, now.time, left);
+            look = poured(atlas, corner, p.xz, eye.xz, fx, fy, away, now.cellar, now.time, left);
         } else {
             float wet = max(now.area.y, 0.80 * now.area.z);
             float deep = wet > 0.0 ? depth_at(atlas, corner, p.xz, wet) : -1.0;
             float pool = smoothstep(-0.004, 0.012, deep);
-            vec2 wave = pool > 0.0 ? waves(p.xz, now.time) * (1.0 - smoothstep(0.02, 0.10, max(length(fx), length(fy)))) : vec2(0.0);
+            vec2 wave = pool > 0.0 ? waves(p.xz, eye.xz, now.time) * (1.0 - smoothstep(0.02, 0.10, max(length(fx), length(fy)))) : vec2(0.0);
             // what's on the bottom of a puddle moves with the water
             vec2 at = p.xz + wave * 0.35 * pool;
             look.color = to_linear(surface(atlas, corner, vec2(2.0, 0.0), at, fx, fy, vec3(155.0, 138.0, 83.0), 0.02));
@@ -412,6 +413,10 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
             corner_dark = 1.0;
         } else if (p.y > TOP + 0.003) {
             // up in the dark, over the tiles
+            if (in_part.y > 400.0 && in_part.x > 360.0) {
+                gleam = overhead(atlas, corner, p, eye, base, ivec2(floor(p.xz)), flat_light(atlas, corner, on, false, now), now);
+                look.color = vec3(0.0);
+            }
             light = light * exp(-(p.y - TOP) * 7.0) * 0.5;
             float much = lamp_on(plan(atlas, corner, ivec2(floor(on)), 0).b & 15, lamp_of(ivec2(floor(p.xz))), now);
             light += much * vec3(2.4, 2.3, 1.9);

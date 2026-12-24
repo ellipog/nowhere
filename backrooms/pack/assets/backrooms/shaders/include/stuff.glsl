@@ -192,15 +192,21 @@ float web(vec2 xz, float time, float far) {
     return mix(1.65 * sum, 1.0, clamp(far * 14.0, 0.0, 1.0));
 }
 
-// How the surface of the water leans: slow waves, and rings where drops come down.
-vec2 waves(vec2 xz, float time) {
+// How the surface of the water leans: slow waves, rings where drops come down, and those around whoever wades through it. `me`
+// is where it is from the camera.
+vec2 waves(vec2 xz, vec2 me, float time) {
     const float ROUND = 6.2831853 / 240.0;
     vec2 a = vec2(37.0, 61.0) * ROUND;
     vec2 b = vec2(-73.0, 41.0) * ROUND;
     vec2 c = vec2(118.0, -87.0) * ROUND;
     vec2 lean = a * 0.0030 * cos(dot(xz, a) + time * 0.9) + b * 0.0022 * cos(dot(xz, b) - time * 1.1) + c * 0.0016 * cos(dot(xz, c) + time * 1.7);
     vec2 d = vec2(-191.0, -223.0) * ROUND;
-    lean += d * 0.0005 * cos(dot(xz, d) + time * 2.6);
+    lean += d * 0.0008 * cos(dot(xz, d) + time * 2.6);
+    vec2 e = vec2(313.0, -152.0) * ROUND;
+    lean += e * 0.0005 * cos(dot(xz, e) - time * 3.3);
+    // nobody stands quite still
+    float off = length(me);
+    lean += me / max(off, 0.05) * 0.050 * exp(-off * 0.9) * smoothstep(0.10, 0.35, off) * cos(off * 15.0 - time * 5.5) * (0.65 + 0.35 * sin(time * 0.8));
     vec2 q = xz / 2.0;
     vec2 cell = floor(q);
     for (int k = -1; k <= 1; k++) {
