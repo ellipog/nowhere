@@ -140,31 +140,74 @@ vec4 the_map(sampler2D atlas, ivec2 corner, Glass g, float t, Now now) {
     return vec4(vec3(c), 1.0);
 }
 
-// Somebody who stands at `at`, as far along a ray as they are. They're flat, and always face it.
-float somebody(vec3 from, vec3 r, vec2 at, float sway) {
-    vec2 d = at - from.xz;
-    float l = dot(r.xz, r.xz);
-    float s = dot(d, r.xz) / l;
-    float y = from.y + r.y * s;
-    if (s <= 0.0 || y < 0.0 || y > 1.82) {
-        return 1e6;
+// Somebody who stands at `at` and faces `ahead`: how far along a ray they are, and how light what it meets of them is. Their
+// arms and legs swing by `swing`. They either hold a camera, as whoever is here does, or have nothing in their eyes.
+vec2 somebody(vec3 from, vec3 r, vec2 at, vec2 ahead, float swing, bool films) {
+    // a pixel of somebody's skin
+    const float DOT = 0.9375 / 16.0;
+    const vec3 LOW[7] = vec3[7](vec3(-4.0, 24.0, -4.0), vec3(-4.0, 12.0, -2.0), vec3(4.0, 12.0, -2.0), vec3(-8.0, 12.0, -2.0), vec3(0.0, 0.0, -2.0), vec3(-4.0, 0.0, -2.0), vec3(3.0, 22.0, 8.0));
+    const vec3 HIGH[7] = vec3[7](vec3(4.0, 32.0, 4.0), vec3(4.0, 24.0, 2.0), vec3(8.0, 24.0, 2.0), vec3(-4.0, 24.0, 2.0), vec3(4.0, 12.0, 2.0), vec3(0.0, 12.0, 2.0), vec3(7.0, 27.0, 17.0));
+    ahead = normalize(ahead + vec2(1e-5, 0.0));
+    vec2 right = vec2(-ahead.y, ahead.x);
+    vec2 off = from.xz - at;
+    vec3 o = vec3(dot(off, right), from.y, dot(off, ahead)) / DOT;
+    vec3 w = vec3(dot(r.xz, right), r.y, dot(r.xz, ahead)) / DOT;
+    // nowhere near them
+    float s = max(-dot(o.xz, w.xz) / dot(w.xz, w.xz), 0.0);
+    if (length(o.xz + w.xz * s) > 18.0) {
+        return vec2(1e6, 0.0);
     }
-    float side = (d.x * r.z - d.y * r.x) / sqrt(l);
-    float a = abs(side + sway * 0.02 * y);
-    float half_ = 0.0;
-    if (y > 1.50) {
-        half_ = sqrt(max(0.0132 - pow((y - 1.665) * 0.78, 2.0), 0.0));
-    } else if (y > 1.44) {
-        half_ = 0.055;
-    } else if (y > 0.86) {
-        half_ = mix(0.20, 0.245, smoothstep(0.9, 1.3, y)) * sqrt(clamp((1.47 - y) / 0.10, 0.0, 1.0));
-    } else if (a > 0.015) {
-        half_ = mix(0.13, 0.185, y / 0.86);
+    vec2 found = vec2(1e6, 0.0);
+    for (int i = 0; i < (films ? 7 : 6); i++) {
+        float a = i == 2 && films ? 1.45 : i == 2 || i == 5 ? swing : i == 3 || i == 4 ? -swing : 0.0;
+        float pivot = i < 4 ? 22.0 : 12.0;
+        mat2 turn = mat2(cos(a), sin(a), -sin(a), cos(a));
+        vec3 p = o;
+        vec3 d = w;
+        p.yz = turn * (p.yz - vec2(pivot, 0.0)) + vec2(pivot, 0.0);
+        d.yz = turn * d.yz;
+        d = mix(d, vec3(1e-4), lessThan(abs(d), vec3(1e-4)));
+        float far = to_box(p, 1.0 / d, LOW[i], HIGH[i]);
+        if (far >= found.x) {
+            continue;
+        }
+        vec3 n = side_of(p, 1.0 / d, LOW[i], HIGH[i]);
+        vec3 hit = p + d * far - n * 0.01;
+        ivec3 dot_ = ivec3(floor(hit - LOW[i]));
+        // the shirt, the trousers and the shoes, the sleeves and the hands
+        float tone = i == 1 ? 0.21 : i > 5 ? 0.05 : i > 3 ? (dot_.y < 2 ? 0.22 : 0.13) : dot_.y > 7 ? 0.21 : 0.44;
+        if (i == 0) {
+            int down = 7 - dot_.y;
+            tone = down < 2 || down < 4 && abs(n.x) > 0.5 || down < 6 && n.z < -0.5 ? 0.07 : 0.46;
+            if (n.z > 0.5) {
+                int side = min(dot_.x, 7 - dot_.x);
+                if (down == 4 && side > 0 && side < 3) {
+                    tone = !films ? 3.0 : side == 1 ? 0.80 : 0.06;
+                } else if (down == 5 && side == 3) {
+                    tone = 0.36;
+                } else if (down == 6 && side > 1) {
+                    tone = 0.20;
+                }
+            }
+        }
+        tone *= 0.88 + 0.24 * hash(vec2(dot_.xy) + vec2(float(dot_.z) * 9.0, float(i) * 31.0));
+        tone *= abs(n.y) > 0.5 ? (n.y > 0.0 ? 1.15 : 0.45) : abs(n.z) > 0.5 ? 0.85 : 0.62;
+        found = vec2(far, tone);
     }
-    return a < half_ ? s : 1e6;
+    return found;
 }
 
-// What a camera under the ceiling sees. The first is over the screen, and sees who's in front of it.
+// Whether something can be at a place, and not in a wall.
+bool open_at(sampler2D atlas, ivec2 corner, ivec2 base, vec2 at) {
+    ivec2 cell = ivec2(floor(at));
+    return !is_wall(atlas, corner, cell + to_sheet(base + cell) + base);
+}
+
+float light_at(sampler2D atlas, ivec2 corner, ivec2 base, vec2 at, Now now) {
+    return flat_light(atlas, corner, at + vec2(to_sheet(base + ivec2(floor(at))) + base), false, now).g;
+}
+
+// What a camera under the ceiling sees. The first is behind whoever sits here, and the others are somewhere else.
 vec4 the_camera(sampler2D atlas, ivec2 corner, Glass g, float t, Now now) {
     vec2 q = (floor(g.q * vec2(230.0, 156.0)) + 0.5) / vec2(230.0, 156.0);
     float into = mod(t, 34.0);
@@ -173,59 +216,72 @@ vec4 the_camera(sampler2D atlas, ivec2 corner, Glass g, float t, Now now) {
     vec3 from;
     vec3 to;
     if (which == 0) {
-        vec2 out_ = abs(g.n.x) > abs(g.n.z) ? vec2(sign(g.n.x), 0.0) : vec2(0.0, sign(g.n.z));
-        vec2 at = g.p.xz;
-        for (int i = 0; i < 4; i++) {
-            ivec2 next = ivec2(floor(at + out_));
-            if (is_wall(atlas, corner, next + to_sheet(g.base + next) + g.base)) {
-                break;
-            }
-            at += out_;
-        }
-        // to one side of the room, if there's one
+        // it's always behind them, however they turn
+        vec2 off = g.you.xz - g.p.xz;
+        vec2 out_ = off / max(length(off), 0.1);
+        vec2 at = g.p.xz + out_ * min(length(off), 4.0);
+        to = vec3(at.x, 1.05, at.y);
         vec2 aside = vec2(-out_.y, out_.x);
-        ivec2 beside = ivec2(floor(at + aside));
-        if (!is_wall(atlas, corner, beside + to_sheet(g.base + beside) + g.base)) {
-            at += aside * 0.9;
+        out_ = normalize(out_ + aside * (open_at(atlas, corner, g.base, at + (out_ + aside) * 1.2) ? 0.45 : -0.45));
+        for (int i = 0; i < 6 && open_at(atlas, corner, g.base, at + out_ * 0.7); i++) {
+            at += out_ * 0.45;
         }
         from = vec3(at.x, TOP - 0.22, at.y);
-        to = vec3(g.p.x, 0.75, g.p.z);
     } else {
-        // any place that isn't a wall
-        ivec2 cell = ivec2(floor(g.p.xz));
+        // any place that isn't a wall, and the way that's the longest from there
+        vec2 at = floor(g.p.xz);
         for (int i = 0; i < 8; i++) {
             vec2 r = vec2(hash(vec2(float(i * 3 + which * 40), g.one * 71.0)), hash(vec2(float(i * 5 + which * 40) + 9.0, g.one * 37.0)));
-            cell = ivec2(floor(g.p.xz)) + ivec2(floor((r - 0.5) * 44.0));
-            if (!is_wall(atlas, corner, cell + to_sheet(g.base + cell) + g.base)) {
+            at = floor(g.p.xz) + floor((r - 0.5) * 44.0) + 0.5;
+            if (open_at(atlas, corner, g.base, at)) {
                 break;
             }
         }
-        float a = 6.2831853 * hash(vec2(g.one * 53.0, float(which))) + 0.7 * sin(t * 0.33);
-        from = vec3(vec2(cell) + 0.5, TOP - 0.22).xzy;
-        to = from + vec3(cos(a), -0.42, sin(a));
+        int most = -1;
+        vec2 way = vec2(1.0, 0.0);
+        for (int k = 0; k < 4; k++) {
+            vec2 go = k == 0 ? vec2(1.0, 0.25) : k == 1 ? vec2(-0.25, 1.0) : k == 2 ? vec2(-1.0, -0.25) : vec2(0.25, -1.0);
+            int far = 0;
+            while (far < 9 && open_at(atlas, corner, g.base, at + go * float(far + 1))) {
+                far++;
+            }
+            if (far > most) {
+                most = far;
+                way = go;
+            }
+        }
+        from = vec3(at.x, TOP - 0.22, at.y);
+        float a = 0.22 * sin(t * 0.33);
+        way = normalize(way);
+        to = from + vec3(way.x * cos(a) - way.y * sin(a), -0.38, way.x * sin(a) + way.y * cos(a));
     }
-    vec3 ahead = normalize(to - from);
+    vec3 ahead = normalize(to - from + vec3(1e-3, 0.0, 0.0));
     vec3 right = normalize(vec3(-ahead.z, 0.0, ahead.x));
     vec3 up = cross(right, ahead);
     vec2 s = (q - 0.5) * vec2(1.48, -1.0);
-    s *= 1.0 + 0.45 * dot(s, s);
-    vec3 r = normalize(ahead + 1.5 * (s.x * right + s.y * up));
+    s *= 1.0 + 0.35 * dot(s, s);
+    vec3 r = normalize(ahead + (which == 0 ? 1.15 : 1.35) * (s.x * right + s.y * up));
     vec4 there = traced(atlas, corner, from, g.base, from - g.you, r, 0.05, now);
     float c = dot(there.rgb, vec3(0.30, 0.59, 0.11)) * 1.9;
-    float near = somebody(from, r, g.you.xz, sin(t * 0.8));
-    if (near < there.w) {
-        c = 0.030 + 0.10 * c;
+    vec2 you = somebody(from, r, g.you.xz, now.ahead.xz, 0.07 * sin(t * 1.3), true);
+    if (you.x < there.w) {
+        there.w = you.x;
+        c = you.y * 2.2 * light_at(atlas, corner, g.base, g.you.xz, now);
+    } else if (abs(from.y + r.y * there.w) < 0.02) {
+        // they have a shadow too
+        c *= mix(0.35, 1.0, smoothstep(0.12, 0.60, length(from.xz + r.xz * there.w - g.you.xz)));
     }
-    // now and then somebody else is there for a moment
-    if (which != 0 && hash(vec2(floor(t * 2.0), g.one * 19.0)) < 0.10) {
-        vec3 far = from + vec3(ahead.x, 0.0, ahead.z) * 4.2;
-        if (somebody(from, r, far.xz, 0.0) < there.w) {
-            c = 0.012;
+    // now and then somebody else is there for a moment, and looks up
+    if (which != 0 && hash(vec2(floor(t * 1.3), g.one * 19.0)) < 0.16) {
+        vec2 at = from.xz + normalize(ahead.xz) * 3.4;
+        vec2 other = somebody(from, r, at, from.xz - at, 0.0, false);
+        if (other.x < there.w) {
+            c = other.y > 1.5 ? 4.0 : other.y * 1.3 * light_at(atlas, corner, g.base, at, now);
         }
     }
-    c = c / (0.35 + c);
+    c = c * c / (0.28 + c);
     float frame = floor(t * 25.0);
-    c += (hash(floor(q * vec2(230.0, 156.0)) + frame * vec2(3.1, 7.7)) - 0.5) * (0.10 + 0.25 * now.dark);
+    c += (hash(floor(q * vec2(230.0, 156.0)) + frame * vec2(3.1, 7.7)) - 0.5) * (0.06 + 0.25 * now.dark);
     // it rolls as it changes to the next
     c = mix(hash(floor(q * vec2(60.0, 156.0)) + frame), c, smoothstep(0.05, 0.30, since));
     c *= 1.0 - 0.8 * dot(g.q - 0.5, g.q - 0.5);
@@ -309,6 +365,13 @@ vec4 the_heart(Glass g, float t) {
 }
 
 // A hall in lines that goes on and on. Somebody stands in it, and it goes on towards them.
+// A part of somebody as four lines, with nothing to see through it.
+float part_of(float c, vec2 at, vec2 low, vec2 high, float soft) {
+    vec2 d = max(low - at, at - high);
+    float off = max(d.x, d.y);
+    return mix(c * clamp(off / soft + 0.5, 0.0, 1.0), 1.2, line(abs(off), 0.28, soft));
+}
+
 vec4 the_hall(Glass g, float t) {
     vec2 s = (g.q - 0.5) * vec2(1.48, 1.0);
     s += 0.02 * vec2(sin(t * 1.9), abs(cos(t * 1.9)));
@@ -335,44 +398,140 @@ vec4 the_hall(Glass g, float t) {
     c *= clamp(1.3 - far * 0.06, 0.0, 1.0);
     // from far off they're a dot
     float size = 0.42 / (0.7 + 13.0 * left);
-    vec2 h = vec2(s.x, 0.42 * size / 0.42 - s.y) / size;
-    float body = somebody(vec3(0.0, h.y * 0.9, 0.0), vec3(0.0, 0.0, 1.0), vec2(h.x * 0.9, 1.0), sin(t));
-    if (body < 2.0) {
-        c = 0.0;
-    } else if (somebody(vec3(0.0, h.y * 0.9, 0.0), vec3(0.0, 0.0, 1.0), vec2(abs(h.x) * 0.9 - 0.03, 1.0), sin(t)) < 2.0) {
-        c = 1.2;
-    }
+    vec2 h = vec2(s.x, size - s.y) / size * 16.0;
+    // they run, and that from behind is one leg at a time
+    float step_ = sin(t * 8.0);
+    h.y -= 1.2 * abs(step_);
+    float each_ = soft / size * 16.0;
+    c = part_of(c, h, vec2(-4.0, max(3.5 * step_, 0.0)), vec2(0.0, 12.0), each_);
+    c = part_of(c, h, vec2(0.0, max(-3.5 * step_, 0.0)), vec2(4.0, 12.0), each_);
+    c = part_of(c, h, vec2(-8.0, 12.0 + max(-4.0 * step_, 0.0)), vec2(-4.0, 24.0), each_);
+    c = part_of(c, h, vec2(4.0, 12.0 + max(4.0 * step_, 0.0)), vec2(8.0, 24.0), each_);
+    c = part_of(c, h, vec2(-4.0, 12.0), vec2(4.0, 24.0), each_);
+    c = part_of(c, h, vec2(-4.0, 24.0), vec2(4.0, 32.0), each_);
     return vec4(vec3(c), 1.0);
 }
 
-// It looks at you.
-vec4 the_eye(Glass g, float t) {
-    vec2 s = (g.q - 0.5) * vec2(1.48, 1.0) * 2.0;
-    vec3 way = normalize(g.you - g.p);
-    vec3 right = normalize(vec3(g.n.z, 0.0, -g.n.x));
-    vec2 look = vec2(dot(way, right), -way.y - 0.1);
-    // it's quick, and can't quite keep still
-    look += 0.03 * (vec2(hash(vec2(floor(t * 1.7), 1.0)), hash(vec2(floor(t * 1.7), 2.0))) - 0.5);
-    float soft = g.wide * 3.4;
-    float shut = 1.0 - smoothstep(0.0, 0.10, abs(fract(t * 0.13 + 0.05 * sin(t * 0.05)) - 0.5) - 0.012);
-    float open = 0.62 * (1.0 - 0.97 * shut);
-    float lid = open * (1.0 - pow(abs(s.x) / 1.18, 2.0));
-    float in_ = clamp((lid - abs(s.y + 0.02)) / soft + 0.5, 0.0, 1.0) * step(abs(s.x), 1.18);
-    vec2 d = s - look * vec2(0.62, 0.34);
-    float r = length(d);
-    float a = atan(d.y, d.x);
-    float streaks = 0.55 + 0.45 * sin(a * 24.0 + 3.0 * sin(a * 7.0)) * sin(a * 11.0 + r * 9.0);
-    float iris = mix(0.34 + 0.35 * streaks, 0.10, smoothstep(0.30, 0.43, r));
-    float white = 0.85 - 0.35 * dot(s, s) * 0.6;
-    // veins
-    white *= 1.0 - 0.35 * smoothstep(0.035, 0.0, abs(sin(s.y * 9.0 + 2.0 * sin(s.x * 5.0)) * 0.12)) * smoothstep(0.55, 1.1, abs(s.x));
-    float pupil = 0.17 + 0.03 * sin(t * 0.6) + 0.06 * smoothstep(4.0, 1.0, length(g.you - g.p));
-    float c = mix(white, iris, clamp((0.43 - r) / soft + 0.5, 0.0, 1.0));
-    c = mix(c, 0.0, clamp((pupil - r) / soft + 0.5, 0.0, 1.0));
-    c += 0.8 * disc(d - vec2(-0.12, -0.14), 0.05, soft);
-    c *= 0.65 + 0.35 * smoothstep(0.0, 0.25, lid - abs(s.y));
-    float rim = line(abs(s.y + 0.02) - max(lid, 0.0), 0.012, soft) * step(abs(s.x), 1.18);
-    return vec4(vec3(max(c * in_, 0.7 * rim)), 1.0);
+// How it was outside.
+const float SEA = 5.0;
+
+// How high the ground is in a block, and how high the leaves there begin and end, if a tree has any there.
+vec3 ground(sampler2D atlas, ivec2 corner, vec2 cell) {
+    float h = floor(max((stain(atlas, corner, cell / 230.0).r - 0.30) * 26.0, 0.0) + 5.0 * stain(atlas, corner, cell / 71.0).g);
+    vec2 wood = floor(cell / 7.0);
+    vec2 tree = wood * 7.0 + 2.0 + floor(vec2(hash(wood), hash(wood + 50.0)) * 4.0);
+    vec2 d = abs(cell - tree);
+    float far = max(d.x, d.y);
+    vec3 all = vec3(h, 0.0, 0.0);
+    if (far < 2.5 && hash(wood + 90.0) < 0.6) {
+        float root = floor(max((stain(atlas, corner, tree / 230.0).r - 0.30) * 26.0, 0.0) + 5.0 * stain(atlas, corner, tree / 71.0).g);
+        if (root > SEA && root < 13.0) {
+            if (far < 0.5) {
+                all.yz = vec2(root, root + 6.0);
+            } else if (d.x + d.y < 3.5) {
+                all.yz = root + vec2(3.0, far > 1.5 ? 5.0 : 6.0);
+            }
+        }
+    }
+    return all;
+}
+
+vec4 the_land(sampler2D atlas, ivec2 corner, Glass g, float t) {
+    const vec2 DOTS = vec2(176.0, 120.0);
+    vec2 dot_ = floor(g.q * DOTS);
+    vec2 s = ((dot_ + 0.5) / DOTS - 0.5) * vec2(1.48, -1.0);
+    float turn = 0.5 * sin(t * 0.105);
+    vec2 at = vec2(t * 3.2, floor(g.one * 90.0) * 40.0 + 10.0 * sin(t * 0.105));
+    vec3 ahead = normalize(vec3(cos(turn), -0.24, sin(turn)));
+    vec3 right = normalize(vec3(-ahead.z, 0.0, ahead.x));
+    vec3 r = normalize(ahead + 1.15 * (s.x * right + s.y * cross(right, ahead)));
+    float under = 0.0;
+    for (int i = 0; i < 5; i++) {
+        under += max(ground(atlas, corner, at + ahead.xz * float(i * 5 - 4)).x, SEA) / 5.0;
+    }
+    vec3 from = vec3(at.x, under + 8.5, at.y);
+
+    // a day takes a minute
+    float sun = sin(t * 0.10472 + 0.6);
+    float day = smoothstep(-0.25, 0.30, sun);
+    float dusk = smoothstep(0.45, 0.0, abs(sun - 0.02));
+    vec3 sky = mix(mix(vec3(0.50, 0.72, 1.10), vec3(0.14, 0.32, 0.95), smoothstep(0.0, 0.5, r.y)), vec3(1.10, 0.42, 0.12), dusk * smoothstep(0.35, -0.05, r.y));
+    sky = mix(vec3(0.010, 0.014, 0.040), sky, day);
+    vec3 color = sky;
+    if (r.y > 0.0) {
+        vec2 to_sun = vec2(dot(r, normalize(vec3(-sin(turn * 0.4), 0.0, 1.0))), r.y - sun * 0.55 - 0.02);
+        if (max(abs(to_sun.x + 0.12), abs(to_sun.y)) < 0.055 && r.x > 0.0) {
+            color = vec3(1.25, 1.15, 0.70);
+        }
+        vec2 cloud = floor((from.xz + r.xz / max(r.y, 0.02) * 30.0) / 12.0 + vec2(t * 0.02, 0.0));
+        if (r.y > 0.05 && stain(atlas, corner, cloud.yx / vec2(90.0, 160.0)).g > 0.56) {
+            color = mix(color, vec3(1.1) * (0.05 + 0.95 * day), 0.7 * smoothstep(0.05, 0.15, r.y));
+        }
+        color += step(0.994, hash(dot_ + 3.0)) * (1.0 - day) * 0.8;
+    }
+
+    r = mix(r, vec3(1e-4), lessThan(abs(r), vec3(1e-4)));
+    vec2 cell = floor(from.xz);
+    vec2 go = sign(r.xz);
+    vec2 each = abs(1.0 / r.xz);
+    vec2 next = (cell + max(go, 0.0) - from.xz) / r.xz;
+    float near = 0.0;
+    vec3 n = vec3(0.0, 1.0, 0.0);
+    for (int i = 0; i < 72; i++) {
+        float end = min(next.x, next.y);
+        float y = from.y + r.y * near;
+        float after = from.y + r.y * end;
+        vec3 here = ground(atlas, corner, cell);
+        float top = max(here.x, SEA);
+        float hit = -1.0;
+        bool leaf = false;
+        if (here.z > 0.0 && min(y, after) < here.z && max(y, after) > here.y) {
+            leaf = true;
+            hit = y >= here.z ? (here.z - from.y) / r.y : y <= here.y ? (here.y - from.y) / r.y : near;
+            n = y >= here.z || y <= here.y ? vec3(0.0, 1.0, 0.0) : n;
+        } else if (min(y, after) < top) {
+            hit = y < top ? near : (top - from.y) / r.y;
+            n = y < top ? n : vec3(0.0, 1.0, 0.0);
+        }
+        if (hit >= 0.0) {
+            vec3 p = from + r * hit;
+            vec3 paint;
+            bool flat_ = n.y > 0.5;
+            if (leaf) {
+                paint = here.y == here.x && p.y < here.z - 3.0 ? vec3(0.16, 0.10, 0.045) : vec3(0.05, 0.22, 0.03);
+            } else if (here.x < SEA) {
+                paint = vec3(0.05, 0.14, 0.50) + 0.10 * step(0.86, fract(p.x * 0.5 + sin(floor(p.z * 2.0)) * 3.0 + t * 0.25)) * day;
+            } else {
+                float down = here.x - p.y;
+                paint = here.x < SEA + 1.0 ? vec3(0.62, 0.55, 0.32) : here.x > 14.0 && down < 1.0 ? vec3(0.85, 0.90, 0.95) : flat_ || down < 0.25 ? vec3(0.17, 0.42, 0.07) : down < 3.0 ? vec3(0.27, 0.16, 0.08) : vec3(0.25);
+            }
+            // four dots to a side
+            vec3 grain = floor(p * 4.0 + n * 0.02);
+            paint *= 0.80 + 0.40 * hash(grain.xz + grain.y * 7.0);
+            paint *= flat_ ? 1.0 : abs(n.x) > 0.5 ? 0.62 : 0.80;
+            vec3 light = mix(vec3(0.07, 0.09, 0.18), mix(vec3(1.35, 1.30, 1.15), vec3(1.2, 0.62, 0.34), dusk), day);
+            color = mix(paint * light, sky, smoothstep(26.0, 60.0, hit));
+            break;
+        }
+        if (end > 62.0 || r.y > 0.0 && after > 26.0) {
+            break;
+        }
+        near = end;
+        if (next.x < next.y) {
+            cell.x += go.x;
+            next.x += each.x;
+            n = vec3(-go.x, 0.0, 0.0);
+        } else {
+            cell.y += go.y;
+            next.y += each.y;
+            n = vec3(0.0, 0.0, -go.y);
+        }
+    }
+    // it only has so many colours, and mixes the others from dots
+    vec3 shown = to_srgb(min(color, 1.2)) * 7.0;
+    ivec2 b = ivec2(dot_) & 3;
+    float order = float(((b.x ^ b.y) & 1) * 8 + (b.y & 1) * 4 + ((b.x ^ b.y) >> 1) * 2 + (b.y >> 1)) / 16.0 + 0.03;
+    return vec4(to_linear(floor(shown + order) / 7.0) * 1.05, 1.0);
 }
 
 vec4 the_stars(Glass g, float t) {
@@ -473,7 +632,7 @@ vec3 screen(sampler2D atlas, ivec2 corner, Glass g, Now now) {
     else if (behind == SHOWS_PONG) picture = the_game(g, t);
     else if (behind == SHOWS_HEART) picture = the_heart(g, t);
     else if (behind == SHOWS_HALL) picture = the_hall(g, t);
-    else if (behind == SHOWS_EYE) picture = the_eye(g, t);
+    else if (behind == SHOWS_LAND) picture = the_land(atlas, corner, g, t);
     else if (behind == SHOWS_STARS) picture = the_stars(g, t);
 
     float much = letter.r == 32 ? 0.0 : dots(atlas, corner, letter.r, (place - vec2(cell)) * vec2(6.0, 10.0), g.wide / 0.94 * 240.0);

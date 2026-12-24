@@ -16,7 +16,7 @@ import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
 import patches.{TALL, WIDE, patches}
 import pieces.{ACROSS, DOWN, SIDE}
-import programs.{AMBER, CAMERA, COLOR, DEFRAG, EYE, GREEN, HALL, HEART, LOGO, MAP, PAPER, PONG, Program, STARS, WHITE, programs}
+import programs.{AMBER, CAMERA, COLOR, DEFRAG, LAND, GREEN, HALL, HEART, LOGO, MAP, PAPER, PONG, Program, STARS, WHITE, programs}
 import sheet.{LAYERS, WITH_CHAIR, WITH_HOLE, lay}
 
 const ROOT: str = "."
@@ -69,7 +69,7 @@ fn terminals() ! Error {
     for (name, n) in [("GREEN", GREEN), ("AMBER", AMBER), ("WHITE", WHITE), ("COLOR", COLOR), ("PAPER", PAPER)] {
         out.push_str("const int LOOK_{name} = {n};\n")
     }
-    for (name, n) in [("MAP", MAP), ("CAMERA", CAMERA), ("DEFRAG", DEFRAG), ("PONG", PONG), ("HEART", HEART), ("HALL", HALL), ("EYE", EYE), ("STARS", STARS), ("LOGO", LOGO)] {
+    for (name, n) in [("MAP", MAP), ("CAMERA", CAMERA), ("DEFRAG", DEFRAG), ("PONG", PONG), ("HEART", HEART), ("HALL", HALL), ("LAND", LAND), ("STARS", STARS), ("LOGO", LOGO)] {
         out.push_str("const int SHOWS_{name} = {n};\n")
     }
     out.push_str("\n// Each one's first row, the first of when it shows what, how many tenths of a second it takes, and how it looks.\n")

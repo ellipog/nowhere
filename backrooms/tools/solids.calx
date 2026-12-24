@@ -6,7 +6,7 @@ module solids
 
 import faces.{Side, V, applied, has, shown, sides_of, split}
 import furnish.{Furniture}
-import level.{D, Level, W, filled}
+import level.{D, Level, W, WALL, filled}
 import sheet.{LAYERS, WITH_CHAIR, WITH_HOLE, lay}
 
 /// Cubes across, up and deep, and where the first of them is.
@@ -294,6 +294,10 @@ pub fn things<P: Fn(f64, f64) -> [f64; 3]>(l: Level, sets: List<Furniture>, pain
                         var sides: List<Side> = []
                         for choices in all {
                             sides.extend(try sides_of(choices[0]))
+                        }
+                        if l.cell(x, z) == WALL {
+                            // the wall it's on comes with it
+                            sides = sides.filter(|s| s.at.any(|p| p.0.min(p.2) < -0.001 or p.0.max(p.2) > 1.001))
                         }
                         let front = match has(props, "facing") {
                             "north" => (0, -1),

@@ -28,7 +28,7 @@ pub const DEFRAG: i32 = 3
 pub const PONG: i32 = 4
 pub const HEART: i32 = 5
 pub const HALL: i32 = 6
-pub const EYE: i32 = 7
+pub const LAND: i32 = 7
 pub const STARS: i32 = 8
 pub const LOGO: i32 = 9
 
@@ -904,9 +904,21 @@ fn hall() -> Program {
     return p
 }
 
-fn eye() -> Program {
-    var p = program("eye", WHITE, EYE, 4)
-    p.page([String("")], 60.0)
+fn outside() -> Program {
+    var p = program("outside", COLOR, LAND, 5)
+    let below = |line: str| {
+        var rows: List<String> = []
+        for _ in 0..15 {
+            rows.push(String(""))
+        }
+        rows.push(String(line))
+        rows
+    }
+    p.page([String("")], 20.0)
+    p.page(below("       DO YOU REMEMBER OUTSIDE?"), 6.0)
+    p.page([String("")], 24.0)
+    p.page(below("               GO BACK"), 5.0)
+    p.page([String("")], 5.0)
     return p
 }
 
@@ -926,5 +938,5 @@ fn logo() -> Program {
 }
 
 pub fn programs() -> List<Program> {
-    return [listing(), doors(), count_(), adventure(), letter(), start(), lamps(), login(), dump(), chat(), table(), halted(), busy(), post(), dial(), map(), camera(), defrag(), pong(), hall(), eye(), stars(), logo(), heart(), beds()]
+    return [listing(), doors(), count_(), adventure(), letter(), start(), lamps(), login(), dump(), chat(), table(), halted(), busy(), post(), dial(), map(), camera(), defrag(), pong(), hall(), outside(), stars(), logo(), heart(), beds()]
 }

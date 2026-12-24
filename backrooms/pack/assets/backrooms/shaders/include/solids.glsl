@@ -112,7 +112,7 @@ float shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 ce
                 thing = thing_at(atlas, corner, base + there + to_sheet(base + there), set_of(sets, base + there), base + there);
             }
         }
-        if (p.y > 0.9 + 0.6 * float(thing.z) && thing.z < 3) {
+        if (n.y > 0.5 && p.y > 0.62 + 0.6 * float(thing.z) && thing.z < 3) {
             continue;
         }
         for (int b = 0; b < thing.y; b++) {
