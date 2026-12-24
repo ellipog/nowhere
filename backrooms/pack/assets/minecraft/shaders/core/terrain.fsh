@@ -8,6 +8,8 @@
 #include <minecraft:fog.glsl>
 #include <minecraft:texture_sampling.glsl>
 #include <minecraft:oit.glsl>
+#include <backrooms:pieces.glsl>
+#include <backrooms:lamps.glsl>
 #include <backrooms:level.glsl>
 
 uniform sampler2D Sampler0;

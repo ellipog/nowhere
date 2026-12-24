@@ -73,6 +73,20 @@ impl Landing {
         return Landing { x: x * SIDE + in_x, z: z * SIDE + in_z, dx: dx, dz: dz }
     }
 
+    /// One of those that face a way, if any does.
+    pub fn that_way(x: i32, z: i32, which: u32, dx: i32, dz: i32) -> Landing? {
+        let (column, row) = piece_at(x, z)
+        let piece = usize.wrap(row * ACROSS + column)
+        var found: List<Landing> = []
+        for k in FIRST[piece]..FIRST[piece + 1] {
+            let (in_x, in_z, fx, fz) = LANDINGS[k]
+            if fx == dx and fz == dz {
+                found.push(Landing { x: x * SIDE + in_x, z: z * SIDE + in_z, dx: dx, dz: dz })
+            }
+        }
+        return if found.is_empty() { none } else { some(found[usize(which) % found.len()]) }
+    }
+
     pub fn y() -> i32 {
         return BOTTOM + 1
     }

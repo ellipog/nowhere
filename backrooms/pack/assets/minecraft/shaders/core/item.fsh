@@ -3,8 +3,18 @@
 
 #include <minecraft:dynamictransforms.glsl>
 #include <minecraft:oit.glsl>
+#if !defined(OIT_ALPHA_ONLY) && !defined(GLINT)
+// only what's drawn as it is needs all of that
+#define LEVEL
+#define ROOMS_ONLY
+#endif
+#include <backrooms:lamps.glsl>
 #include <backrooms:alive.glsl>
-#include <backrooms:doorway.glsl>
+#ifdef LEVEL
+#include <backrooms:pieces.glsl>
+#include <backrooms:level.glsl>
+#include <backrooms:room.glsl>
+#endif
 
 uniform sampler2D Sampler0;
 #ifdef GLINT
@@ -20,13 +30,68 @@ layout(location = 5) in vec3 normal;
 layout(location = 6) in vec2 area;
 layout(location = 7) flat in vec4 lit;
 layout(location = 8) in float plain;
+layout(location = 9) flat in vec4 deep;
+layout(location = 10) flat in vec4 wide;
+layout(location = 11) flat in vec3 origin;
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
 #endif
 
+#ifdef LEVEL
+// What's of the level itself, if it's any of that.
+bool of_level(out vec4 c) {
+    vec3 px = dFdx(eye);
+    vec3 py = dFdy(eye);
+    ivec2 corner;
+    c = vec4(0.0);
+    if (lit.w == 1.0 || lit.w == 2.0 || color.rgb == vec3(1.0) || !find_level(Sampler0, uv, corner)) {
+        return false;
+    }
+    vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);
+    float time = GameTime * 1200.0;
+    if (lit.w == 3.0) {
+        vec3 facing = normalize(cross(px, py) + 1e-12);
+        facing *= dot(facing, eye) > 0.0 ? -1.0 : 1.0;
+        c = vec4(as_a_block(Sampler0, corner, to_linear(texture(Sampler0, uv).rgb), eye, facing, plain, CameraOffset, CameraBlockPos, now_at(area, lit.xy, ahead, time)), 1.0);
+        return true;
+    }
+    bool rooms = lit.w == 4.0;
+    if (!rooms && !within(uv * vec2(textureSize(Sampler0, 0)) - vec2(corner), DOORWAY)) {
+        return false;
+    }
+    Start start = rooms ? from_here(origin, CameraOffset, CameraBlockPos) : from_there(color.rgb, origin, eye, CameraOffset, CameraBlockPos);
+    float far;
+    c = vec4(along(Sampler0, corner, start, origin, eye - origin, px, py, !rooms, lit.xy, ahead, time, far), 1.0);
+    if (rooms) {
+        if (far < 0.0) {
+            discard;
+        }
+        // a little before what's there
+        vec4 at = vec4(origin + normalize(eye - origin) * (far * 0.9998 - 0.0012), 1.0);
+        float depth = dot(deep, at) / dot(wide, at);
+        gl_FragDepth = abs(gl_FragCoord.z - 0.25) < 0.05 ? depth : depth * 0.5 + 0.5;
+    }
+    return true;
+}
+#endif
+
 void main() {
-    if (lit.w > 1.5) {
+    gl_FragDepth = gl_FragCoord.z;
+#ifdef LEVEL
+    vec4 level;
+    if (of_level(level)) {
+#ifdef OIT_ACCUMULATE
+        level = sampleColorForAccumulation(level);
+#endif
+        fragColor = level;
+        return;
+    }
+#endif
+    if (lit.w > 3.5) {
+        discard;
+    }
+    if (lit.w > 1.5 && lit.w < 2.5) {
         // what tells the camcorder that someone reads. record.fsh knows this color
 #ifdef OIT_ALPHA_ONLY
         discard;
@@ -47,25 +112,14 @@ void main() {
 #endif
         return;
     }
-#ifndef OIT_ALPHA_ONLY
-    float grain = max(length(dFdx(eye)), length(dFdy(eye)));
-    ivec2 corner;
-    // only a doorway has a color of its own
-    if (color.rgb != vec3(1.0) && lit.w < 0.5 && find_level(Sampler0, uv, corner) && within(uv * vec2(textureSize(Sampler0, 0)) - vec2(corner), DOORWAY)) {
-        vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);
-        fragColor = vec4(through_door(Sampler0, corner, color.rgb, eye, normal, CameraOffset, CameraBlockPos, grain, lit.xy, ahead, GameTime * 1200.0), 1.0);
-#ifdef OIT_ACCUMULATE
-        fragColor = sampleColorForAccumulation(fragColor);
-#endif
-        return;
-    }
-#endif
     vec4 c = texture(Sampler0, uv);
+#ifdef LEVEL
     ivec2 sheet;
     if (c.a < 1.0 && find_level(Sampler0, uv, sheet)) {
         // the see-through pixels there only tell the game how to draw furniture
         c.a = 1.0;
     }
+#endif
 #ifdef ALPHA_CUTOUT
     if (c.a < ALPHA_CUTOUT) {
         discard;

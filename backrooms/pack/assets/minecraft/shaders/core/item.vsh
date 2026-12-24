@@ -31,8 +31,19 @@ layout(location = 3) out vec2 glint_uv;
 layout(location = 4) out vec3 eye;
 layout(location = 5) out vec3 normal;
 layout(location = 6) out vec2 area;
+// How bright the lamps are, the light there, and what it is: something in the level, 1 for what's on the screen, 2 for a sheet that someone
+// reads, 3 for a thing that's of the level itself, and 4 for the rooms
 layout(location = 7) flat out vec4 lit;
 layout(location = 8) out float plain;
+// What makes a depth of a place, for the rooms
+layout(location = 9) flat out vec4 deep;
+layout(location = 10) flat out vec4 wide;
+// Where what one sees is seen from, which sways as one walks. Places are counted from where it would be without that.
+layout(location = 11) flat out vec3 origin;
+
+bool is_color(float r) {
+    return all(lessThan(abs(Color.rgb * 255.0 - vec3(r, r + 1.0, r + 2.0)), vec3(0.4)));
+}
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
@@ -40,7 +51,9 @@ void main() {
         // out of sight
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     }
-    bool sign_ = all(lessThan(abs(Color.rgb * 255.0 - vec3(1.0, 2.0, 3.0)), vec3(0.4)));
+    bool sign_ = is_color(1.0);
+    bool rooms = is_color(7.0);
+    bool thing = is_color(253.0);
     if (sign_) {
         // someone holds a sheet of paper, which the camcorder has to know: a few pixels in a corner, right before the camera
         vec4 close = ProjMat * vec4(0.0, 0.0, -0.06, 1.0);
@@ -67,4 +80,27 @@ void main() {
     vec2 place = Position.xz - CameraOffset.xz;
     area = area_at(CameraBlockPos.xz + ivec2(floor(place)), fract(place));
     plain = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, vec4(1.0)).r;
+    deep = vec4(0.0);
+    wide = vec4(0.0);
+    mat4 all_ = ProjMat * ModelViewMat;
+    mat4 back = inverse(all_);
+    vec4 center = back * vec4(0.0, 0.0, 1.0, 0.0);
+    origin = abs(center.w) > 1e-9 ? center.xyz / center.w : vec3(0.0);
+#ifndef OIT_ALPHA_ONLY
+    if (thing) {
+        lit.w = 3.0;
+        // the floor is dark right by the wall
+        plain = 0.8;
+    }
+#endif
+    if (rooms) {
+        // all of the screen, wherever the item is
+        int c = gl_VertexIndex & 3;
+        gl_Position = vec4(c > 1 ? 1.0 : -1.0, c == 0 || c == 3 ? 1.0 : -1.0, 0.25, 1.0);
+        vec4 there = back * gl_Position;
+        eye = there.xyz / there.w;
+        deep = vec4(all_[0][2], all_[1][2], all_[2][2], all_[3][2]);
+        wide = vec4(all_[0][3], all_[1][3], all_[2][3], all_[3][3]);
+        lit.w = 4.0;
+    }
 }

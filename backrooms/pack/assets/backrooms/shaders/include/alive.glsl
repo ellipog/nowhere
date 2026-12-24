@@ -2,7 +2,6 @@
 // in the inventory, is as bright as can be, and drawn as the game would.
 
 #include <minecraft:globals.glsl>
-#include <backrooms:lamps.glsl>
 
 // `color` is what it's made of, `eye` where it is from the camera, and `n` where it faces. `level` is the game's level of light
 // there, from 0 to 1, which stands for the light that was worked out for the level, see tools/sheet.calx.

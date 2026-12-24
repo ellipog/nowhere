@@ -87,7 +87,8 @@ fn doors_lead_to_a_clear_place_the_shader_can_find() {
     var open = 0
     for z in -120..120 {
         for x in -120..120 {
-            let to = leads(x, z) else continue
+            let faces = (x + 2 * z).floor_mod(4)
+            let to = leads(x, z, faces) else continue
             open += 1
             assert(is_wall(to.x, to.z), "the door at {x} {z} comes out of no wall")
             for i in 1..6 {

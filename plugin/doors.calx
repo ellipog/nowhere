@@ -1,16 +1,19 @@
 /// The doors that aren't locked. One in a few opens, always the same ones, onto a place somewhere else in the level. One sees that place
-/// through it, and comes out of a wall there by walking through.
+/// through it, and is there after walking through.
 ///
-/// What's to see is drawn by doorway.glsl. The doorway and the door itself are items that stand there while it's open.
+/// While it's open its two blocks are air, and its frame, the doorway and the door itself are items. doorway.glsl draws what's to see.
+/// Whoever walks in is moved by a distance, so their own game goes on with every step and turn they make. The place lies the same way as
+/// the door, and is drawn as it is from there, so there's nothing to notice.
 module doors
 
 import calcite.{AbiError, BlockBox, BlockPos, Chunk, Entity, Location, REGISTRY_ENTITY_TYPE, RegionCtx, SOUND_CATEGORY_AMBIENT, Task, Uuid, Vec3, World}
 import calcite.attrs.{Owner, nbt, save, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
+import cover.{cover}
 import noises.{AHEAD, floor}
 import pieces.{SIDE}
 import place.{WORLD}
-import plan.{leads}
+import plan.{door_at, facing, leads}
 import slips.{Landing}
 import std.math.{PI, atan2, cos, sin}
 import std.nbt.{parse_snbt}
@@ -20,13 +23,18 @@ const STAYS: i64 = 260
 const SWING: i64 = 14
 /// Ticks it stays open for after someone walked through.
 const AFTER: i64 = 50
-/// How far it opens, in degrees.
+/// Ticks its items are there for before its blocks go, and after they're back, so there's always one or the other.
+const BOTH: i64 = 3
+/// Ticks someone's game may take to build the rooms they got to.
+const LOADS: i64 = 40
+/// How far it opens, in degrees, and how far where something is in its way.
 const WIDE: f64 = 104.0
-/// How high up its two items are.
+const LESS: f64 = 85.0
+/// How high up its items are: the frame and the doorway, and the door.
 const DOORWAY_Y: f64 = 64.5
 const LEAF_Y: f64 = 65.39
-/// Half as wide as the doorway is.
-const HALF: f64 = 0.41
+/// How far out from the middle of its block someone is taken on, a little before the wall's face for the time that takes.
+const TAKEN: f64 = 0.80
 /// Ticks without anything looking after a door that's open, until it gets something new for that.
 const LOST: i64 = 8
 
@@ -39,9 +47,10 @@ pub struct Door {
     pub faces: i32 = 0
     pub since: i64 = 0
     pub until: i64 = 0
-    /// Whether it swung open, and shut again.
+    /// Whether it swung open, and shut again, and its blocks are back.
     pub open: bool = false
     pub shut: bool = false
+    pub back: bool = false
 }
 
 /// It's saved, so one that was open as the server went down is shut after that.
@@ -102,15 +111,15 @@ pub fn try_door(ctx: RegionCtx, world: World, x: i32, z: i32, state: String, now
         try push_shut(ctx, world, x, z, now)
         return true
     }
-    let to = leads(x, z) else return false
     let d = Door { x: x, z: z, faces: facing(state), since: now, until: now + STAYS }
+    let to = leads(x, z, d.faces) else return false
     // the level there can come along meanwhile
     try ctx.terrain_request(world, to.x, to.z)
     try wipe(ctx, world, d)
-    try block(ctx, world, d, "door_open")
     let yaw = yaw_of(d.out()) + 180.0
     let (cx, cz) = d.at(0.0, 0.0)
     let bright = try light_before(ctx, world, d)
+    try show(ctx, world, "door_frame", cx, DOORWAY_Y, cz, yaw, "", bright)
     try show(ctx, world, "doorway", cx, DOORWAY_Y, cz, yaw, "\"minecraft:custom_model_data\":\{colors:[{color_of(d, to)}]\},", 0)
     // its hinges are on the left. door_leaf in backrooms/tools/things.calx has them in the middle
     let (hx, hz) = d.at(-0.409, 0.494)
@@ -120,16 +129,6 @@ pub fn try_door(ctx: RegionCtx, world: World, x: i32, z: i32, state: String, now
     try doors.put(ctx, chunk)
     try go_on(ctx, chunk, d, now)
     return true
-}
-
-/// Which way the state of a door has it face.
-fn facing(state: String) -> i32 {
-    for (i, way) in ["north", "east", "south", "west"].enumerate() {
-        if state.contains("facing={way}") {
-            return i32.wrap(u32.wrap(i))
-        }
-    }
-    return 0
 }
 
 /// Shuts one before its time.
@@ -192,10 +191,38 @@ fn wipe(ctx: RegionCtx, world: World, d: Door) ! AbiError {
     }
 }
 
-fn block(ctx: RegionCtx, world: World, d: Door, name: str) ! AbiError {
-    let state = "nowhere:{name}[facing={["north", "east", "south", "west"][usize.wrap(d.faces)]}]"
-    // seen by clients, with no neighbour updated
-    try ctx.block_set(world, BlockPos { x: d.x, y: 64, z: d.z }, try ctx.block_state_resolve(state), 18)
+/// Puts its two blocks there, or takes them away.
+fn blocks(ctx: RegionCtx, world: World, d: Door, there: bool) ! AbiError {
+    let way = ["north", "east", "south", "west"][usize.wrap(d.faces)]
+    for (y, name) in [(64, "door"), (65, "door_top")] {
+        let state = if there { "nowhere:{name}[facing={way}]" } else { String("minecraft:air") }
+        // seen by clients, with no neighbour updated
+        try ctx.block_set(world, BlockPos { x: d.x, y: y, z: d.z }, try ctx.block_state_resolve(state), 18)
+    }
+}
+
+/// How far it can open: something may stand beside it, such as the next wall.
+fn width(ctx: RegionCtx, world: World, d: Door) -> f64 ! AbiError {
+    let (x, z) = d.at(-1.0, 1.0)
+    for y in 64..66 {
+        let state = try ctx.block_state_name(try ctx.block_get(world, BlockPos { x: floor(x), y: y, z: floor(z) }))
+        if state.starts_with("nowhere:") {
+            return LESS
+        }
+    }
+    return WIDE
+}
+
+/// Everyone who's in the doorway or right before it, with how far out from the middle of its block they are.
+fn inside(ctx: RegionCtx, world: World, d: Door, far: f64) -> List<(Uuid, f64)> ! AbiError {
+    var out: List<(Uuid, f64)> = []
+    for e in try ctx.entities_in_box(world, d.box(1)) {
+        let (right, out_) = d.within(e.x, e.z)
+        if e.flags & 128 != 0 and right.abs() < 0.5 and out_ < far and out_ > -0.9 and e.y < 65.3 {
+            out.push((Uuid { most: e.uuid_most, least: e.uuid_least }, out_))
+        }
+    }
+    return out
 }
 
 fn sound(ctx: RegionCtx, world: World, d: Door, name: str, pitch: f64) ! AbiError {
@@ -242,27 +269,38 @@ pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             d.since = now - STAYS
             d.until = now
         }
-        if not d.open and now >= d.since + 2 {
+        if not d.open and now >= d.since + BOTH {
             // those near have the items by now
-            try swing(ctx, world, d, WIDE)
+            try blocks(ctx, world, d, false)
+            try swing(ctx, world, d, try width(ctx, world, d))
             d.open = true
             changed = true
         }
-        if now >= d.since + 5 and now < d.until and (try pass(ctx, world, d)) {
+        if now % 5 == 0 and not d.back {
+            for (id, _) in try near(ctx, world, d) {
+                let p = try ctx.player_by_uuid(id)
+                try cover(ctx, p, try ctx.player_location(p), now, 12)
+            }
+        }
+        if d.open and not d.back and (try pass(ctx, world, d, now)) and not d.shut {
             // it doesn't stay open behind the last of them for long
             d.until = now + AFTER
             changed = true
         }
-        if not d.shut and now >= d.until {
+        if not d.shut and now >= d.until and (try inside(ctx, world, d, 1.2)).is_empty() {
             try swing(ctx, world, d, 0.0)
             d.until = now
             d.shut = true
             changed = true
         }
-        if d.shut and now > d.until + SWING {
-            try wipe(ctx, world, d)
-            try block(ctx, world, d, "door")
+        if d.shut and not d.back and now > d.until + SWING {
+            try blocks(ctx, world, d, true)
             try sound(ctx, world, d, "minecraft:block.wooden_door.close", 0.72)
+            d.back = true
+            changed = true
+        }
+        if d.back and now > d.until + SWING + BOTH {
+            try wipe(ctx, world, d)
         } else {
             left.push(d)
         }
@@ -280,31 +318,33 @@ pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     try h.put(ctx, chunk)
 }
 
-/// Takes whoever walks into the doorway to where it leads, and says whether anyone did.
-fn pass(ctx: RegionCtx, world: World, d: Door) -> bool ! AbiError {
-    var any = false
-    for e in try ctx.entities_in_box(world, d.box(1)) {
-        if e.flags & 128 == 0 {
-            continue
+/// Everyone a few steps from it.
+fn near(ctx: RegionCtx, world: World, d: Door) -> List<(Uuid, f64)> ! AbiError {
+    var out: List<(Uuid, f64)> = []
+    for e in try ctx.entities_in_box(world, d.box(4)) {
+        if e.flags & 128 != 0 {
+            out.push((Uuid { most: e.uuid_most, least: e.uuid_least }, 0.0))
         }
-        let (right, out_) = d.within(e.x, e.z)
-        // up against what's drawn as a hole
-        if out_ > 0.86 or out_ < 0.0 or right.abs() > HALF - 0.1 or e.y > 65.3 {
-            continue
-        }
-        let to = leads(d.x, d.z) else continue
-        let (ox, oz) = (f64(to.dx), f64(to.dz))
-        // to their right as they come out is to their right as they go in
-        let (x, z) = (f64(to.x) + 0.5 + ox * 0.88 - oz * right, f64(to.z) + 0.5 + oz * 0.88 + ox * right)
-        let (dx, dz) = d.out()
-        let yaw = f64(e.yaw) + yaw_of((ox, oz)) - yaw_of((-dx, -dz))
-        let p = try ctx.player_by_uuid(Uuid { most: e.uuid_most, least: e.uuid_least })
-        try ctx.player_teleport(p, Location { world: world.raw, x: x, y: f64(Landing.y()) + (e.y - e.y.floor()).min(0.15), z: z, yaw: f32.nearest(yaw), pitch: e.pitch })
-        any = true
     }
-    return any
+    return out
 }
 
+/// Takes on whoever walks into the doorway, and says whether anyone did.
+fn pass(ctx: RegionCtx, world: World, d: Door, now: i64) -> bool ! AbiError {
+    let who = try inside(ctx, world, d, TAKEN)
+    if who.is_empty() {
+        return false
+    }
+    let to = leads(d.x, d.z, d.faces) else return false
+    // two blocks further than the wall there, as doorway.glsl has it
+    let by = Vec3 { x: f64(to.x - d.x + 2 * to.dx), y: 0.0, z: f64(to.z - d.z + 2 * to.dz) }
+    for (id, _) in who {
+        let p = try ctx.player_by_uuid(id)
+        try cover(ctx, p, try ctx.player_location(p), now, LOADS)
+        try ctx.player_move_by(p, by)
+    }
+    return true
+}
 /// Goes on with the doors near someone that were open as the server went down or as everyone left, and takes away what's left of those
 /// that nothing knows of.
 pub fn mend(ctx: RegionCtx, world: World, at: Location, now: i64) ! AbiError {
@@ -330,9 +370,8 @@ pub fn mend(ctx: RegionCtx, world: World, at: Location, now: i64) ! AbiError {
             continue
         }
         try ctx.entity_remove(Entity { raw: e.entity })
-        let state = try ctx.block_state_name(try ctx.block_get(world, BlockPos { x: x, y: 64, z: z }))
-        if state.starts_with("nowhere:door_open") {
-            try block(ctx, world, Door { x: x, z: z, faces: facing(state) }, "door")
+        if let faces = door_at(x, z) {
+            try blocks(ctx, world, Door { x: x, z: z, faces: faces }, true)
         }
     }
 }

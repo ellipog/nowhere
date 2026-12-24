@@ -6,7 +6,7 @@ import calcite.attrs.{Owner, on, session}
 import calcite.kit.{Event, to_bytes}
 import config.{Config}
 import copier.{copy}
-import doors.{push_shut, try_door}
+import doors.{try_door}
 import held.{clicked}
 import lifts.{call, press}
 import noises.{AHEAD, EYES, Ears, floor}
@@ -183,10 +183,6 @@ fn answer(ctx: RegionCtx, p: Player, name: String, state: String, at: BlockPos, 
         "sink" | "shower" => {
             try play(ctx, p, "tap", x, y, z, 1.0, 1.0)
             return 66
-        }
-        "door_open" => {
-            try push_shut(ctx, World { raw: (try ctx.player_location(p)).world }, at.x, at.z, now)
-            return 10
         }
         "door" | "door_top" | "room_door" => {
             if name != "room_door" and (try Config.get(ctx)).doors {

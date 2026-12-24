@@ -1,0 +1,46 @@
+/// Has someone's game draw the rooms from the plan of the level alone, on top of its own. That's for the moment after they got somewhere, when
+/// it hasn't built the blocks far off yet. There'd be holes until then.
+///
+/// It's an item only they have. room.glsl fills the screen with it, just before where the walls are, so nothing changes where they're there.
+module cover
+
+import calcite.{AbiError, Location, Player, RegionCtx, VIRTUAL_KIND_FAKE_ENTITY, VirtualObject}
+import calcite.attrs.{Owner, session}
+import calcite.kit.{to_bytes}
+import place.{WORLD}
+import std.nbt.{parse_snbt}
+
+@session(per: Owner.Player)
+pub struct Cover {
+    pub object: u64 = 0
+    /// Until when they have it.
+    pub until: i64 = 0
+}
+
+/// Gives it to someone for so many ticks, or longer if they have it for longer.
+pub fn cover(ctx: RegionCtx, p: Player, at: Location, now: i64, ticks: i64) ! AbiError {
+    var c = try Cover.of(ctx, p)
+    if c.object == 0 {
+        // below the world, where the game draws everything there is, whether it has the blocks there or not
+        let ok(spec) = parse_snbt("\{world:\"{WORLD}\",type:\"minecraft:item_display\",pos:[{at.x}d,-8d,{at.z}d],rotation:[0f,0f],nbt:\{view_range:32f,item:\{id:\"minecraft:paper\",count:1,components:\{\"minecraft:item_model\":\"nowhere:room\"\}\}\}\}") else fail AbiError { code: -1 }
+        let made = try ctx.virtual_create(VIRTUAL_KIND_FAKE_ENTITY, to_bytes(spec))
+        try ctx.virtual_show(made, p)
+        c.object = made.raw
+    }
+    c.until = c.until.max(now + ticks)
+    try c.put(ctx, p)
+}
+
+/// Takes it away once its time is over, or now.
+pub fn uncover(ctx: RegionCtx, p: Player, now: i64, anyway: bool) ! AbiError {
+    let c = try Cover.of(ctx, p)
+    if c.object == 0 or (now < c.until and not anyway) {
+        return
+    }
+    match ctx.virtual_destroy(VirtualObject { raw: c.object }) {
+        ok => {},
+        // it's gone already where the plugin was loaded again
+        err(_) => {},
+    }
+    try Cover.clear(ctx, p)
+}

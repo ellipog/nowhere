@@ -364,22 +364,28 @@ fn post() -> Thing {
 /// The top of a door, over its floor.
 const DOOR_TOP: f64 = 0.25 + 1235.0 * 13.1 / 534.0
 
-/// The frame of one that's open. What's to see through it is `doorway`, and the door itself `door_leaf`: those are shown as items.
-fn door_open() -> Thing {
+/// The frame around one that's open, which is a hole in the wall. What's to see through it is `doorway`, and the door itself `door_leaf`. All
+/// three are shown as items.
+fn door_frame() -> Thing {
     var t = hung()
-    t.solid((1.0, 0.1, 15.9), (15.0, DOOR_TOP + 0.3, 16.02), "dark")
     for x in [0.0, 14.7] {
-        t.soft((x, 0.0, 15.8), (x + 1.3, DOOR_TOP + 0.25, 16.8), 0.14, "alu", [])
+        t.soft((x, 0.0, 15.3), (x + 1.3, DOOR_TOP + 0.25, 16.8), 0.14, "alu", [])
     }
-    t.soft((0.0, DOOR_TOP + 0.15, 15.8), (16.0, (DOOR_TOP + 1.4).min(32.0), 16.8), 0.14, "alu", [])
-    t.soft((1.2, 0.0, 15.9), (14.8, 0.22, 17.0), 0.08, "alu", [])
+    t.soft((0.0, DOOR_TOP + 0.15, 15.3), (16.0, (DOOR_TOP + 1.4).min(32.0), 16.8), 0.14, "alu", [])
+    t.soft((1.2, 0.0, 15.3), (14.8, 0.22, 17.0), 0.08, "alu", [])
     return t
 }
 
-/// The hole in it. The item's color says where that leads, and item.fsh draws what's there.
+/// The hole in it, with sides for whoever walks in there to look at. The item's color says where that leads, and item.fsh draws what's there.
 fn doorway() -> Thing {
     var t = loose()
-    t.front(1.3, 0.2, 14.7, DOOR_TOP + 0.15, 16.05, "doorway", ALL)
+    let (low, top) = (0.2, DOOR_TOP + 0.15)
+    t.front(1.3, low, 14.7, top, 16.05, "doorway", ALL)
+    t.only("south", (1.3, low, 2.4), (14.7, top, 2.5), "doorway", ALL)
+    t.only("east", (1.2, low, 2.5), (1.3, top, 16.05), "doorway", ALL)
+    t.only("west", (14.7, low, 2.5), (14.8, top, 16.05), "doorway", ALL)
+    t.only("up", (1.3, low - 0.1, 2.5), (14.7, low, 16.05), "doorway", ALL)
+    t.only("down", (1.3, top, 2.5), (14.7, top + 0.1, 16.05), "doorway", ALL)
     return t
 }
 
@@ -1407,7 +1413,7 @@ pub fn things() -> List<(str, List<Layer>)> {
         ("table", [(1, |_| table())]),
         ("panel", [(1, |_| panel())]),
         ("post", [(1, |_| post())]),
-        ("door_open", [(1, |_| door_open())]),
+        ("door_frame", [(1, |_| door_frame())]),
         ("doorway", [(1, |_| doorway())]),
         ("door_leaf", [(1, |_| door_leaf())]),
         ("door", [(1, |_| door()), (3, |i| taped(8.0, 21.0, 16.16, true, i))]),

@@ -1,7 +1,5 @@
 // Draws the Backrooms: textures laid out in the world rather than by block, light worked out in advance, and stains.
 
-#include <backrooms:pieces.glsl>
-#include <backrooms:lamps.glsl>
 #include <backrooms:light.glsl>
 #include <backrooms:solids.glsl>
 #include <backrooms:places.glsl>
@@ -59,7 +57,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
 
     // ---- light
 
-#ifdef ALPHA_CUTOUT
+#if defined(ALPHA_CUTOUT) && !defined(ROOMS_ONLY)
     // its pictures are see-through, so the game draws it by itself, with a program that's this one without the rest
     const bool furniture = true;
 #else

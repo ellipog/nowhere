@@ -1,0 +1,6 @@
+{
+    "textures": { "all": "backrooms:block/level", "particle": "backrooms:block/dust" },
+    "elements": [
+        { "from": [7, 7, 8], "to": [9, 9, 8], "faces": { "south": { "uv": [12.8565674, 11.0014811, 12.9828695, 11.1020833], "texture": "#all", "tintindex": 0 } } }
+    ]
+}

@@ -3,6 +3,7 @@
 
 #include <minecraft:dynamictransforms.glsl>
 #include <minecraft:oit.glsl>
+#include <backrooms:lamps.glsl>
 #include <backrooms:alive.glsl>
 #include <backrooms:glass.glsl>
 
