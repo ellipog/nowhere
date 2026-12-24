@@ -14,7 +14,7 @@ fn main() ! Error {
     let given = args()
     let n = given[..3].map(|t| i32.parse(t) ?? 0)
     let l = make(1)
-    let world = World { laid: lay(l, furnish(l, 1)) }
+    let world = World { laid: lay(l, furnish(l, 1)), more: Map() }
     var out: List<String> = []
     for z in n[1] - n[2]..n[1] + n[2] + 1 {
         for x in n[0] - n[2]..n[0] + n[2] + 1 {

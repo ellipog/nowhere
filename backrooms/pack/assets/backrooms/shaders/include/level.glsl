@@ -18,6 +18,7 @@
 #include <backrooms:glow.glsl>
 #include <backrooms:drawn.glsl>
 #include <backrooms:outside.glsl>
+#include <backrooms:lift.glsl>
 
 // Where the furniture's pictures are, the same as in tools/patches.calx: all below the last, what's below the third in the
 // left two thirds, and to the right first what's glossy and then what gives light. Some more that's glossy is at the bottom.
@@ -259,6 +260,12 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         if (within(texel, CLOCK)) {
             look.color = clock_hands(look.color, (texel - CLOCK.xy) / CLOCK.zw * 2.0 - 1.0, 2.0 * wide / CLOCK.z, one, now.time);
         }
+        // Where a ray goes that has to find what's there, how blurred that is, and how much of it one sees. All of those there can be are
+        // followed in one place, as each more of them would take the graphics card's time from everything else too
+        vec3 ray_at = p + facing * 0.004;
+        vec3 ray_way = reflect(way, facing);
+        float ray_rough = 0.0;
+        vec3 ray_seen = vec3(0.0);
         if (texel.x > SHINY.x && texel.y > LIT && texel.y < MORE_THINGS) {
             // a window or a sign with a lamp in it, or a screen that's on
             vec3 around = light;
@@ -272,6 +279,44 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                 look.color = vec3(0.0);
                 vec3 room = mirrored(atlas, corner, p, base, reflect(way, facing), now) * (0.030 + 0.6 * edge);
                 gleam = through_window(atlas, corner, p, way, floor(facing.xz + 0.5), dist, max(length(px), length(py)), around + camera_lamp(eye, facing, now), room, now);
+            } else if (within(texel, LIFT)) {
+                // Which one it is, and about where on it. The rest is in where it is in the world, which the light hidden in the texture
+                // coordinates doesn't blur
+                look.color = vec3(0.0);
+                vec2 q = (texel - LIFT.xy) / LIFT.zw * vec2(5.0, 1.0);
+                vec2 ahead = floor(facing.xz + 0.5);
+                vec2 side = vec2(ahead.y, -ahead.x);
+                float along = dot(p.xz, side);
+                float middle = floor(along - (fract(q.x) - 0.5) * 2.11 + 0.5);
+                float grain = max(length(px), length(py));
+                float which = hash(vec2(lamp_of(base + ivec2(floor(side * middle + ahead * floor(dot(p.xz, ahead) + 0.5))))) + 63.0);
+                gleam = lift_front(atlas, corner, int(q.x), along - middle, p.y, vec3(dot(way.xz, side), way.y, -dot(way.xz, ahead)), grain, grain / max(dist, 0.3), around + camera_lamp(eye, facing, now), which, now, ray_seen);
+                ray_rough = 0.05;
+            } else if (within(texel, CAR_WALLS)) {
+                look.color = vec3(0.0);
+                vec2 q = (texel - CAR_WALLS.xy) / CAR_WALLS.zw * vec2(5.0, 6.0);
+                int part_ = int(q.y);
+                // which way its door is: its walls say so themselves, and for the floor and the ceiling it's in how the texture lies
+                vec3 over_ = (px * ty.y - py * tx.y) * sign(tx.x * ty.y - tx.y * ty.x);
+                vec2 side = part_ >= 4 ? (abs(over_.x) > abs(over_.z) ? vec2(sign(over_.x), 0.0) : vec2(0.0, sign(over_.z))) : floor(facing.xz + 0.5);
+                side = part_ == 0 ? vec2(side.y, -side.x) : part_ == 1 ? vec2(-side.y, side.x) : part_ == 3 ? -side : side;
+                vec2 ahead = vec2(-side.y, side.x);
+                vec2 f = (fract(q) - 0.5) / 0.8;
+                float along = dot(p.xz, side);
+                float to_door = -dot(p.xz, ahead);
+                float u = part_ == 2 ? -CAR.x : part_ == 3 ? CAR.x : along - floor(along - (part_ == 1 ? -f.x : f.x) * 2.0 * CAR.x + 0.5);
+                float mid = 0.5 * (CAR.z + CAR_DOOR);
+                float half_ = 0.5 * (CAR.z - CAR_DOOR);
+                float in_ = part_ == 0 ? CAR.z : part_ == 1 ? CAR_DOOR : to_door - floor(to_door - mid - 2.0 * half_ * (part_ == 2 ? f.x : part_ == 3 ? -f.x : part_ == 4 ? -f.y : f.y) + 0.5);
+                vec3 way_ = vec3(dot(way.xz, side), way.y, -dot(way.xz, ahead));
+                float which = hash(floor(p.xz / 4.0) + 63.0);
+                bool through;
+                gleam = in_the_car(atlas, corner, int(q.x), part_, vec3(u, p.y - CAR_UP, in_), way_, max(length(px), length(py)), which, now, through);
+                if (through) {
+                    ray_at = p + way * ((CAR_DOOR + 0.01) / max(-way_.z, 0.02)) - vec3(0.0, CAR_UP, 0.0);
+                    ray_way = way;
+                    ray_seen = vec3(1.0);
+                }
             } else if (within(texel, FIRE)) {
                 look.color = burning(atlas, corner, (texel - FIRE.xy) / FIRE.zw, one, now.time);
             } else if (within(texel, SHADE) || within(texel, BULB)) {
@@ -290,7 +335,8 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
             vec2 rim = min(q, 1.0 - q) * vec2(0.72, 1.0);
             float gone = smoothstep(0.62, 0.80, stain(atlas, corner, q * 0.55 + one * 7.0).g * 0.8 + 0.55 * exp(-min(rim.x, rim.y) * 18.0));
             float film = stain(atlas, corner, q * 0.21 + one * 3.0).r;
-            gleam = traced(atlas, corner, p + facing * 0.004, base, eye, reflect(way, facing), 0.004 + 0.02 * film, now).rgb * vec3(0.84, 0.91, 0.87) * (1.0 - 0.88 * gone) * (0.72 + 0.28 * film);
+            ray_rough = 0.004 + 0.02 * film;
+            ray_seen = vec3(0.84, 0.91, 0.87) * (1.0 - 0.88 * gone) * (0.72 + 0.28 * film);
             look.color = mix(vec3(0.030, 0.034, 0.030), vec3(0.050, 0.042, 0.028), gone);
         } else if (texel.x > SHINY.x && texel.y < LIT || texel.y > SHINY_TOO.y && texel.x < SHINY_TOO.x) {
             gleam = mirrored(atlas, corner, p, base, reflect(way, facing), now) * min(lit * 1.6 + 0.1, 1.0);
@@ -327,6 +373,12 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                 float tube = q.x < 0.5 || one > 0.35 ? 1.0 : 0.10 + 0.5 * step(0.72, hash(vec2(floor(now.time * 11.0), one)));
                 light = mix(light * 0.5, vec3(1.22, 1.30, 1.30) * tube, still_on(lamp_of(cell), now.dark, now.time));
             }
+        }
+        if (ray_seen.r > 0.0) {
+            vec3 faces;
+            vec4 back = traced(atlas, corner, ray_at, base, eye, ray_way, ray_rough, now, faces);
+            float grain = max(length(px), length(py)) * (1.0 + back.a / max(dist, 0.05)) + ray_rough * back.a * 0.5;
+            gleam += back.rgb * (faces == vec3(0.0) ? vec3(1.0) : fine_print(atlas, corner, ray_at + ray_way * back.a, faces, grain, now)) * ray_seen;
         }
     } else if (part == ivec2(0, 1) && p.y < 1.0) {
         // a tile that came down
@@ -489,7 +541,8 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         vec3 r = reflect(way, look.n);
         // never into the wall it comes from
         r += n * max(0.004 - dot(r, n), 0.0) * 2.0;
-        c = mix(c, traced(atlas, corner, out_, base, eye, r, look.rough, now).rgb * mix(1.0, corner_dark, 0.6), much);
+        vec3 faces;
+        c = mix(c, traced(atlas, corner, out_, base, eye, r, look.rough, now, faces).rgb * mix(1.0, corner_dark, 0.6), much);
         c += torch * look.gloss * 6.0 * pow(straight, 1.0 / (look.rough * look.rough * 4.0 + 0.0008));
     }
     // light off damp carpet, and a little off everything seen from low down

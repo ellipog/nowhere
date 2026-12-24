@@ -5,6 +5,7 @@ import calcite.{AbiError, BlockPos, HAND_MAIN, Player, REGISTRY_ENTITY_TYPE, Reg
 import calcite.attrs.{Owner, on, session}
 import calcite.kit.{Event, to_bytes}
 import config.{Config}
+import lifts.{call, press}
 import noises.{AHEAD, Ears}
 import pack.{hush}
 import sounds.{chance, play}
@@ -142,6 +143,12 @@ fn answer(ctx: RegionCtx, p: Player, name: String, state: String, at: BlockPos, 
         "barrel" => {
             try play(ctx, p, "drum", x, y, z, 1.0, 0.9 + 0.2 * luck)
             return 8
+        }
+        "wall" | "lift" | "lift_foot" | "lift_coming" | "lift_opening" | "lift_open" | "lift_closing" if (try Config.get(ctx)).lifts => {
+            return if try call(ctx, World { raw: (try ctx.player_location(p)).world }, p, at.x, at.z, now) { 8 } else { 0 }
+        }
+        "barrier" | "light" | "car" | "car_waiting" | "car_leaving" | "car_arriving" | "car_there" => {
+            return if try press(ctx, World { raw: (try ctx.player_location(p)).world }, p, now) { 6 } else { 0 }
         }
         "boiler" | "boiler_top" => {
             try play(ctx, p, "drum", x, y, z, 0.7, 0.72)

@@ -615,6 +615,44 @@ impl Room {
         }
     }
 
+    /// A lift, with nothing in front of it for a few steps. All of what's around its doors is part of the block in the middle on the left.
+    fn lift(mut self, r: mut Random) {
+        for s in self.places(mut r, 2, 0, true) {
+            var good = true
+            for i in 0..2 {
+                good = good and self.bare(s, i, 1) and self.bare(s, i, 2)
+                for k in 0..3 {
+                    let (x, z) = s.at(i, k)
+                    good = good and x >= 1 and z >= 1 and x < SIDE - 1 and z < SIDE - 1 and self.get(x, z) == OPEN and not self.used[cell_of(x, z)]
+                }
+            }
+            // nothing else on the wall right beside it either, or it'd be in the way
+            for i in [-1, 2] {
+                let (x, z) = s.at(i, -1)
+                for y in 0..3 {
+                    good = good and not self.hung.contains((x, z, y))
+                }
+            }
+            if not good {
+                continue
+            }
+            for i in 0..2 {
+                self.hang(s, i, 0, "lift_foot")
+                for y in 1..3 {
+                    let (x, z) = s.at(i, -1)
+                    self.hung.push((x, z, y))
+                }
+                for k in 0..3 {
+                    let (x, z) = s.at(i, k)
+                    self.leave(x, z)
+                    self.used[cell_of(x, z)] = true
+                }
+            }
+            self.hang(s, 0, 1, "lift")
+            return
+        }
+    }
+
     fn whiteboard(mut self, r: mut Random) {
         if let s = self.place(mut r, 2, 1, false) {
             self.hang(s, 0, 1, "white_left")
@@ -1378,6 +1416,10 @@ impl Room {
                     self.on_wall(mut r, "camera", 2, false)
                 }
             },
+            _ => {},
+        }
+        match use {
+            Use.Office | Use.Waiting | Use.Passage | Use.Lobby | Use.Floor | Use.Warehouse | Use.Pool | Use.Sparse => self.lift(mut r),
             _ => {},
         }
         self.join()

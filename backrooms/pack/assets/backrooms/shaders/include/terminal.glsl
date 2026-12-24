@@ -261,7 +261,8 @@ vec4 the_camera(sampler2D atlas, ivec2 corner, Glass g, float t, Now now) {
     vec2 s = (q - 0.5) * vec2(1.48, -1.0);
     s *= 1.0 + 0.35 * dot(s, s);
     vec3 r = normalize(ahead + (which == 0 ? 1.15 : 1.35) * (s.x * right + s.y * up));
-    vec4 there = traced(atlas, corner, from, g.base, from - g.you, r, 0.05, now);
+    vec3 faces;
+    vec4 there = traced(atlas, corner, from, g.base, from - g.you, r, 0.05, now, faces);
     float c = dot(there.rgb, vec3(0.30, 0.59, 0.11)) * 1.9;
     vec2 you = somebody(from, r, g.you.xz, now.ahead.xz, 0.07 * sin(t * 1.3), true);
     if (you.x < there.w) {

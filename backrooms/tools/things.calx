@@ -12,6 +12,7 @@ import noise.{hash, mix}
 import parts.{ALL, Layer, Look, Part, Thing, V, thing}
 import cellar.{cellar_things}
 import hotel.{hotel_things}
+import lifts.{lift_things}
 import office.{office_things}
 import ward.{ward_things}
 
@@ -1362,6 +1363,7 @@ pub fn things() -> List<(str, List<Layer>)> {
     out.extend(ward_things())
     out.extend(hotel_things())
     out.extend(cellar_things())
+    out.extend(lift_things())
     return out
 }
 

@@ -555,6 +555,12 @@ impl Thing {
         self.side("south", (x0, y0, z - 0.01), (x1, y1, z), uv)
     }
 
+    /// Only one side of a box, with a part of a picture.
+    pub fn only(mut self, side: str, from: V, to: V, picture: str, part: Part) {
+        let uv = self.of(picture, part)
+        self.side(side, from, to, uv)
+    }
+
     /// A box of one material, with pictures of their own on some of its sides.
     pub fn made(mut self, from: V, to: V, stuff: str, pictures: List<Look>) {
         for s in SIDES {

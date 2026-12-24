@@ -7,11 +7,18 @@ import sheet.{LAYERS, Sheet, WITH_CHAIR, WITH_HOLE}
 
 pub struct World {
     pub laid: Sheet
+    /// What's been put there on top of that, as one of the same states.
+    pub more: Map<(i32, i32, i32), usize>
 }
 
 impl World {
     /// Which of the sheet's states is at a place in the level, or none over and under it.
     pub fn at(self, x: i32, y: i32, z: i32) -> usize {
+        if self.more.len() > 0 {
+            if let there = self.more.get((x, y, z)) {
+                return there
+            }
+        }
         let layer = y - FLOOR_Y + 1
         if layer < 0 or layer >= LAYERS {
             return 0

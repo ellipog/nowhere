@@ -11,7 +11,7 @@ import steps.{Steps}
 import std.math.{PI, cos, sin}
 
 /// How high someone's eyes are over their feet.
-const EYES: f64 = 1.62
+pub const EYES: f64 = 1.62
 
 /// What makes a sound, by its number in the level's list, and the lamps that flicker.
 const CLOCK: i32 = 0
@@ -25,6 +25,8 @@ const BOILER: i32 = 7
 const ROOM_DOOR: i32 = 8
 const WINDOW: i32 = 9
 const RADIATOR: i32 = 10
+pub const LIFT: i32 = 11
+const FAN: i32 = 12
 const LAMP: i32 = 100
 
 /// Which way each side faces, from north around by the east.
@@ -137,7 +139,7 @@ fn sources(at: Location, reach: f64) -> List<Source> {
             let (kind, lx, ly, lz, faces) = NOISY[k]
             let (dx, dz) = AHEAD[faces]
             // a clock is in the block of wall it hangs on
-            let out_by = if [CLOCK, ROOM_DOOR, WINDOW, RADIATOR].contains(i32(kind)) { 0.6 } else { 0.0 }
+            let out_by = if [CLOCK, ROOM_DOOR, WINDOW, RADIATOR, FAN].contains(i32(kind)) { 0.6 } else { 0.0 }
             near(mut out, at, reach, Source { kind: i32(kind), x: left + f64(lx) + 0.5 + dx * out_by, y: f64(BOTTOM + 1 + ly) + 0.5, z: top + f64(lz) + 0.5 + dz * out_by, dx: dx, dz: dz, away: 0.0 })
         }
     }
@@ -167,15 +169,19 @@ pub fn looks_at(at: Location, x: f64, y: f64, z: f64) -> f64 {
 /// Plays what's due. The loops fade in and out, so each starts a little before the last one ends.
 pub fn listen(ctx: RegionCtx, p: Player, at: Location, now: i64, ears: mut Ears) ! AbiError {
     let kind = kind_at(floor(at.x), floor(at.z))
-    ears.hum -= BEAT
-    if ears.hum <= 0 and not ears.dark {
-        ears.hum = 160
-        try play(ctx, p, "hum", at.x, at.y, at.z, if kind == DEAD_LAMPS { 0.45 } else if kind == WATER or kind == TILES { 0.75 } else { 1.0 }, 1.0)
-    }
     ears.tape -= BEAT
     if ears.tape <= 0 {
         ears.tape = 440
         try play(ctx, p, "tape", at.x, at.y, at.z, 1.0, 1.0)
+    }
+    if at.y > 100.0 {
+        // in a lift, away from all of it
+        return
+    }
+    ears.hum -= BEAT
+    if ears.hum <= 0 and not ears.dark {
+        ears.hum = 160
+        try play(ctx, p, "hum", at.x, at.y, at.z, if kind == DEAD_LAMPS { 0.45 } else if kind == WATER or kind == TILES { 0.75 } else { 1.0 }, 1.0)
     }
     ears.far -= BEAT
     if ears.far <= 0 {
@@ -243,10 +249,11 @@ fn machines(ctx: RegionCtx, p: Player, around: List<Source>, now: i64, ears: mut
             COMPUTER => ("fan", 5.0, 0.5, 200),
             BOILER => ("fire", 11.0, 1.0, 200),
             WINDOW => ("wind", 4.5, 0.7, 200),
+            FAN => ("blades", 10.0, 0.9, 200),
             _ => continue,
         }
         // the machines are on the same wires as the lamps, and the computers aren't
-        if s.away > reach or (ears.dark and s.kind != COMPUTER and s.kind != BOILER and s.kind != WINDOW) {
+        if s.away > reach or (ears.dark and s.kind != COMPUTER and s.kind != BOILER and s.kind != WINDOW and s.kind != FAN) {
             continue
         }
         // one is enough of those next to each other

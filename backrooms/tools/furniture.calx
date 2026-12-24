@@ -4,6 +4,7 @@
 module furniture
 
 import std.fs.{list, remove_file, write_text}
+import lifts.{CARS, LIFTS}
 import shapes.{OUT, SKIRT, cube, face, model, part, skirting}
 import parts.{Thing}
 import things.{models_of, things}
@@ -53,6 +54,9 @@ const LONG: [(str, usize); 5] = [("curtain", 12), ("curtain_top", 14), ("rope", 
 /// What hangs from the ceiling, from this one on.
 const FROM_CEILING: [str; 2] = ["chandelier", "ceiling_fan"]
 const CHANDELIER: usize = 22
+/// The first of the cars isn't on a wire that's attached, and the last is.
+const CAR: usize = 16
+const LAST_CAR: usize = 24
 
 /// As many leaves as there are: each tree's, and then those again that somebody put there.
 fn leaves(kind: usize) -> [String; 4] {
@@ -67,6 +71,26 @@ fn cap_of(kind: usize, facing: usize) -> String {
 
 fn stem_of(kind: usize, facing: usize) -> String {
     return "minecraft:mushroom_stem[up=true,{combo(16 + kind * 4 + facing)}]"
+}
+
+/// The lifts and what's under them, on stems without skin above: `n` says which of the other sides have some.
+fn lift_kinds() -> List<str> {
+    var out = LIFTS.to_list()
+    out.push("lift_foot")
+    return out
+}
+
+fn bare_stem_of(kind: usize, facing: usize) -> String {
+    return "minecraft:mushroom_stem[up=false,{combo(kind * 4 + facing)}]"
+}
+
+/// What those look like, if it's one of them.
+pub fn bare_stem_rows(n: usize, when: String) -> List<String>? {
+    let kinds = lift_kinds()
+    if n / 4 >= kinds.len() {
+        return none
+    }
+    return some(rows_of(String(kinds[n / 4]), when, FACINGS[n % 4].1))
 }
 
 /// What a stem that has skin above and below looks like, if it's one of those: `n` says which of its sides have some too.
@@ -91,6 +115,10 @@ fn wire_of(attached: bool, n: usize) -> String {
     return "minecraft:tripwire[attached={attached},disarmed=true,powered={n < 16},north={n & 1 != 0},east={n & 2 != 0},south={n & 4 != 0},west={n & 8 != 0}]"
 }
 
+fn car_wire(kind: usize, facing: usize) -> (bool, usize) {
+    return if kind == 4 { (true, LAST_CAR + facing) } else { (false, CAR + kind * 4 + facing) }
+}
+
 /// What each state of tripwire that's ours looks like: whether it's attached, its number, the model, and its turn. The first two
 /// of those that are attached are loose walls.
 pub fn wires() -> List<(bool, usize, String, i32)> {
@@ -112,6 +140,12 @@ pub fn wires() -> List<(bool, usize, String, i32)> {
     }
     for (i, name) in FROM_CEILING.enumerate() {
         out.push((true, CHANDELIER + i, String(name), 0))
+    }
+    for (kind, name) in CARS.enumerate() {
+        for (i, (_, turn)) in FACINGS.enumerate() {
+            let (attached, n) = car_wire(kind, i)
+            out.push((attached, n, String(name), turn))
+        }
     }
     return out
 }
@@ -165,6 +199,9 @@ pub fn furniture_blocks() -> List<(String, String)> {
     for (kind, name) in HUNG_TOO.enumerate() {
         out.push((String(name), "\{template:\"minecraft:mushroom_stem\",{facing},{by_facing([0usize, 1, 2, 3].map(|i| stem_of(kind, i)))}\}"))
     }
+    for (kind, name) in lift_kinds().enumerate() {
+        out.push((String(name), "\{template:\"minecraft:mushroom_stem\",{facing},{by_facing([0usize, 1, 2, 3].map(|i| bare_stem_of(kind, i)))}\}"))
+    }
     let either = "[\"true\",\"false\"]"
     // the frame of a portal nobody can finish in there. With its eye it has a bump, where the computer goes
     let bump = "[4.0d,13.0d,4.0d,12.0d,16.0d,12.0d]"
@@ -196,6 +233,13 @@ pub fn furniture_blocks() -> List<(String, String)> {
     }
     for (i, name) in FROM_CEILING.enumerate() {
         out.push((String(name), "\{{wire},{on_desk},shown:\"{wire_of(true, CHANDELIER + i)}\"\}"))
+    }
+    for (kind, name) in CARS.enumerate() {
+        let shown = [0usize, 1, 2, 3].map(|i| {
+            let (attached, n) = car_wire(kind, i)
+            wire_of(attached, n)
+        })
+        out.push((String(name), "\{{wire},{if kind == 4 { on_desk } else { on_floor }},{facing},{by_facing(shown)}\}"))
     }
     for (kind, name) in SLABBED.enumerate() {
         // the server only takes a block that breaks as slowly as the one it's shown as
@@ -275,7 +319,10 @@ pub fn furniture_models(models: str, states: str) ! Error {
             parts.push(carpet.copy())
         } else if LOW.contains(name) {
             parts.extend(foot(name != "door" and name != "room_door"))
-        } else if HUNG.contains(name) or HUNG_TOO.contains(name) {
+        } else if name == "lift_foot" {
+            // there's wall on both sides of it
+            parts = [cube(0.0, 0.0), skirting()[0].copy()]
+        } else if HUNG.contains(name) or HUNG_TOO.contains(name) or LIFTS.contains(name) {
             parts.push(cube(0.0, 0.0))
         }
         var over = 0.0

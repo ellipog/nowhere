@@ -6,6 +6,7 @@ import config.{Admin, Config}
 import figure.{Figure, Left}
 import hands.{Hands, Touched}
 import lamps.{Lamps, Watch}
+import lifts.{Lifts, Ride, Turn}
 import marks.{Marks}
 import noises.{Ears}
 import pack.{Publish, Published}
@@ -44,6 +45,9 @@ pub struct NowherePlugin {
     left: Left
     hands: Hands
     touched: Touched
+    lifts: Lifts
+    ride: Ride
+    turn: Turn
     screen: Screen
     board: Board
     breaker: Breaker

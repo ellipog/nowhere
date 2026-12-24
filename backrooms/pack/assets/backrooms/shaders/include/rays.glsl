@@ -40,8 +40,9 @@ vec3 side_of(vec3 at, vec3 inv, vec3 low, vec3 high) {
     return -sign(inv) * (near.x > near.y && near.x > near.z ? vec3(1.0, 0.0, 0.0) : near.y > near.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));
 }
 
-// The light that comes back from where a ray ends, and how far off that is. `r` goes away from `p`, and `rough` blurs what's far.
-vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r, float rough, Now now) {
+// The light that comes back from where a ray ends, and how far off that is. `r` goes away from `p`, and `rough` blurs what's far. `faces`
+// is which way what's there faces if that's the room itself, or 0 for what stands in it.
+vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r, float rough, Now now, out vec3 faces) {
     r = mix(r, vec3(1e-4), lessThan(abs(r), vec3(1e-4)));
     vec3 inv = 1.0 / r;
     ivec2 go = ivec2(sign(r.xz));
@@ -59,6 +60,7 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
     bool met = false;
     ivec2 before = cell;
     int its = set;
+    int which_ = -1;
     for (int i = 0; i < 30; i++) {
         float out_ = min(next.x, next.y);
         ivec3 thing = thing_at(atlas, corner, cell + to, set, base + cell);
@@ -83,6 +85,7 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
                 seen = color_of(atlas, corner, which) * lit * (0.62 + 0.38 * n.y) * (0.55 + 0.45 * smoothstep(0.0, 0.9, at.y));
                 t = there;
                 met = true;
+                which_ = which;
                 before = cell;
                 its = set;
                 break;
@@ -127,6 +130,7 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
         }
     }
     vec3 at = p + r * t;
+    faces = met && which_ >= 0 ? vec3(0.0) : n;
     if (!met) {
         bool up = r.y > 0.0;
         vec2 there = at.xz + vec2(to);
@@ -152,6 +156,28 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
     }
     // it's a long way, with the same stale air
     return vec4(mix(seen, vec3(0.30, 0.26, 0.13) * min(seen.r * 2.0, 1.0), 1.0 - exp(-t * 0.02)), t);
+}
+
+// What's on a wall, a floor or a ceiling that's seen in a mirror or through a door, times its colour. A pixel is `wide` there.
+vec3 fine_print(sampler2D atlas, ivec2 corner, vec3 at, vec3 n, float wide, Now now) {
+    vec2 q = abs(n.y) > 0.5 ? at.xz : vec2(abs(n.x) > 0.5 ? -at.z * n.x : at.x * n.z, -at.y);
+    vec3 big = stain(atlas, corner, q / 5.0 + n.xz * 0.37 + n.y * 0.61);
+    float c = 0.88 + 0.24 * big.g;
+    if (now.other > 0.0) {
+        // tiles in the pools, and marks of the boards in a cellar
+        float w = max(wide * 8.0, 0.01);
+        vec2 off = 0.5 - abs(fract(q * 8.0) - 0.5);
+        float joint = now.area.z > 0.0 && n.y > -0.5 ? max(line_cover(off.x, 0.03, w), line_cover(off.y, 0.03, w)) : now.cellar > 0.0 && n.y == 0.0 ? 0.6 * line_cover(0.5 - abs(fract(q.y * 4.0) - 0.5), 0.02, wide * 4.0) : 0.0;
+        return vec3(c * (1.0 - 0.6 * joint));
+    }
+    if (n.y < -0.5) {
+        vec2 bar = vec2(0.25 - 0.5 * abs(fract(q.x * 2.0) - 0.5), 0.5 - abs(fract(q.y) - 0.5));
+        return vec3(c * (1.0 + 0.25 * max(line_cover(bar.x, 0.016, wide), line_cover(bar.y, 0.016, wide))));
+    }
+    vec3 mean = n.y > 0.5 ? vec3(155.0, 138.0, 83.0) : vec3(214.0, 190.0, 116.0);
+    vec3 has = to_linear(surface(atlas, corner, vec2(n.y > 0.5 ? 2.0 : 0.0, 0.0), q, vec2(wide, 0.0), vec2(0.0, wide), mean, 0.03)) / to_linear(mean / 255.0);
+    // the skirting is wood
+    return c * (n.y < 0.5 && at.y < 0.09 ? vec3(1.15, 1.25, 1.9) : has);
 }
 
 // What metal and glass on the furniture show, which is small: the ceiling and its lamps, a little blurred.

@@ -32,7 +32,7 @@ const SEED: u64 = 1
 fn places(l: Level) ! Error {
     var out = String("// Where some of the furniture's pictures are in the texture: left, top, width and height. Made by tools/build.calx.\n\n")
     for p in patches() {
-        if ["clock", "screen_on", "exit", "window", "brand", "xray", "mirror", "tube", "shade", "bulb", "fire", "chrome", "brass", "number", "painting", "pendulum", "pane", "sky", "led"].contains(p.name) {
+        if ["clock", "screen_on", "exit", "window", "brand", "xray", "mirror", "tube", "shade", "bulb", "fire", "chrome", "brass", "number", "painting", "pendulum", "pane", "sky", "led", "lift", "car_walls"].contains(p.name) {
             out.push_str("const vec4 {p.name.to_upper_root()} = vec4({p.x}.0, {p.y}.0, {p.w}.0, {p.h}.0);\n")
         }
     }
@@ -91,7 +91,7 @@ fn terminals() ! Error {
 // ---- the level, for the plugin
 
 /// What makes a sound, as noises.calx numbers them.
-const NOISY: [str; 11] = ["clock", "vending", "computer_on", "phone", "copier", "cooler", "tall_clock_top", "boiler", "room_door", "window", "radiator"]
+const NOISY: [str; 13] = ["clock", "vending", "computer_on", "phone", "copier", "cooler", "tall_clock_top", "boiler", "room_door", "window", "radiator", "lift", "fan"]
 
 /// Which of them a block is, and which way it faces.
 fn noisy(state: String) -> (usize, usize)? {

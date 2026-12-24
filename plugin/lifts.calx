@@ -1,0 +1,559 @@
+/// The lifts. Whoever calls one can walk in through the wall behind its doors, and comes out of another one somewhere else in the
+/// level. The car they're in is over the lift, high up, where nobody gets otherwise.
+///
+/// lift.glsl draws the doors as they move, by the time of day. So all that changes does it as one of its rounds begins.
+module lifts
+
+import calcite.{AbiError, BlockBox, BlockPos, Chunk, Location, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, Uuid, Vec3, World}
+import calcite.attrs.{Owner, nbt, session, task}
+import calcite.kit.{TaskOn, from_bytes, to_bytes}
+import level.{NOISY, NOISY_FIRST}
+import noises.{AHEAD, EYES, Ears, LIFT, floor, quiet}
+import pack.{hush}
+import pieces.{ACROSS, CELLAR, DOWN, HOTEL, SIDE, TILES, WARD, kind_at, piece_at, set_at}
+import place.{WORLD}
+import slips.{Landing}
+import sounds.{chance, play}
+import std.math.{PI, cos, sin}
+
+/// How long one of the shader's rounds takes, and how much earlier a block changes, so every client has it by then.
+const ROUND: i64 = 64
+const EARLY: i64 = 2
+/// Ticks until the doors are as open as they get.
+const OPENED: i64 = 40
+/// Ticks between two looks at who walks in and out.
+const STEP: i64 = 2
+/// How far over a lift its car is.
+pub const UP: i32 = 136
+/// Half as wide as the car is, and as its doors are.
+const WIDE: f64 = 0.95
+const DOORS: f64 = 0.75
+
+// ---- what a lift does
+
+const IDLE: i32 = 0
+/// Somebody pressed the button.
+const CALLED: i32 = 1
+const COMES: i32 = 2
+const OPENS: i32 = 3
+const OPEN: i32 = 4
+const CLOSES: i32 = 5
+/// It's away with somebody in it.
+const RIDES: i32 = 6
+const ARRIVES: i32 = 7
+/// Its car is open, and what's in front of it is dark.
+const THERE: i32 = 8
+
+/// Where a lift is: the block in the middle of the three on its left, and which way it faces from north around by the east.
+@nbt
+pub struct Spot {
+    pub x: i32 = 0
+    pub z: i32 = 0
+    pub faces: i32 = 0
+}
+
+impl Spot {
+    fn ahead(self) -> (f64, f64) {
+        return AHEAD[usize.wrap(self.faces)]
+    }
+
+    /// A place in the level as the lift has it: to the right of the middle of its doors, and into the wall.
+    fn within(self, x: f64, z: f64) -> (f64, f64) {
+        let (dx, dz) = self.ahead()
+        let (ox, oz) = (x - f64(self.x) - 0.5 - 0.5 * (dz + dx), z - f64(self.z) - 0.5 - 0.5 * (dz - dx))
+        return (ox * dz - oz * dx, -(ox * dx + oz * dz))
+    }
+
+    /// And back.
+    fn outside(self, right: f64, deep: f64) -> (f64, f64) {
+        let (dx, dz) = self.ahead()
+        return (f64(self.x) + 0.5 + 0.5 * (dz + dx) + right * dz - deep * dx, f64(self.z) + 0.5 + 0.5 * (dz - dx) - right * dx - deep * dz)
+    }
+
+    /// The block so many to the right of the left one, and so many into the wall.
+    fn block(self, right: i32, deep: i32, y: i32) -> BlockPos {
+        let (dx, dz) = self.ahead()
+        let (ax, az) = (i32.saturate(dx), i32.saturate(dz))
+        return BlockPos { x: self.x + az * right - ax * deep, y: y, z: self.z - ax * right - az * deep }
+    }
+
+    /// A state of one of its blocks.
+    fn state(self, name: str) -> String {
+        return "nowhere:{name}[facing={["north", "east", "south", "west"][usize.wrap(self.faces)]}]"
+    }
+
+    /// All players up to so many blocks to the side of the middle, from one depth to another, on the floor at a height.
+    fn people(self, ctx: RegionCtx, world: World, from: i32, to: i32, y: i32) -> List<Someone> ! AbiError {
+        let (a, b) = (self.block(-1, from, y - 1), self.block(2, to, y + 2))
+        let box = BlockBox { min_x: a.x.min(b.x), min_y: a.y, min_z: a.z.min(b.z), max_x: a.x.max(b.x), max_y: b.y, max_z: a.z.max(b.z) }
+        var out: List<Someone> = []
+        for e in try ctx.entities_in_box(world, box) {
+            if e.flags & 128 != 0 {
+                let (right, deep) = self.within(e.x, e.z)
+                out.push(Someone { who: Uuid { most: e.uuid_most, least: e.uuid_least }, right: right, deep: deep, y: e.y, yaw: f64(e.yaw), pitch: f64(e.pitch) })
+            }
+        }
+        return out
+    }
+}
+
+/// A player, by where they are in or in front of a lift.
+struct Someone {
+    who: Uuid
+    right: f64
+    deep: f64
+    y: f64
+    yaw: f64
+    pitch: f64
+}
+
+/// Someone in the car, and how far in they were a moment ago.
+@nbt
+pub struct Rider {
+    pub who: Uuid = Uuid {}
+    pub deep: f64 = 0.0
+}
+
+@nbt
+pub struct Lift {
+    pub spot: Spot = Spot {}
+    pub does: i32 = 0
+    /// When it goes on to what comes next.
+    pub at: i64 = 0
+    /// Where it's going, once that's known.
+    pub to: Spot = Spot {}
+    pub found: bool = false
+    pub riders: List<Rider> = []
+}
+
+/// The lifts in a chunk that do something.
+@session(per: Owner.Chunk)
+pub struct Lifts {
+    pub all: List<Lift> = []
+}
+
+/// The lift someone rides in, or has just come out of.
+@session(per: Owner.Player)
+pub struct Ride {
+    pub rides: bool = false
+    pub out: bool = false
+    pub spot: Spot = Spot {}
+}
+
+// ---- where they are
+
+/// The lift in one of the level's pieces, if it has one.
+fn lift_of(px: i32, pz: i32) -> Spot? {
+    let set = set_at(px, pz)
+    if set == 0 {
+        return none
+    }
+    let (column, row) = piece_at(px, pz)
+    let first = (set - 1) * usize.wrap(ACROSS * DOWN) + usize.wrap(row * ACROSS + column)
+    for k in NOISY_FIRST[first]..NOISY_FIRST[first + 1] {
+        let (kind, x, _, z, faces) = NOISY[k]
+        if i32(kind) == LIFT {
+            return some(Spot { x: px * SIDE + x, z: pz * SIDE + z, faces: i32.wrap(u32.wrap(faces)) })
+        }
+    }
+    return none
+}
+
+/// The lift a block of wall belongs to, if it does.
+fn lift_at(x: i32, z: i32) -> Spot? {
+    let s = lift_of(x.floor_div(SIDE), z.floor_div(SIDE)) else return none
+    let right = s.block(1, 0, 0)
+    return if (x == s.x and z == s.z) or (x == right.x and z == right.z) { some(s) } else { none }
+}
+
+/// Which button in the car a place is on: 0 the cellar, 1 the offices, 2 the pools, 3 the ward and 4 the hotel.
+fn story(x: i32, z: i32) -> i32 {
+    let kind = kind_at(x, z)
+    return if kind == CELLAR { 0 } else if kind == TILES { 2 } else if kind == WARD { 3 } else if kind == HOTEL { 4 } else { 1 }
+}
+
+/// Another lift on a floor, or on any for -1. It's one of the nearest that are far enough away to be somewhere else.
+fn another(ctx: RegionCtx, from: Spot, on: i32) -> Spot? ! AbiError {
+    let (px, pz) = (from.x.floor_div(SIDE), from.z.floor_div(SIDE))
+    var found: List<Spot> = []
+    let least = 5 + i32.saturate(6.0 * try chance(ctx))
+    for ring in least..64 {
+        for k in -ring..ring + 1 {
+            for (x, z) in [(k, -ring), (k, ring), (-ring, k), (ring, k)] {
+                if let s = lift_of(px + x, pz + z) {
+                    if on < 0 or story(s.x, s.z) == on {
+                        found.push(s)
+                    }
+                }
+            }
+        }
+        if found.len() > 5 {
+            break
+        }
+    }
+    if found.is_empty() {
+        return none
+    }
+    return some(found[usize.wrap((try ctx.random_u64()) % u64(found.len()))])
+}
+
+// ---- calling one
+
+/// The next tick a block can change at for the shader to begin with it, at least so many from now.
+fn round_from(now: i64, least: i64) -> i64 {
+    return (now + least + EARLY + ROUND - 1).floor_div(ROUND) * ROUND - EARLY
+}
+
+/// Has a lift come for someone in front of it. False if that wall has none.
+pub fn call(ctx: RegionCtx, world: World, p: Player, x: i32, z: i32, now: i64) -> bool ! AbiError {
+    let spot = lift_at(x, z) else return false
+    let at = try ctx.player_location(p)
+    let (right, deep) = spot.within(at.x, at.z)
+    if deep > 0.0 {
+        return false
+    }
+    let (bx, bz) = spot.outside(0.93, -0.1)
+    let chunk = try ctx.chunk_at(world, spot.x >> 4, spot.z >> 4)
+    var lifts = try Lifts.of(ctx, chunk)
+    if lifts.all.any(|l| l.spot.x == spot.x and l.spot.z == spot.z) {
+        try play(ctx, p, "click", bx, 65.1, bz, 0.8, 1.0)
+        return right.abs() < 3.0
+    }
+    try sound(ctx, world, "lift_comes", bx, 65.1, bz, 1.0)
+    lifts.all.push(Lift { spot: spot, does: CALLED, at: round_from(now, 6) })
+    try lifts.put(ctx, chunk)
+    try go_on(ctx, chunk, spot, now)
+    return true
+}
+
+/// A button in the car, if someone looks at one.
+pub fn press(ctx: RegionCtx, world: World, p: Player, now: i64) -> bool ! AbiError {
+    let ride = try Ride.of(ctx, p)
+    if not ride.rides {
+        return false
+    }
+    let at = try ctx.player_location(p)
+    let (yaw, pitch) = (f64(at.yaw) * PI / 180.0, f64(at.pitch) * PI / 180.0)
+    let (right, deep) = ride.spot.within(at.x, at.z)
+    let (tx, tz) = (-sin(yaw) * cos(pitch), cos(yaw) * cos(pitch))
+    let (ahead_right, ahead_deep) = ride.spot.within(at.x + tx, at.z + tz)
+    let toward = ahead_right - right
+    if toward < 0.05 {
+        return false
+    }
+    // where on the wall at their right hand as they came in. lift.glsl has the same numbers for the plate
+    let far = (WIDE - right) / toward
+    let (across, down) = (0.55 - deep - (ahead_deep - deep) * far, 1.78 - (at.y + EYES - f64(Landing.y() + UP) - sin(pitch) * far))
+    if across < -0.05 or across > 0.35 or down < 0.15 or down > 0.80 {
+        return false
+    }
+    let row = floor((down - 0.175) / 0.096).max(0).min(5)
+    let (bx, bz) = ride.spot.outside(WIDE - 0.05, 0.4)
+    try play(ctx, p, "click", bx, at.y + 1.2, bz, 0.9, 1.0)
+    let chunk = try ctx.chunk_at(world, ride.spot.x >> 4, ride.spot.z >> 4)
+    var lifts = try Lifts.of(ctx, chunk)
+    for l in mut lifts.all {
+        if l.spot.x != ride.spot.x or l.spot.z != ride.spot.z {
+            continue
+        }
+        if row == 5 {
+            // the alarm rings in there, and nobody comes
+            try sound(ctx, world, "bell", bx, at.y + 2.0, bz, 1.0)
+        } else if l.does == OPENS or l.does == OPEN or l.does == CLOSES or l.does == RIDES {
+            if let to = try another(ctx, l.spot, 4 - row) {
+                l.to = to
+                l.found = true
+                try ctx.terrain_request(world, to.x, to.z)
+            }
+            if l.does == OPEN {
+                l.at = l.at.min(round_from(now, 8))
+            }
+        }
+    }
+    try lifts.put(ctx, chunk)
+    return true
+}
+
+fn sound(ctx: RegionCtx, world: World, name: str, x: f64, y: f64, z: f64, loud: f64) ! AbiError {
+    try ctx.world_sound(world, "nowhere:{name}", SOUND_CATEGORY_AMBIENT, Vec3 { x: x, y: y, z: z }, f32.nearest(loud), 1.0f32)
+}
+
+// ---- what comes next
+
+fn go_on(ctx: RegionCtx, chunk: Chunk, spot: Spot, now: i64) ! AbiError {
+    _ = try Turn.after(ctx, TaskOn.Chunk(chunk), u32.wrap(STEP - now % STEP), 0, to_bytes(spot.to_nbt()))
+}
+
+/// Looks at a lift that does something, until it's done.
+@task
+pub fn turn(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    let ok(spot) = Spot.from_nbt(try from_bytes(captures)) else return
+    let world = try ctx.world_by_name(String(WORLD))
+    let now = try ctx.server_tick()
+    let chunk = try ctx.chunk_at(world, spot.x >> 4, spot.z >> 4)
+    var lifts = try Lifts.of(ctx, chunk)
+    for l in mut lifts.all {
+        if l.spot.x == spot.x and l.spot.z == spot.z {
+            try next(ctx, world, mut l, now)
+        }
+    }
+    let busy = lifts.all.any(|l| l.does != IDLE and l.spot.x == spot.x and l.spot.z == spot.z)
+    lifts.all.retain(|l| l.does != IDLE)
+    try lifts.put(ctx, chunk)
+    if busy {
+        try go_on(ctx, chunk, spot, now)
+    }
+}
+
+fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
+    let (x, z) = l.spot.outside(0.0, 0.3)
+    let (low, high) = (f64(Landing.y()) + 1.6, f64(Landing.y() + UP) + 1.6)
+    if now >= l.at {
+        match l.does {
+            CALLED => {
+                try show(ctx, world, l.spot, "lift_coming")
+                l.does = COMES
+                l.at += ROUND
+            }
+            COMES => {
+                try show(ctx, world, l.spot, "lift_opening")
+                try build(ctx, world, l.spot, "car_waiting", true)
+                try sound(ctx, world, "lift_ding", x, low + 0.6, z, 1.0)
+                try sound(ctx, world, "lift_doors", x, low, z, 1.0)
+                try sound(ctx, world, "lift_music", x, low, z, 0.6)
+                l.does = OPENS
+                l.at += EARLY + OPENED
+            }
+            OPENS => {
+                try show(ctx, world, l.spot, "lift_open")
+                l.does = OPEN
+                l.at = round_from(now, if l.found { 8 } else { 190 })
+            }
+            OPEN => {
+                try show(ctx, world, l.spot, "lift_closing")
+                try build(ctx, world, l.spot, "car_leaving", false)
+                try sound(ctx, world, "lift_doors", x, low, z, 1.0)
+                try sound(ctx, world, "lift_doors", x, high, z, 1.0)
+                // nobody stays between the doors
+                for s in try l.spot.people(ctx, world, -1, 1, Landing.y() + UP) {
+                    if s.deep < 0.42 {
+                        try put(ctx, world, s, l.spot, l.spot, s.right, 0.5, UP)
+                    }
+                }
+                l.does = CLOSES
+                l.at += ROUND
+            }
+            CLOSES => {
+                try show(ctx, world, l.spot, "lift")
+                if l.riders.is_empty() {
+                    try clear(ctx, world, l.spot)
+                    l.does = IDLE
+                    return
+                }
+                try car(ctx, world, l.spot, "car")
+                if not l.found {
+                    // it goes where it wants to
+                    if let to = try another(ctx, l.spot, -1) {
+                        l.to = to
+                        l.found = true
+                        try ctx.terrain_request(world, to.x, to.z)
+                    }
+                }
+                try sound(ctx, world, "lift_way", x, high, z, 1.0)
+                l.does = RIDES
+                l.at += ROUND * (2 + i64.saturate(1.9 * try chance(ctx)))
+            }
+            RIDES => {
+                try build(ctx, world, l.spot, "car_arriving", true)
+                try sound(ctx, world, "lift_ding", x, high + 0.6, z, 1.0)
+                try sound(ctx, world, "lift_doors", x, high, z, 1.0)
+                l.does = ARRIVES
+                l.at += EARLY + OPENED
+            }
+            ARRIVES => {
+                try car(ctx, world, l.spot, "car_there")
+                l.does = THERE
+                l.at = now + 400
+            }
+            _ => {
+                // whoever is still in there has had enough time
+                for s in try l.spot.people(ctx, world, -1, 1, Landing.y() + UP) {
+                    try step_out(ctx, world, l, s)
+                }
+                l.riders = []
+            }
+        }
+    }
+    try walk(ctx, world, mut l, now)
+    if (l.does == THERE or l.does == RIDES or l.does == ARRIVES) and l.riders.is_empty() {
+        try clear(ctx, world, l.spot)
+        l.does = IDLE
+    }
+}
+
+/// Sees who walks in and out.
+fn walk(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
+    if l.does < OPENS {
+        return
+    }
+    var aboard: List<Rider> = []
+    let below = l.does == OPEN or (l.does == OPENS and l.at - now < 26)
+    for s in try l.spot.people(ctx, world, -1, 1, Landing.y() + UP) {
+        let was = l.riders.find(|r| r.who == s.who)
+        let goes_out = s.deep < 0.12 or (s.deep < 0.45 and s.deep < (if let r = was { r.deep } else { s.deep }) - 0.01)
+        if goes_out and (below or l.does == CLOSES) {
+            // back into the room
+            try put(ctx, world, s, l.spot, l.spot, s.right, -0.42, 0)
+            try left(ctx, s.who, none)
+        } else if goes_out and (l.does == THERE or l.does == ARRIVES) {
+            try step_out(ctx, world, l, s)
+        } else {
+            aboard.push(Rider { who: s.who, deep: s.deep })
+        }
+    }
+    if below {
+        for s in try l.spot.people(ctx, world, -1, -1, Landing.y()) {
+            // up against what's drawn as a hole
+            if s.deep > -0.36 and s.right.abs() < DOORS - 0.12 and s.y < f64(Landing.y()) + 1.3 {
+                try put(ctx, world, s, l.spot, l.spot, s.right, 0.2, UP)
+                aboard.push(Rider { who: s.who, deep: 0.2 })
+                let p = try ctx.player_by_uuid(s.who)
+                try (Ride { rides: true, spot: l.spot }).put(ctx, p)
+                var ears = try Ears.of(ctx, p)
+                try quiet(ctx, p, mut ears)
+                try ears.put(ctx, p)
+                try hush(ctx, p, "lift_music")
+                let (x, z) = l.spot.outside(0.0, 1.0)
+                try play(ctx, p, "lift_music", x, f64(Landing.y() + UP) + 2.3, z, 1.0, 1.0)
+            }
+        }
+    }
+    l.riders = aboard
+}
+
+/// Takes someone out of a car that's there, to where that is.
+fn step_out(ctx: RegionCtx, world: World, l: Lift, s: Someone) ! AbiError {
+    let to = if l.found { l.to } else { l.spot }
+    try put(ctx, world, s, l.spot, to, s.right, -0.45, 0)
+    try left(ctx, s.who, some(to))
+}
+
+/// Notes that someone isn't in the car any more, and which lift they came out of if that's another one.
+fn left(ctx: RegionCtx, who: Uuid, to: Spot?) ! AbiError {
+    let p = try ctx.player_by_uuid(who)
+    for name in ["lift_music", "lift_way"] {
+        try hush(ctx, p, name)
+    }
+    try (Ride { rides: false, out: to != none, spot: to ?? Spot {} }).put(ctx, p)
+}
+
+/// Puts someone at a place in or in front of a lift, as they stood in or before another.
+fn put(ctx: RegionCtx, world: World, s: Someone, from: Spot, to: Spot, right: f64, deep: f64, up: i32) ! AbiError {
+    let p = try ctx.player_by_uuid(s.who)
+    let (x, z) = to.outside(right.max(0.32 - DOORS).min(DOORS - 0.32), deep)
+    let y = f64(Landing.y() + up) + (s.y - s.y.floor()).min(0.15)
+    let yaw = s.yaw + f64((to.faces - from.faces) * 90)
+    try ctx.player_teleport(p, Location { world: world.raw, x: x, y: y, z: z, yaw: f32.nearest(yaw), pitch: f32.nearest(s.pitch) })
+}
+
+// ---- its blocks
+
+fn place_at(ctx: RegionCtx, world: World, at: BlockPos, state: String) ! AbiError {
+    // seen by clients, with no neighbour updated
+    try ctx.block_set(world, at, try ctx.block_state_resolve(state), 18)
+}
+
+fn show(ctx: RegionCtx, world: World, spot: Spot, name: str) ! AbiError {
+    try place_at(ctx, world, spot.block(0, 0, Landing.y() + 1), spot.state(name))
+}
+
+fn car(ctx: RegionCtx, world: World, spot: Spot, name: str) ! AbiError {
+    try place_at(ctx, world, spot.block(0, 0, Landing.y() + UP + 1), spot.state(name))
+}
+
+/// Makes a lift's car, with its front open or not: what one can't see but stands on and in, some light, and the block that's all one sees.
+fn build(ctx: RegionCtx, world: World, spot: Spot, name: str, open: bool) ! AbiError {
+    let y = Landing.y() + UP
+    for deep in -2..3 {
+        for right in -1..3 {
+            let inner = right >= 0 and right <= 1 and deep >= -1 and deep <= 1
+            for up in -1..3 {
+                let what = if up == -1 or up == 2 or not inner {
+                    "minecraft:barrier"
+                } else if deep == -1 {
+                    if open { "minecraft:air" } else { "minecraft:barrier" }
+                } else {
+                    "minecraft:light[level=12]"
+                }
+                if right != 0 or deep != 0 or up != 1 {
+                    try place_at(ctx, world, spot.block(right, deep, y + up), String(what))
+                }
+            }
+        }
+    }
+    try car(ctx, world, spot, name)
+}
+
+/// Takes the car away again.
+fn clear(ctx: RegionCtx, world: World, spot: Spot) ! AbiError {
+    for deep in -2..3 {
+        for right in -1..3 {
+            for up in -1..3 {
+                try place_at(ctx, world, spot.block(right, deep, Landing.y() + UP + up), String("minecraft:air"))
+            }
+        }
+    }
+}
+
+// ---- for someone in the level, every beat
+
+/// Has the lift someone came out of stand open behind them and close, and puts lifts right that were on their way as the server went
+/// down. False for someone up there without one.
+pub fn ride_on(ctx: RegionCtx, world: World, p: Player, at: Location, now: i64) -> bool ! AbiError {
+    let ride = try Ride.of(ctx, p)
+    if at.y > 100.0 {
+        if not ride.rides {
+            // they can still be on their way out
+            return ride.out
+        }
+        let lifts = try Lifts.of(ctx, try ctx.chunk_at(world, ride.spot.x >> 4, ride.spot.z >> 4))
+        return lifts.all.any(|l| l.spot.x == ride.spot.x and l.spot.z == ride.spot.z)
+    }
+    if ride.rides or ride.out {
+        let spot = ride.spot
+        if ride.out {
+            // the level around it can still be on its way
+            let ok(chunk) = ctx.chunk_at(world, spot.x >> 4, spot.z >> 4) else return true
+            var lifts = try Lifts.of(ctx, chunk)
+            if not lifts.all.any(|l| l.spot.x == spot.x and l.spot.z == spot.z) {
+                try show(ctx, world, spot, "lift_open")
+                try build(ctx, world, spot, "car_waiting", true)
+                lifts.all.push(Lift { spot: spot, does: OPEN, at: round_from(now, 40) })
+                try lifts.put(ctx, chunk)
+                try go_on(ctx, chunk, spot, now)
+            }
+        }
+        try Ride.clear(ctx, p)
+        return true
+    }
+    if now % 40 >= 5 {
+        return true
+    }
+    let (px, pz) = (floor(at.x).floor_div(SIDE), floor(at.z).floor_div(SIDE))
+    for i in 0..9 {
+        let s = lift_of(px + i % 3 - 1, pz + i / 3 - 1) else continue
+        if (f64(s.x) - at.x).abs() > 24.0 or (f64(s.z) - at.z).abs() > 24.0 {
+            continue
+        }
+        let ok(chunk) = ctx.chunk_at(world, s.x >> 4, s.z >> 4) else continue
+        if (try Lifts.of(ctx, chunk)).all.any(|l| l.spot.x == s.x and l.spot.z == s.z) {
+            continue
+        }
+        let is_ = try ctx.block_state_name(try ctx.block_get(world, s.block(0, 0, Landing.y() + 1)))
+        if is_.starts_with("nowhere:lift_") {
+            try show(ctx, world, s, "lift")
+            try clear(ctx, world, s)
+        }
+    }
+    return true
+}

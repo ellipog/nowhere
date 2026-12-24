@@ -36,7 +36,7 @@ fn main() ! Error {
         }
         return
     }
-    let world = World { laid: lay(l, furnish(l, 1)) }
+    let world = World { laid: lay(l, furnish(l, 1)), more: Map() }
     let states = world.laid.palette.states.map(|s| s == "nowhere:{given[0]}" or s.starts_with("nowhere:{given[0]}["))
     var found: List<(i32, String)> = []
     for bz in z - FAR..z + FAR {

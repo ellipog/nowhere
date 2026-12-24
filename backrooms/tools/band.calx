@@ -61,7 +61,7 @@ const CHORDS: [(f64, [f64; 3]); 22] = [
     (41.0, [57.0, 62.0, 65.0]),
 ]
 
-fn pitch(key: f64) -> f64 {
+pub fn pitch(key: f64) -> f64 {
     return 440.0 * pow(2.0, (key - 69.0) / 12.0)
 }
 
@@ -85,7 +85,7 @@ fn bowed(w: mut Sound, at: f64, long: f64, key: f64, loud: f64, off: f64) {
 }
 
 /// A string that's plucked or struck.
-fn struck(w: mut Sound, at: f64, key: f64, loud: f64, long: f64) {
+pub fn struck(w: mut Sound, at: f64, key: f64, loud: f64, long: f64) {
     let first = usize.wrap(i32.saturate(at * RATE))
     let high = pitch(key)
     for i in 0..i32.saturate(long * 5.0 * RATE) {

@@ -4,7 +4,7 @@ module models
 import std.fs.{make_dir_all, write_text}
 import std.math.{PI, cos, sin}
 import dice.{dice}
-import furniture.{furniture_blocks, furniture_models, parted, rows_of, stem_rows, when_of, whole_of, wires}
+import furniture.{bare_stem_rows, furniture_blocks, furniture_models, parted, rows_of, stem_rows, when_of, whole_of, wires}
 import level.{chance}
 import parts.{SWAYS}
 import patches.{patches}
@@ -314,7 +314,16 @@ pub fn models() ! Error {
     try write_text("{states}/tripwire.json", parted(strings))
     try write_text("{states}/iron_trapdoor.json", "\{\"variants\": \{\n{doors.join(",\n")}\n\}\}\n")
     var rows: List<String> = []
-    var others: List<String> = ["\{\"up\": \"false\"\}"]
+    var others: List<String> = []
+    for i in 0..32 {
+        let s = sides(i)
+        let when = "\{\"up\": \"false\", \"down\": \"{i & 16 != 0}\", \"north\": \"{s.0}\", \"east\": \"{s.1}\", \"south\": \"{s.2}\", \"west\": \"{s.3}\"\}"
+        if let lifts = bare_stem_rows(usize.wrap(i), when.copy()) {
+            rows.extend(lifts)
+        } else {
+            others.push(when)
+        }
+    }
     for i in 0..16 {
         let s = sides(i)
         let when = "\{\"up\": \"true\", \"down\": \"true\", \"north\": \"{s.0}\", \"east\": \"{s.1}\", \"south\": \"{s.2}\", \"west\": \"{s.3}\"\}"

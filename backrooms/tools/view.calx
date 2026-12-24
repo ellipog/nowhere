@@ -19,6 +19,10 @@
 //   area=2    as if the place were of this kind: 1 dead lamps, 2 water, 3 tiles, 4 a ward
 //   program=5   every computer runs this one of tools/programs.calx. With `all` it's each of them, on the first computer
 //   figure=5.5,9.5,90   someone stands at that x and z, with their body facing that way and their head to the camera
+//   lift=open         what every lift does: coming, opening, open or closing. Each takes 3.2 seconds, and starts when `time` is a
+//                     multiple of that
+//   car=5,9,waiting   the car over the lift whose left block is at that x and z, 136 blocks up, and what it does: shut, waiting,
+//                     leaving, arriving or there
 //   plain     as it looks to those whose game doesn't use the pack's shaders, such as with Sodium
 //   timing    says how long the graphics card takes, with what's behind the walls drawn too
 //   count     says how many faces each kind of block has around there
@@ -54,6 +58,8 @@ const ATLAS: i32 = 4096
 const CORNER: i32 = 16
 /// How many pieces across to look for a thing in.
 const PIECES: i32 = 61
+/// How far over its lift a car is.
+const CAR_UP: i32 = 136
 /// How the game lays out the numbers a face is drawn from.
 const FACE: i32 = 2
 const SHAPE: i32 = 8
@@ -292,6 +298,7 @@ fn main() ! Error {
     var area = String()
     var runs = String()
     var stood: List<f64> = []
+    var (lifts, car) = (String(), String())
     for a in args() {
         if a == "cam" {
             cam = true
@@ -320,6 +327,10 @@ fn main() ! Error {
             area = s.copy()
         } else if let ("figure", s) = a.split_once("=") {
             stood = s.split(",").map(|n| f64.parse(n) ?? 0.0)
+        } else if let ("lift", s) = a.split_once("=") {
+            lifts = s.copy()
+        } else if let ("car", s) = a.split_once("=") {
+            car = s.copy()
         } else if let ("program", s) = a.split_once("=") {
             runs = s.copy()
         } else {
@@ -329,8 +340,19 @@ fn main() ! Error {
     let level = (try Image.open("pack/assets/backrooms/textures/block/level.png")).to(Kind.Rgba)
     assert(level.width() == WIDE and level.height() == TALL)
     let l = make(1)
-    let world = World { laid: lay(l, furnish(l, 1)) }
-    let states = world.laid.palette.states.copy()
+    var world = World { laid: lay(l, furnish(l, 1)), more: Map() }
+    var states = world.laid.palette.states.copy()
+    if lifts.len() > 0 {
+        states = states.map(|s| s.replace("nowhere:lift[", "nowhere:lift_{lifts}["))
+    }
+    if car.len() > 0 {
+        let parts = car.split(",").map(|s| s.copy())
+        let (cx, cz) = (i32.parse(parts[0]) ?? 0, i32.parse(parts[1]) ?? 0)
+        let under = states[world.at(cx, FLOOR_Y + 1, cz)].copy()
+        let (_, faces) = under.split_once("[") else fail "there's no lift at {cx} {cz}, but {under}"
+        states.push("nowhere:car{if parts[2] == "shut" { String() } else { "_{parts[2]}" }}[{faces}")
+        world.more.insert((cx, FLOOR_Y + 1 + CAR_UP, cz), states.len() - 1)
+    }
     // every shape once, whichever faces have it
     var numbers: List<u8> = []
     var made: List<Model> = []
@@ -444,7 +466,14 @@ fn main() ! Error {
         var most = 0
         // how many of a block's faces are drawn, by the side they're on
         var kinds: LinkedMap<String, (i32, i32, i32, i32)> = LinkedMap()
+        var stories: List<i32> = []
         for sy in (FLOOR_Y - 1).floor_div(16)..(FLOOR_Y + LAYERS - 2).floor_div(16) + 1 {
+            stories.push(sy)
+        }
+        if car.len() > 0 {
+            stories.push((FLOOR_Y + 1 + CAR_UP).floor_div(16))
+        }
+        for sy in stories {
             for sz in bz.floor_div(16) - REACH..bz.floor_div(16) + REACH + 1 {
                 for sx in bx.floor_div(16) - REACH..bx.floor_div(16) + REACH + 1 {
                     var words: [List<u8>; 2] = [[], []]
