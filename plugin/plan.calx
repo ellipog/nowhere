@@ -1,0 +1,34 @@
+/// What stands where in the level, by its plan: nothing here looks at the world.
+module plan
+
+import level.{D, LEVEL, NOISY, NOISY_FIRST, STATES, W}
+import pieces.{ACROSS, DOWN, SIDE, piece_at, set_at}
+
+/// The lift among what's noisy in a piece.
+pub const LIFT: i32 = 11
+
+/// Whether there's wall at a place.
+pub fn is_wall(x: i32, z: i32) -> bool {
+    let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
+    let (column, row) = piece_at(px, pz)
+    let (sx, sz) = (x + (column - px) * SIDE, z + (row - pz) * SIDE)
+    return STATES[usize(LEVEL[usize.wrap((2 * D + sz) * W + sx)])].starts_with("nowhere:wall")
+}
+
+/// The lift in one of the level's pieces, if it has one: the left of its three blocks, and which way it faces from north around by
+/// the east.
+pub fn lift_in(px: i32, pz: i32) -> (i32, i32, i32)? {
+    let set = set_at(px, pz)
+    if set == 0 {
+        return none
+    }
+    let (column, row) = piece_at(px, pz)
+    let first = (set - 1) * usize.wrap(ACROSS * DOWN) + usize.wrap(row * ACROSS + column)
+    for k in NOISY_FIRST[first]..NOISY_FIRST[first + 1] {
+        let (kind, x, _, z, faces) = NOISY[k]
+        if i32(kind) == LIFT {
+            return some((px * SIDE + x, pz * SIDE + z, i32.wrap(u32.wrap(faces))))
+        }
+    }
+    return none
+}

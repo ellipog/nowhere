@@ -116,6 +116,8 @@ struct Bot {
     ticks: i32 = 0
     /// How many blocks it clicked.
     uses: i32 = 0
+    /// What was last put in one of its slots, as it came.
+    slot: List<u8> = []
     /// The last dialog's text box, its name and what was in it, and what its buttons are called, without the number at the end.
     field: String = ""
     shown: String = ""
@@ -353,6 +355,10 @@ impl Bot {
             let (x, y, z) = (part[0], part[1], part[2])
             let away = ((x - self.x) * (x - self.x) + (y - self.y) * (y - self.y) + (z - self.z) * (z - self.z)).sqrt()
             self.says("hears {name[8..]}, {away:.1} blocks away at {x} {y} {z}, {f32_be(rest, at + 12):.2} loud, at {self.time + i64(self.ticks - self.told)}")
+        } else if id == 21 or id == 111 {
+            self.slot = rest.copy()
+        } else if id == 60 {
+            self.says("reads {readings(self.slot)}")
         } else if id == 143 {
             self.says(String("the dialog closes"))
         } else if id == 144 {
@@ -412,6 +418,23 @@ impl Bot {
             self.send(13, [])
         }
     }
+}
+
+/// All that's text in some bytes, without what's shorter than four letters.
+fn readings(bytes: List<u8>) -> String {
+    var out: List<String> = []
+    var row: List<u8> = []
+    for b in bytes {
+        if (b >= 32 and b < 127) or b == 10 {
+            row.push(b)
+            continue
+        }
+        if row.len() > 3 {
+            out.push(String.from_utf8(row.copy()) ?? "")
+        }
+        row.clear()
+    }
+    return out.join(" | ").replace("\n", " / ")
 }
 
 fn main() ! String {

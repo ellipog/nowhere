@@ -1,0 +1,359 @@
+// Makes the paper people read in there: the sheet a book opens as, what's drawn, stamped or stuck on it, and the pack's fonts.
+//
+//   calx run --release tools/paper.calx
+//
+// All sizes are in the pixels the game's own screens are made of. plugin/papers.calx puts the marks where they go.
+
+import std.font.{Font}
+import std.fs.{make_dir_all, write_text}
+import std.image.{Color, Image, Kind}
+import noise.{clamp, clouds, hash, int, mix, noise, smooth}
+import place.{enter}
+import std.math.{cos, sin}
+
+type Ink = (f64, f64, f64, f64)
+
+const CLEAR: Ink = (0.0, 0.0, 0.0, 0.0)
+
+/// A picture so many units big, each so many pixels, from the color and how much there is of it at each place.
+fn drawn<F: Fn(f64, f64) -> Ink>(wide: f64, high: f64, fine: f64, at: F) -> Image {
+    let (w, h) = (usize.wrap(int(wide * fine + 0.5)), usize.wrap(int(high * fine + 0.5)))
+    var px: List<u8> = []
+    for y in 0usize..h {
+        for x in 0usize..w {
+            var sum = (0.0, 0.0, 0.0, 0.0)
+            for k in 0usize..9 {
+                let c = at((f64.nearest(x) + (f64.nearest(k % 3) + 0.5) / 3.0) / fine, (f64.nearest(y) + (f64.nearest(k / 3) + 0.5) / 3.0) / fine)
+                let a = clamp(c.3)
+                sum = (sum.0 + c.0 * a, sum.1 + c.1 * a, sum.2 + c.2 * a, sum.3 + a)
+            }
+            let a = sum.3.max(1.0e-9)
+            for v in [sum.0 / a, sum.1 / a, sum.2 / a, sum.3 / 9.0] {
+                px.push(u8.wrap(i32.saturate(clamp(v) * 255.0 + 0.5)))
+            }
+        }
+    }
+    // as wide as it was asked for, whatever is in it: the game leaves out what's clear at the right of a letter
+    let last = px.len() - 1
+    px[last] = px[last].max(1)
+    return Image.from_pixels(w, h, Kind.Rgba, px)
+}
+
+/// How much of a line so wide covers a place that's so far from its middle.
+fn stroke(away: f64, wide: f64) -> f64 {
+    return smooth(0.12, -0.12, away.abs() - wide / 2.0)
+}
+
+/// How far a place is from a line between two others.
+fn off(x: f64, y: f64, a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    let u = clamp(((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy))
+    return ((x - a.0 - u * dx) * (x - a.0 - u * dx) + (y - a.1 - u * dy) * (y - a.1 - u * dy)).sqrt()
+}
+
+/// A place's own small shake, for lines drawn by hand.
+fn shake(x: f64, y: f64, much: f64, seed: i32) -> f64 {
+    return much * (noise(x * 0.35, y * 0.35, 4096, 4096, seed) - 0.5)
+}
+
+// ---- the sheet
+
+const LEFT: f64 = 21.0
+const RIGHT: f64 = 167.5
+const TOP: f64 = 2.0
+const BOTTOM: f64 = 182.5
+
+fn sheet(x: f64, y: f64) -> Ink {
+    // its edges aren't quite straight, and a corner is gone
+    let left = LEFT + 0.5 * noise(3.0, y * 0.12, 64, 4096, 1)
+    let right = RIGHT + 0.5 * noise(7.0, y * 0.11, 64, 4096, 2)
+    let top = TOP + 0.5 * noise(x * 0.12, 2.0, 4096, 64, 3)
+    let low = BOTTOM + 0.6 * noise(x * 0.10, 5.0, 4096, 64, 4)
+    let torn = (right - x) + (low - y) - 9.0 - 2.4 * noise(x * 0.8, y * 0.8, 4096, 4096, 5) - 1.0 * noise(x * 2.7, y * 2.7, 4096, 4096, 6)
+    let inside = (x - left).min(right - x).min(y - top).min(low - y).min(torn * 0.7)
+    if inside < 0.0 {
+        // what it casts on what's behind it
+        let away = -((x - left - 1.0).min(right + 1.0 - x).min(y - top - 1.5).min(low + 1.5 - y))
+        return (0.05, 0.04, 0.03, 0.45 * smooth(3.4, -0.5, away))
+    }
+    let (u, v) = (x / 192.0, y / 192.0)
+    // folded in three, and once down the middle
+    let middle = (LEFT + RIGHT) / 2.0
+    var light = 1.0
+    for (at, wide) in [(TOP + (BOTTOM - TOP) / 3.0, 0.9), (TOP + (BOTTOM - TOP) * 2.0 / 3.0, 1.1)] {
+        let d = y - at - 0.5 * noise(x * 0.09, at, 4096, 4096, 8)
+        light += 0.05 * smooth(-wide, 0.0, d) * smooth(wide * 0.4, 0.0, d) - 0.13 * smooth(0.0, 0.25, d) * smooth(wide * 2.2, 0.2, d)
+        light -= 0.035 * smooth(26.0, 0.0, d.abs()) * (if d > 0.0 { 1.0 } else { -0.5 })
+    }
+    let across = x - middle - 0.4 * noise(4.0, y * 0.08, 64, 4096, 9)
+    light += 0.03 * smooth(-0.8, 0.0, across) * smooth(0.3, 0.0, across) - 0.07 * smooth(0.0, 0.2, across) * smooth(1.6, 0.1, across)
+    // crumpled once and smoothed out again: lit by how it slopes
+    let bumps = |a: f64, b: f64| clouds(a, b, 5, 5, 4, 11) + 0.35 * (2.0 * clouds(a, b, 9, 9, 2, 12) - 1.0).abs()
+    light += 1.1 * (bumps(u, v) - bumps(u + 0.004, v + 0.005))
+    // fibers
+    light += 0.030 * (noise(x * 4.0, y * 4.0, 4096, 4096, 13) - 0.5) + 0.022 * (noise(x * 0.8 + 9.0, y * 6.0, 4096, 4096, 14) - 0.5)
+    let old = smooth(0.42, 0.85, clouds(u, v, 3, 3, 5, 15))
+    let brown = clamp(0.42 * smooth(11.0, 0.0, inside) * (0.35 + clouds(u, v, 8, 8, 4, 16)) + 0.30 * old + 0.10)
+    // where something was spilled long ago, darkest at its edge
+    let wet = clouds(u, v, 4, 4, 4, 18) + 0.55 * smooth(66.0, 10.0, ((x - 152.0) * (x - 152.0) + (y - 150.0) * (y - 150.0)).sqrt()) - 0.98
+    let spill = 0.18 * smooth(0.0, 0.03, wet) + 0.40 * smooth(0.0, 0.012, wet) * smooth(0.045, 0.012, wet)
+    let speck = if hash(int(x * 1.6), int(y * 1.6), 19) > 0.9975 { 0.3 } else { 0.0 }
+    let c = (mix(0.915, 0.735, brown), mix(0.885, 0.610, brown), mix(0.800, 0.430, brown))
+    let k = clamp(spill + speck)
+    let torn_edge = 0.10 * smooth(1.2, 0.0, torn)
+    return (light * mix(c.0, 0.60, k) + torn_edge, light * mix(c.1, 0.45, k) + torn_edge, light * mix(c.2, 0.29, k) + torn_edge, smooth(0.0, 0.18, inside))
+}
+
+/// The arrows at the bottom that turn the page, drawn in pencil.
+fn arrow(back: bool, lit: bool) -> Image {
+    return drawn(23.0, 13.0, 4.0, |x0, y0| {
+        let x = if back { 23.0 - x0 } else { x0 }
+        let (sx, sy) = (x + shake(x, y0, 1.0, 21), y0 + shake(x, y0, 1.4, 22))
+        let d = off(sx, sy, (2.5, 7.0), (19.5, 6.4)).min(off(sx, sy, (19.5, 6.4), (13.5, 2.6))).min(off(sx, sy, (19.5, 6.4), (14.2, 10.6)))
+        let much = stroke(d, if lit { 1.5 } else { 1.0 }) * (0.65 + 0.5 * noise(x * 3.0, y0 * 3.0, 4096, 4096, 23))
+        if lit { (0.60, 0.17, 0.13, much) } else { (0.27, 0.25, 0.24, much) }
+    })
+}
+
+// ---- marks
+
+/// The lines of ruled paper, for the upper seven rows of writing or for the ones under it.
+fn rules(from: f64) -> Image {
+    return drawn(121.0, 63.0, 2.0, |x, y0| {
+        let y = y0 + from
+        let row = y - 8.6 - ((y - 8.6) / 9.0 + 0.5).floor() * 9.0
+        let faint = 0.55 + 0.35 * noise(x * 0.3, y, 4096, 4096, 31)
+        let blue = stroke(row, 0.42) * smooth(0.0, 2.0, x) * smooth(121.0, 118.5, x) * faint * 0.62
+        let red = stroke(x - 5.4, 0.45) * faint * 0.7
+        if red > blue { (0.72, 0.30, 0.28, red) } else { (0.42, 0.52, 0.66, blue) }
+    })
+}
+
+
+fn line() -> Image {
+    return drawn(112.0, 4.0, 4.0, |x, y| {
+        // typed as a row of dashes
+        let ink = 0.75 + 0.45 * (noise(x * 0.9, y * 3.0, 4096, 4096, 33) - 0.5) - 0.4 * smooth(0.30, 0.42, ((x / 3.6) - (x / 3.6).floor() - 0.5).abs())
+        (0.17, 0.16, 0.15, stroke(y - 0.9 + shake(x, 0.0, 0.25, 34), 0.62) * ink)
+    })
+}
+
+/// Where a cup stood.
+fn ring(x: f64, y: f64) -> Ink {
+    let (dx, dy) = (x - 23.0, y - 23.0)
+    let r = (dx * dx + dy * dy).sqrt() + shake(x, y, 1.6, 41)
+    let turn = noise(x * 0.09, y * 0.09, 4096, 4096, 42)
+    let edge = smooth(1.5, 0.2, (r - 18.6).abs()) * (0.35 + 0.75 * turn) + 0.45 * smooth(0.5, 0.0, (r - 20.3).abs()) * smooth(0.35, 0.65, turn)
+    let inner = 0.10 * smooth(19.0, 17.0, r) * noise(x * 0.2, y * 0.2, 4096, 4096, 43)
+    let dx1 = x - 40.5
+    let dy1 = y - 38.0
+    let drop = 0.6 * smooth(1.5, 1.0, (dx1 * dx1 + dy1 * dy1).sqrt())
+    return (0.42, 0.27, 0.14, clamp(0.62 * edge + inner + drop * 0.6))
+}
+
+fn tick(ticked: bool) -> Image {
+    return drawn(8.0, 8.0, 6.0, |x, y| {
+        let edge = (x - 3.6).abs().max((y - 4.4).abs())
+        let box = 0.85 * stroke(edge - 2.6, 0.55)
+        let (sx, sy) = (x + shake(x, y, 0.5, 51), y + shake(x, y, 0.5, 52))
+        let pen = if ticked { stroke(off(sx, sy, (1.6, 1.5), (6.6, 7.4)), 0.8).max(stroke(off(sx, sy, (6.9, 1.0), (1.2, 7.6)), 0.8)) } else { 0.0 }
+        if pen > box { (0.17, 0.23, 0.47, pen) } else { (0.17, 0.16, 0.15, box) }
+    })
+}
+
+/// A stamp that says something, not quite straight and with too little ink.
+fn stamp(font: Font, said: str, under: str, ink: (f64, f64, f64), tilt: f64, seed: i32) -> Image {
+    let fine = 8.0
+    var plate = Image.new(496, 192, Kind.Gray, Color.gray(0))
+    let text = String(said)
+    let size = 112.0f64.min(112.0 * 420.0 / font.measure(text.copy(), 112.0))
+    let wide = font.measure(text.copy(), size)
+    plate.draw_text(i64.round((496.0 - wide) / 2.0), i64.round(66.0 - size * 0.42), text, font, size, Color.gray(255))
+    let small = String(under)
+    plate.draw_text(i64.round((496.0 - font.measure(small.copy(), 34.0)) / 2.0), 116, small, font, 34.0, Color.gray(255))
+    let soft = plate.blur(1.2)
+    return drawn(62.0, 26.0, 4.0, |x, y| {
+        let (dx, dy) = (x - 31.0, y - 13.0)
+        let (px, py) = (31.0 + dx * cos(tilt) + dy * sin(tilt), 12.0 - dx * sin(tilt) + dy * cos(tilt))
+        let (ix, iy) = (int(px * fine), int(py * fine))
+        var much = if ix >= 0 and iy >= 0 and ix < 496 and iy < 192 { f64(soft.get(usize.wrap(ix), usize.wrap(iy)).r) / 255.0 } else { 0.0 }
+        // two frames around it
+        let edge = ((px - 31.0).abs() - 28.4).max((py - 11.5).abs() - 9.0)
+        much = much.max(stroke(edge, 0.9)).max(stroke(edge + 1.5, 0.4))
+        let dry = smooth(0.25, 0.62, noise(x * 0.35, y * 0.35, 4096, 4096, seed) * 0.6 + noise(x * 1.7, y * 1.7, 4096, 4096, seed + 1) * 0.5)
+        (ink.0, ink.1, ink.2, much * (0.12 + 0.72 * dry))
+    })
+}
+
+/// A pin from above, with what it casts.
+fn pin(x: f64, y: f64) -> Ink {
+    let head = far(x - 5.4, y - 5.4)
+    if head < 4.6 {
+        let shine = smooth(1.6, 0.4, far(x - 4.0, y - 3.9))
+        let round = 1.0 - 0.45 * smooth(1.0, 4.6, head) + 0.10 * (stroke(head - 2.9, 0.5))
+        return (0.72 * round + 0.5 * shine, 0.13 * round + 0.5 * shine, 0.11 * round + 0.5 * shine, smooth(4.6, 4.35, head))
+    }
+    return (0.08, 0.06, 0.04, 0.42 * smooth(5.0, 3.2, far(x - 7.0, y - 7.4)))
+}
+
+fn far(x: f64, y: f64) -> f64 {
+    return (x * x + y * y).sqrt()
+}
+
+/// How far a place is from the wire of a loop so wide, between two heights.
+fn bend(x: f64, y: f64, wide: f64, top: f64, low: f64) -> f64 {
+    return (far(x, y - y.max(top + wide).min(low - wide)) - wide).abs()
+}
+
+/// A paper clip over the top edge.
+fn clip(x: f64, y: f64) -> Ink {
+    let wire = bend(x - 5.5, y, 3.6, 0.8, 19.0).min(bend(x - 5.5, y, 2.1, 3.4, 16.2) + (if y < 7.0 and x > 5.5 { 9.0 } else { 0.0 }))
+    let cast = smooth(0.8, 0.1, wire - 0.2)
+    let much = stroke(wire, 0.95)
+    let shine = 0.62 + 0.30 * smooth(0.3, 0.0, (wire - 0.1).abs()) - 0.12 * smooth(0.0, 18.0, y)
+    return if much > 0.3 { (shine, shine * 1.01, shine * 1.04, much) } else { (0.1, 0.08, 0.06, 0.35 * cast) }
+}
+
+const CROSSED: Ink = (0.62, 0.15, 0.12, 0.92)
+
+fn here(x: f64, y: f64) -> Ink {
+    let (sx, sy) = (x + shake(x, y, 1.0, 61), y + shake(x, y, 1.0, 62))
+    let much = stroke(off(sx, sy, (1.6, 1.4), (7.2, 7.8)), 1.15).max(stroke(off(sx, sy, (7.4, 1.2), (1.4, 7.4)), 1.05))
+    return (CROSSED.0, CROSSED.1, CROSSED.2, much * CROSSED.3)
+}
+
+/// A lift, as someone draws one: a box with an arrow up and one down.
+fn lift(x: f64, y: f64) -> Ink {
+    let (sx, sy) = (x + shake(x, y, 0.9, 63), y + shake(x, y, 0.9, 64))
+    let edge = ((sx - 6.0).abs() - 4.6).max((sy - 6.0).abs() - 4.8)
+    let arrows = off(sx, sy, (3.9, 8.6), (3.9, 3.6)).min(off(sx, sy, (3.9, 3.4), (2.5, 5.2))).min(off(sx, sy, (3.9, 3.4), (5.3, 5.2))).min(off(sx, sy, (8.1, 3.4), (8.1, 8.4))).min(off(sx, sy, (8.1, 8.6), (6.7, 6.8))).min(off(sx, sy, (8.1, 8.6), (9.5, 6.8)))
+    let paper = 0.8 * smooth(0.0, -0.4, edge)
+    let much = stroke(edge, 0.85).max(stroke(arrows, 0.7))
+    return if much > 0.25 { (0.17, 0.23, 0.47, much) } else { (0.90, 0.86, 0.76, paper) }
+}
+
+/// A ring around something that matters, drawn twice.
+fn circled(x: f64, y: f64) -> Ink {
+    let (sx, sy) = (x + shake(x, y, 1.3, 65) - 6.0, y + shake(x, y, 1.3, 66) - 6.0)
+    let much = stroke((sx * sx + sy * sy * 1.15).sqrt() - 4.9, 0.8).max(0.8 * stroke(((sx - 0.5) * (sx - 0.5) * 1.2 + (sy + 0.4) * (sy + 0.4)).sqrt() - 4.5, 0.6)).max(stroke(((sx * sx + sy * sy).sqrt()), 1.3))
+    return (CROSSED.0, CROSSED.1, CROSSED.2, much * CROSSED.3)
+}
+
+fn north(x: f64, y: f64) -> Ink {
+    let (sx, sy) = (x + shake(x, y, 0.7, 67), y + shake(x, y, 0.7, 68))
+    let up = off(sx, sy, (4.5, 12.6), (4.5, 6.4))
+    let n = off(sx, sy, (2.9, 4.8), (2.9, 0.8)).min(off(sx, sy, (2.9, 0.8), (6.1, 4.8))).min(off(sx, sy, (6.1, 4.8), (6.1, 0.8)))
+    let tip = off(sx, sy, (4.5, 6.2), (2.6, 8.6)).min(off(sx, sy, (4.5, 6.2), (6.4, 8.6)))
+    return (0.17, 0.23, 0.47, stroke(up.min(n).min(tip), 0.8) * 0.95)
+}
+
+/// A block of wall on a map, three units wide: hatched in pencil, with a line at each side that isn't wall as well.
+fn wall(sides: i32, way: i32) -> Image {
+    return drawn(3.0, 3.0, 10.0, |x, y| {
+        let seed = 71 + way * 7
+        let grain = 0.55 + 0.75 * noise(x * 4.0 + 31.0 * f64(sides), y * 4.0, 4096, 4096, seed)
+        let slant = (x + y + 0.25 * (noise(x * 0.9, y * 0.9, 4096, 4096, seed + 1) - 0.5)) / 1.5
+        var much = 0.55 * smooth(0.36, 0.20, (slant - (slant + 0.5).floor()).abs()) * grain
+        for (k, d) in [(y, x), (3.0 - x, y), (3.0 - y, x), (x, y)].enumerate() {
+            if sides & (1 << i32.wrap(u32.wrap(k))) == 0 {
+                let bent = 0.35 + 0.28 * (noise(d.1 * 0.8 + 11.0 * f64(way), f64(i32.wrap(u32.wrap(k))), 4096, 4096, seed + 2) - 0.5)
+                much = much.max(0.95 * smooth(0.36, 0.14, (d.0 - bent).abs()) * grain)
+            }
+        }
+        // the last column has to have something in it, or the next block comes too soon
+        (0.24, 0.23, 0.23, much.max(if x > 2.9 { 0.03 } else { 0.0 }))
+    })
+}
+
+// ---- the fonts
+
+fn char_of(n: u32) -> String {
+    var out = String()
+    out.push(rune.try_from(n) ?? ' ')
+    return out
+}
+
+/// A picture with one letter in it.
+fn one(file: str, code: u32, high: i32, up: i32) -> String {
+    return "\{\"type\":\"bitmap\",\"file\":\"nowhere:font/{file}.png\",\"height\":{high},\"ascent\":{up},\"chars\":[\"{char_of(code)}\"]\}"
+}
+
+fn written(file: str, size: f64, down: f64) -> String {
+    return "\{\"providers\":[\{\"type\":\"ttf\",\"file\":\"nowhere:{file}.ttf\",\"size\":{size},\"oversample\":6.0,\"shift\":[0.0,{down}]\},\{\"type\":\"reference\",\"id\":\"minecraft:default\"\}]\}\n"
+}
+
+fn main() ! Error {
+    _ = try enter()
+    let art = "pack/assets/nowhere/textures/font"
+    let fonts = "pack/assets/nowhere/font"
+    try make_dir_all(art)
+    try make_dir_all(fonts)
+
+    let gui = "pack/assets/minecraft/textures/gui"
+    try make_dir_all("{gui}/sprites/widget")
+    try drawn(256.0, 256.0, 4.0, |x, y| if x < 192.0 and y < 192.0 { sheet(x, y) } else { CLEAR }).save("{gui}/book.png")
+    for (name, back) in [("page_forward", false), ("page_backward", true)] {
+        try arrow(back, false).save("{gui}/sprites/widget/{name}.png")
+        try arrow(back, true).save("{gui}/sprites/widget/{name}_highlighted.png")
+    }
+
+    try rules(0.0).save("{art}/rules.png")
+    try rules(63.0).save("{art}/rules_below.png")
+    try line().save("{art}/line.png")
+    try drawn(46.0, 46.0, 4.0, ring).save("{art}/ring.png")
+    try tick(false).save("{art}/box.png")
+    try tick(true).save("{art}/ticked.png")
+    let typed = try Font.open("{fonts}/special_elite.ttf")
+    try stamp(typed, "RECEIVED", "23 SEP 1996", (0.42, 0.16, 0.38), 0.10, 81).save("{art}/received.png")
+    try stamp(typed, "COPY", "3RD FLOOR", (0.17, 0.25, 0.52), -0.07, 85).save("{art}/copy.png")
+    try stamp(typed, "VOID", "DO NOT FILE", (0.66, 0.13, 0.11), 0.16, 89).save("{art}/void.png")
+    try drawn(12.0, 12.0, 6.0, pin).save("{art}/pin.png")
+    try drawn(12.0, 20.0, 6.0, clip).save("{art}/clip.png")
+    try drawn(9.0, 9.0, 6.0, here).save("{art}/here.png")
+    try drawn(12.0, 12.0, 6.0, lift).save("{art}/lift.png")
+    try drawn(9.0, 14.0, 6.0, north).save("{art}/north.png")
+    try drawn(12.0, 12.0, 6.0, circled).save("{art}/circled.png")
+
+    // the game takes no picture that sits higher than it's tall, so each has seven units, with nothing in the lower four
+    var walls = Image.new(480, 210, Kind.Rgba, Color.rgba(0, 0, 0, 0))
+    for way in 0..3 {
+        for sides in 0..16 {
+            walls.paste(wall(sides, way), i64(sides * 30), i64(way * 70))
+        }
+    }
+    try walls.save("{art}/walls.png")
+
+    var all: List<String> = []
+    // what moves the writing along, and back
+    var steps: List<String> = []
+    for k in 0u32..8 {
+        steps.push("\"{char_of(0xF800 + k)}\":{1 << k}")
+        steps.push("\"{char_of(0xF810 + k)}\":-{1 << k}")
+    }
+    all.push("\{\"type\":\"space\",\"advances\":\{{steps.join(",")}\}\}")
+    for (file, code, high, up) in [("rules", 0xE000u32, 63, 7), ("rules_below", 0xE001, 63, -56), ("line", 0xE002, 4, 4), ("ring", 0xE003, 46, 12), ("box", 0xE004, 8, 7), ("ticked", 0xE005, 8, 7), ("received", 0xE006, 26, 12), ("copy", 0xE007, 26, 12), ("void", 0xE008, 26, 12), ("pin", 0xE009, 12, 12), ("clip", 0xE00A, 20, 18), ("here", 0xE00B, 9, 7), ("lift", 0xE00C, 12, 9), ("north", 0xE00D, 14, 9), ("circled", 0xE00E, 12, 9)] {
+        all.push(one(file, code, high, up))
+    }
+    var photos: List<String> = []
+    for k in 0u32..2 {
+        photos.push("\"{char_of(0xE010 + 3 * k)}{char_of(0xE011 + 3 * k)}{char_of(0xE012 + 3 * k)}\"")
+    }
+    all.push("\{\"type\":\"bitmap\",\"file\":\"nowhere:font/photos.png\",\"height\":104,\"ascent\":6,\"chars\":[{photos.join(",")}]\}")
+    // the same walls on each third of a line
+    for third in 0u32..3 {
+        var rows: List<String> = []
+        for way in 0u32..3 {
+            var row = String()
+            for sides in 0u32..16 {
+                row.push_str(char_of(0xE100 + sides + 16 * third + 48 * way))
+            }
+            rows.push("\"{row}\"")
+        }
+        all.push("\{\"type\":\"bitmap\",\"file\":\"nowhere:font/walls.png\",\"height\":7,\"ascent\":{7 - 3 * i32.wrap(third)},\"chars\":[{rows.join(",")}]\}")
+    }
+    try write_text("{fonts}/marks.json", "\{\"providers\":[\n{all.join(",\n")}\n]\}\n")
+
+    for (name, file, size, down) in [("typed", "special_elite", 8.4, 0.4), ("heading", "special_elite", 11.5, 0.6), ("pen", "reenie_beanie", 13.5, 0.4), ("letter", "homemade_apple", 7.6, 0.0), ("marker", "covered_by_your_grace", 12.5, 0.4), ("scrawl", "rock_salt", 7.4, 0.2), ("house", "limelight", 13.0, 0.4)] {
+        try write_text("{fonts}/{name}.json", written(file, size, down))
+    }
+}

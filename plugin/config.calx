@@ -29,6 +29,8 @@ pub struct Config {
     pub almond_water: bool = true
     /// People can use the computers that are on. There's a board on them that everyone in there writes on, which /nowhere wipe empties.
     pub computers: bool = true
+    /// The papers, boards, drawers and beds in there have something to read.
+    pub papers: bool = true
     /// Lifts come when somebody presses the button beside them, and take people to another one somewhere else in there.
     pub lifts: bool = true
     /// Minutes until you're back by yourself. 0 is never.

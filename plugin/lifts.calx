@@ -7,11 +7,11 @@ module lifts
 import calcite.{AbiError, BlockBox, BlockPos, Chunk, Location, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, Uuid, Vec3, World}
 import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
-import level.{NOISY, NOISY_FIRST}
-import noises.{AHEAD, EYES, Ears, LIFT, floor, quiet}
+import noises.{AHEAD, EYES, Ears, floor, quiet}
 import pack.{hush}
-import pieces.{ACROSS, CELLAR, DOWN, HOTEL, SIDE, TILES, WARD, kind_at, piece_at, set_at}
+import pieces.{CELLAR, HOTEL, SIDE, TILES, WARD, kind_at}
 import place.{WORLD}
+import plan.{lift_in}
 import slips.{Landing}
 import sounds.{chance, play}
 import std.math.{PI, cos, sin}
@@ -144,19 +144,8 @@ pub struct Ride {
 
 /// The lift in one of the level's pieces, if it has one.
 fn lift_of(px: i32, pz: i32) -> Spot? {
-    let set = set_at(px, pz)
-    if set == 0 {
-        return none
-    }
-    let (column, row) = piece_at(px, pz)
-    let first = (set - 1) * usize.wrap(ACROSS * DOWN) + usize.wrap(row * ACROSS + column)
-    for k in NOISY_FIRST[first]..NOISY_FIRST[first + 1] {
-        let (kind, x, _, z, faces) = NOISY[k]
-        if i32(kind) == LIFT {
-            return some(Spot { x: px * SIDE + x, z: pz * SIDE + z, faces: i32.wrap(u32.wrap(faces)) })
-        }
-    }
-    return none
+    let l = lift_in(px, pz) else return none
+    return some(Spot { x: l.0, z: l.1, faces: l.2 })
 }
 
 /// The lift a block of wall belongs to, if it does.

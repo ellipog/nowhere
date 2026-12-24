@@ -166,4 +166,24 @@ pub fn ride() ! Error {
         at += 1.818
     }
     try save(String("blades"), blades)
+
+    // ---- a steel drawer: the catch, balls in a rail, and its end with everything in it sliding on
+    var drawer = silence(1.5)
+    hit(mut drawer, 0.01, 0.45, [(1720.0, 1.0, 0.006), (640.0, 0.8, 0.014), (3300.0, 0.4, 0.003)])
+    var rolls = 0.0
+    for i in 0usize..drawer.len() {
+        let t = f64.nearest(i) / RATE
+        let on = ((t - 0.06) * 16.0).max(0.0).min(1.0) * ((0.62 - t) * 9.0).max(0.0).min(1.0)
+        rolls += 0.16 * (r.float() * 2.0 - 1.0 - rolls)
+        drawer[i] += on * rolls * (0.34 + 0.18 * sin(2.0 * PI * 31.0 * t) + 0.10 * sin(2.0 * PI * 83.0 * t))
+    }
+    for k in 0..16 {
+        hit(mut drawer, 0.07 + 0.034 * f64(k) + 0.01 * r.float(), 0.05 + 0.05 * r.float(), [(1100.0 + 900.0 * r.float(), 1.0, 0.008), (2900.0, 0.5, 0.004)])
+    }
+    hit(mut drawer, 0.63, 0.75, [(118.0, 1.0, 0.06), (247.0, 0.8, 0.045), (533.0, 0.5, 0.05), (1187.0, 0.25, 0.035), (2210.0, 0.12, 0.02)])
+    for k in 0..7 {
+        let (late, loud) = (0.02 * r.float(), 0.16 + 0.10 * r.float())
+        hiss(mut drawer, mut r, 0.64 + 0.045 * f64(k) + late, loud, 0.020, 1200.0, 7000.0)
+    }
+    try save(String("drawer"), drawer)
 }

@@ -9,10 +9,11 @@ import calcite.kit.{Delivery, Dialog, DialogAnswer, Event, To, log}
 import config.{Config}
 import files.{files_of, listing, number_of, read}
 import lamps.{lights_out}
-import level.{D, LEVEL, STATES, W}
+
 import noises.{Ears, floor, ring_near}
-import pieces.{SIDE, piece_at}
+import pieces.{SIDE}
 import place.{in_there}
+import plan.{is_wall}
 import slips.{way_out}
 import sounds.{play}
 import std.math.{PI, atan2}
@@ -301,13 +302,6 @@ fn map(at: Location) -> String {
     return lines.join("\n")
 }
 
-/// Whether there's wall at a place, by the plan.
-fn is_wall(x: i32, z: i32) -> bool {
-    let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
-    let (column, row) = piece_at(px, pz)
-    let (sx, sz) = (x + (column - px) * SIDE, z + (row - pz) * SIDE)
-    return STATES[usize(LEVEL[usize.wrap((2 * D + sz) * W + sx)])].starts_with("nowhere:wall")
-}
 
 /// Which way the nearest way out is, for someone who looks where they look.
 fn exits(ctx: RegionCtx, at: Location) -> String ! AbiError {

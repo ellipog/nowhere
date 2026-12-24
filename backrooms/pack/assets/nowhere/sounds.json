@@ -75,6 +75,7 @@
     "lift_way": { "sounds": [{ "name": "nowhere:lift_way", "attenuation_distance": 8 }] },
     "lift_music": { "sounds": [{ "name": "nowhere:lift_music", "volume": 0.5, "attenuation_distance": 9 }] },
     "blades": { "sounds": [{ "name": "nowhere:blades", "attenuation_distance": 10 }] },
+    "drawer": { "sounds": [{ "name": "nowhere:drawer", "attenuation_distance": 14 }] },
     "out": { "sounds": [{ "name": "nowhere:out", "attenuation_distance": 64 }] },
     "on": { "sounds": [{ "name": "nowhere:on", "attenuation_distance": 64 }] },
     "far": {

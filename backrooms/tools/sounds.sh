@@ -131,6 +131,7 @@ going "$work/wind.wav" 0 "highpass=f=110,lowpass=f=2400" -31 16000 wind
 near "$work/lift_ding.wav" 0 2.4 "highpass=f=200,$small" -6 1.0 lift_ding
 near "$work/lift_doors.wav" 0 2.3 "highpass=f=40,$small" -5 0.4 lift_doors
 near "$work/lift_comes.wav" 0 4.2 "highpass=f=38,lowpass=f=4000,$small" -9 0.5 lift_comes
+near "$work/drawer.wav" 0 1.4 "highpass=f=70,lowpass=f=9000,$small" -8 0.3 drawer
 going "$work/lift_way.wav" 0 "highpass=f=32,lowpass=f=3600" -22 16000 lift_way
 ff -i "$work/lift_music.wav" -af "highpass=f=380,highpass=f=300,lowpass=f=3100,acrusher=bits=9:mix=0.35,$small" -ar 44100 "$work/speaker.wav"
 ff -i "$work/speaker.wav" -af "volume=$(sum "-7 - ($(peak "$work/speaker.wav"))")dB,afade=t=in:d=0.6,afade=t=out:st=19.5:d=2.0" -t 21.5 -ac 1 $loop -ar 16000 "$room/lift_music.ogg"

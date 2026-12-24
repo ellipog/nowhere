@@ -1,0 +1,810 @@
+/// What's written on the papers in there: on the desks, on the boards, in the drawers. The same thing always says the same, by where
+/// it is, but for what it knows about whoever reads it.
+///
+/// A page of a book has 14 lines of 114 across, which `print_papers.calx` shows with `backrooms/tools/note.calx`.
+module papers
+
+import pieces.{CELLAR, DEAD_LAMPS, HOTEL, SIDE, TILES, WARD, WATER, kind_at, pick}
+import plan.{is_wall, lift_in}
+import slips.{way_out}
+
+/// The letters there are, each a font of the pack's.
+pub const TYPED: str = "typed"
+pub const HEADING: str = "heading"
+pub const PEN: str = "pen"
+pub const LETTER: str = "letter"
+pub const MARKER: str = "marker"
+pub const SCRAWL: str = "scrawl"
+pub const HOUSE: str = "house"
+/// And what isn't one: what's drawn or stuck on a page.
+pub const MARKS: str = "marks"
+
+pub const BLACK: str = "#2c2925"
+pub const GRAY: str = "#6b645a"
+pub const BLUE: str = "#2b3a78"
+pub const RED: str = "#94322a"
+pub const GREEN: str = "#2f5a4a"
+/// As it's drawn.
+pub const AS_IS: str = "#ffffff"
+
+// what's in marks.json, by backrooms/tools/paper.calx
+const RULES: str = "\u{E000}"
+const RULES_BELOW: str = "\u{E001}"
+const LINE: str = "\u{E002}"
+const RING: str = "\u{E003}"
+const BOX: str = "\u{E004}"
+const TICKED: str = "\u{E005}"
+const RECEIVED: str = "\u{E006}"
+const COPY: str = "\u{E007}"
+const VOID: str = "\u{E008}"
+const PIN: str = "\u{E009}"
+const CLIP: str = "\u{E00A}"
+const HERE: str = "\u{E00B}"
+const LIFT_HERE: str = "\u{E00C}"
+const NORTH: str = "\u{E00D}"
+const OUT_HERE: str = "\u{E00E}"
+const PHOTO: u32 = 0xE010
+pub const PHOTOS: u32 = 6
+/// A block of wall on a map: by which sides of it are wall too, then by which third of a line it's in, and then drawn three ways.
+const MAP: u32 = 0xE100
+/// Moves what comes after it to the right or the left, by powers of two from one on.
+const RIGHT: u32 = 0xF800
+const LEFT: u32 = 0xF810
+
+/// Some letters of one kind.
+pub struct Run {
+    pub text: String
+    pub font: str
+    pub ink: str
+    /// Whose face it shows, in place of letters.
+    pub face: String = ""
+}
+
+/// One who isn't reading it.
+pub struct Other {
+    pub name: String
+    /// What kind of area they're in.
+    pub kind: i32
+}
+
+/// What a paper can know.
+pub struct Reader {
+    pub name: String = ""
+    /// Minutes they've been in there.
+    pub minutes: i32 = 0
+    pub others: List<Other> = []
+    /// What's on the computers' board, by whom.
+    pub mail: List<(String, String)> = []
+}
+
+/// How wide each letter of the typewriter and of the pen is, from the space on, in hundredths. It follows from the fonts and their
+/// sizes in backrooms/tools/paper.calx.
+const TYPED_WIDE: [i32; 95] = [
+    246, 232, 296, 466, 443, 560, 568, 165, 235, 237, 439, 417, 283, 534, 294, 468, 513, 479, 482, 468, 514, 452, 494, 466, 503, 491, 288, 276, 389, 535, 389, 395,
+    559, 462, 507, 486, 523, 536, 509, 517, 548, 416, 454, 489, 506, 586, 527, 518, 465, 506, 535, 495, 499, 522, 514, 541, 489, 471, 498, 262, 468, 263, 336, 573,
+    183, 475, 475, 460, 507, 457, 397, 490, 518, 477, 349, 521, 454, 557, 531, 490, 493, 477, 486, 436, 429, 536, 508, 570, 555, 498, 444, 231, 219, 233, 470,
+]
+const PEN_WIDE: [i32; 95] = [
+    559, 306, 315, 857, 497, 845, 441, 247, 321, 386, 460, 435, 240, 346, 188, 414, 482, 390, 495, 495, 535, 477, 410, 527, 562, 540, 263, 266, 630, 524, 624, 529,
+    718, 548, 763, 705, 605, 498, 454, 635, 516, 701, 494, 632, 518, 693, 639, 544, 481, 659, 691, 616, 576, 539, 451, 755, 556, 424, 760, 498, 414, 740, 778, 431,
+    363, 657, 447, 497, 486, 471, 528, 447, 518, 209, 209, 537, 285, 707, 475, 378, 509, 398, 427, 420, 431, 498, 381, 522, 495, 381, 547, 571, 547, 622, 759,
+]
+
+pub struct Page {
+    pub runs: List<Run> = []
+    /// How far along the line typing and the pen are, in hundredths.
+    at: i32 = 0
+}
+
+impl Page {
+    fn new() -> Page {
+        return Page {}
+    }
+
+    fn add(mut self, font: str, ink: str, text: own String) {
+        for c in text.runes() {
+            let n = u32(c)
+            if n == 10 {
+                self.at = 0
+            } else if font == TYPED {
+                self.at += if n >= 32 and n < 127 { TYPED_WIDE[usize(n - 32)] } else { 510 }
+            } else if font == PEN {
+                self.at += if n >= 32 and n < 127 { PEN_WIDE[usize(n - 32)] } else { 470 }
+            }
+        }
+        self.runs.push(Run { text: text, font: font, ink: ink })
+    }
+
+    /// Goes to a place on the line.
+    fn to(mut self, x: i32) {
+        let by = x - (self.at + 50) / 100
+        self.add(MARKS, AS_IS, shift(by))
+        self.at = x * 100
+    }
+
+    /// What it asks, typed, and what someone put there.
+    fn field(mut self, asks: str, x: i32, said: own String) {
+        self.typed(String(asks))
+        self.to(x)
+        self.pen(said)
+        self.typed(String("\n"))
+    }
+
+    /// The same with both typed.
+    fn row(mut self, asks: own String, x: i32, says: own String) {
+        self.typed(asks)
+        self.to(x)
+        self.typed(says)
+        self.typed(String("\n"))
+    }
+
+    fn typed(mut self, text: own String) {
+        self.add(TYPED, BLACK, text)
+    }
+
+    fn pen(mut self, text: own String) {
+        self.add(PEN, BLUE, text)
+    }
+
+    /// What's drawn at a place from where the writing is, which it leaves there.
+    fn mark(mut self, what: String, wide: i32, right: i32) {
+        self.add(MARKS, AS_IS, "{shift(right)}{what}{shift(-right - wide - 1)}")
+    }
+
+    fn line(mut self) {
+        self.add(MARKS, AS_IS, "{LINE}\n")
+    }
+
+    /// Paper with lines, for writing by hand.
+    fn ruled(mut self) {
+        self.mark(String(RULES), 121, -8)
+        self.mark(String(RULES_BELOW), 121, -8)
+    }
+}
+
+/// Moves on by so much. The first letter of a page can be as wide as it likes, but nothing after it can end past 114.
+fn shift(by: i32) -> String {
+    var out = String()
+    for bit in 0u32..8 {
+        if by.abs() & (1 << bit) != 0 {
+            out.push(rune.try_from((if by < 0 { LEFT } else { RIGHT }) + bit) ?? ' ')
+        }
+    }
+    return out
+}
+
+fn letter(n: u32) -> String {
+    var out = String()
+    out.push(rune.try_from(n) ?? ' ')
+    return out
+}
+
+/// Picks by place, another each time it's asked.
+struct Luck {
+    x: i32
+    z: i32
+    salt: u32
+}
+
+impl Luck {
+    fn of(mut self, n: usize) -> usize {
+        self.salt += 1
+        return usize(pick(self.x, self.z, self.salt)) % n
+    }
+
+    fn one(mut self, of: usize) -> bool {
+        return self.of(of) == 0
+    }
+
+    fn from(mut self, all: List<str>) -> str {
+        return all[self.of(all.len())]
+    }
+
+    fn between(mut self, low: usize, high: usize) -> usize {
+        return low + self.of(high - low + 1)
+    }
+}
+
+/// What someone reads when they use a thing in the level, or nothing.
+pub fn on(what: String, x: i32, z: i32, r: Reader) -> List<Page> {
+    var luck = Luck { x: x, z: z, salt: 700 }
+    let kind = kind_at(x, z)
+    match what {
+        "papers" => {
+            let which = luck.of(16)
+            if which < 4 {
+                return memo(mut luck, r)
+            } else if which < 5 {
+                return time_sheet(mut luck, r)
+            } else if which < 7 {
+                return rang(mut luck, r)
+            } else if which < 8 {
+                return requisition(mut luck)
+            } else if which < 9 {
+                return photo(mut luck)
+            } else if which < 11 {
+                return map(x, z)
+            }
+            return diary(mut luck, x, z)
+        }
+        "board" => return board(mut luck, r),
+        "cabinet" => return if luck.of(5) < 3 { personnel(mut luck, r) } else if luck.one(2) { memo(mut luck, r) } else { requisition(mut luck) },
+        "bed_foot" => return chart(mut luck, r),
+        "bedside" => return if kind == WARD { chart(mut luck, r) } else if kind == HOTEL { from_the_hotel(mut luck, r) } else { diary(mut luck, x, z) },
+        "side_table" => return from_the_hotel(mut luck, r),
+        "suitcase" => return if luck.one(3) { photo(mut luck) } else { diary(mut luck, x, z) },
+        "pool_locker" => return if luck.of(5) < 2 { wet(mut luck) } else { [] },
+        "fuse_box" => return fuses(mut luck),
+        _ => return [],
+    }
+}
+
+// ---- typed
+
+const MEMOS: [(str, str); 17] = [
+    ("lifts", "We have lifts now. Please act as if we always had.\n\nIf the doors open and it's dark, that is not your floor. Stay in."),
+    ("fire drill", "The drill went well. Everyone was out in four minutes.\n\nThose who are still outside may come back when they find the door."),
+    ("headcount", "There should be <n> of you on this floor. I count <m>.\n\nIt's nobody's fault. Leave the extra chair where it is."),
+    ("windows", "Windows have been put in, as you asked.\n\nPlease do not wave. It keeps them there."),
+    ("telephones", "If your telephone rings, answer it and say where you are.\n\nIf it knows where you are, hang up."),
+    ("the cellar", "The cellar is not ours. It was here when we moved in, and it is on our electricity bill.\n\nNobody is to go down and ask."),
+    ("lamps", "A lamp that hums is working. A lamp that flickers is working.\n\nReport any that does neither, and don't stand under it."),
+    ("cameras", "The cameras are for your safety. They turn by themselves.\n\nThey only turn towards people. Please bear this in mind if you are alone with one."),
+    ("going home", "You may go when your work is done.\n\nA list of your work is on its way."),
+    ("noise", "To whoever walks up and down at night: the others have asked you to stop.\n\nTo the others: who told you?"),
+    ("hotel guests", "Guests from the hotel have been seen in our corridors. They are not to be told.\n\nIf they ask for the lobby, send them on."),
+    ("post", "There is no post on Saturdays.\n\nThere is no post."),
+    ("chairs", "Chairs have been found facing the wall.\n\nWe don't mind who does it. We mind that they're warm."),
+    ("new starter", "<name> starts today. Please make them feel at home.\n\nTheir desk has been ready for some time."),
+    ("the pool", "Staff may use the pool from six to seven.\n\nBe out by seven. It's not that we lock it."),
+    ("carpet", "The carpet is damp because it's new.\n\nIt will be new for a while."),
+    ("the figure", "There is no one in yellow on this floor.\n\nIf there is, don't be the one who tells us."),
+]
+const FROM: [str; 6] = ["Mr Halden", "Mr Halden", "Mr Halden", "the third floor", "Personnel", "the third floor"]
+
+fn memo(luck: mut Luck, r: Reader) -> List<Page> {
+    var p = Page.new()
+    if luck.one(3) {
+        p.mark(String(RING), 46, [58, 64, -14][luck.of(3)])
+    }
+    let (about, body) = MEMOS[luck.of(MEMOS.len())]
+    // a long one leaves no room under it
+    let full = body.len() > 116
+    let stamped = luck.one(3)
+    let stamp = String(luck.from([RECEIVED, COPY, VOID]))
+    if stamped and full {
+        p.mark(stamp.copy(), 62, 50)
+    }
+    p.add(HEADING, BLACK, String("Memorandum\n"))
+    p.line()
+    p.row(String("To:"), 27, String("all staff"))
+    p.row(String("From:"), 27, String(luck.from(FROM[..])))
+    p.row(String("Re:"), 27, String(about))
+    p.line()
+    let there = r.others.len() + 1
+    p.typed(String(body).replace("<n>", "{there}").replace("<m>", "{there + 1}").replace("<name>", r.name))
+    if full {
+        return [p]
+    }
+    if stamped {
+        p.typed(String("\n\n"))
+        p.mark(stamp, 62, [6, 44, 26][luck.of(3)])
+    } else if luck.one(3) {
+        p.pen("\n\n{luck.from(["who is this from?", "again.", "ask J.", "told you", "no.", "since when", "I wrote this one"])}")
+    }
+    return [p]
+}
+
+const CLERKS: [str; 5] = ["still here", "all of them", "ask the clock", "see last week", "it didn't stop"]
+
+fn time_sheet(luck: mut Luck, r: Reader) -> List<Page> {
+    var p = Page.new()
+    p.mark(String(CLIP), 12, 98)
+    p.add(HEADING, BLACK, String("Time sheet\n"))
+    p.line()
+    p.field("Name", 30, r.name.copy())
+    p.line()
+    for (i, day) in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].enumerate() {
+        p.typed(String(day))
+        p.to(30)
+        p.typed(String("in"))
+        p.to(42)
+        p.pen(String(if i == 0 { "8.00" } else { "–––" }))
+        p.to(70)
+        p.typed(String("out"))
+        p.to(88)
+        p.pen(String("–––\n"))
+    }
+    p.line()
+    p.typed(String("Hours"))
+    p.to(30)
+    p.pen("{r.minutes / 60}.{(r.minutes % 60) / 10}{r.minutes % 10}, {luck.from(CLERKS[..])}")
+    return [p]
+}
+
+const RANG: [str; 13] = [
+    "didn't say who. knew your name.",
+    "says don't take the lift back down.",
+    "it was your own number.",
+    "asked if you're out yet. I said not yet.",
+    "only breathing. very polite about it.",
+    "wants the other chair back.",
+    "says to look behind the copier.",
+    "will wait where you came in.",
+    "hung up when I said you'd be along.",
+    "your room is ready.",
+    "says it isn't raining there either.",
+    "asked what colour your coat is.",
+    "sounded like you, only further away.",
+]
+
+fn rang(luck: mut Luck, r: Reader) -> List<Page> {
+    var p = Page.new()
+    p.add(HEADING, BLACK, String("While you were out\n"))
+    p.line()
+    p.field("For", 36, r.name.copy())
+    var who = String(luck.from(["Mr Halden", "Anne", "?", "?", "your mother", "J.", "the ward", "reception"]))
+    var said = String(luck.from(RANG[..]))
+    if not r.others.is_empty() and luck.of(5) < 3 {
+        let o = r.others[luck.of(r.others.len())].copy()
+        who = o.name.copy()
+        said = String(match o.kind {
+            HOTEL => "from a hotel, by the sound of it. there was music.",
+            WARD => "from the ward. says the beds are made.",
+            TILES => "somewhere with tiles. it echoed.",
+            CELLAR => "from down in the cellar. bad line, pipes on it.",
+            WATER => "standing in water, I think.",
+            DEAD_LAMPS => "whispering. says it's dark where they are.",
+            _ => "in the offices somewhere. says it all looks the same.",
+        })
+    }
+    p.field("Caller", 36, who)
+    p.field("Time", 36, String(luck.from(["3.18", "3.17", "3.18", "just now", "tomorrow, 9.00"])))
+    p.line()
+    let asked = luck.of(3)
+    for (i, what) in ["rang", "will ring again", "wants to see you"].enumerate() {
+        p.add(MARKS, AS_IS, String(if i == asked { TICKED } else { BOX }))
+        p.typed(" {what}\n")
+    }
+    p.line()
+    p.pen(said)
+    return [p]
+}
+
+const THINGS: [(str, usize, usize); 17] = [
+    ("carpet, yellow, m²", 600, 9999),
+    ("lamps, humming", 12, 400),
+    ("chairs, facing away", 2, 40),
+    ("doors, locked", 40, 88),
+    ("wallpaper, rolls", 90, 990),
+    ("telephones, dead", 1, 9),
+    ("clocks, 3.18", 1, 12),
+    ("windows, sunny", 1, 3),
+    ("tiles, stained", 60, 600),
+    ("water, almond, btl", 24, 240),
+    ("corners", 4, 900),
+    ("skirting, m", 100, 9000),
+    ("beds, made", 30, 30),
+    ("plants, no pots", 1, 5),
+    ("keys, no doors", 88, 88),
+    ("lifts", 1, 1),
+    ("stairs", 0, 0),
+]
+
+fn requisition(luck: mut Luck) -> List<Page> {
+    var p = Page.new()
+    p.add(HEADING, BLACK, String("Requisition\n"))
+    p.typed("no. {1000 + luck.of(9000)}\n")
+    p.line()
+    let first = luck.of(THINGS.len())
+    for i in 0usize..5 {
+        // one of them at each fifth step, so none comes twice
+        let (what, low, high) = THINGS[(first + i * 5) % THINGS.len()]
+        p.row("{luck.between(low, high)}", 24, String(what))
+    }
+    p.line()
+    p.typed(String("Reason\n"))
+    p.pen(String(luck.from(["it's growing", "the old ones left", "for the other floor", "they were asked for", "none given", "so it looks lived in", "ran out of wall", "to put between the others"])))
+    p.typed(String("\n\n"))
+    p.mark(String(luck.from([RECEIVED, COPY, VOID])), 62, luck.i(20, 48))
+    return [p]
+}
+
+impl Luck {
+    fn i(mut self, low: usize, high: usize) -> i32 {
+        return i32.wrap(u32.wrap(self.between(low, high)))
+    }
+}
+
+const REMARKS: [str; 12] = [
+    "settles in well. no longer asks.",
+    "walks a lot.",
+    "came in through a wall, says it was an accident.",
+    "good with the lamps.",
+    "talks to the camera. the camera likes it.",
+    "asked for a window. given one.",
+    "has been told about the lifts.",
+    "leaves things on the floor so as to find them again.",
+    "counts out loud. it's catching.",
+    "drew on the wall. arrows. let it be.",
+    "sleeps standing. no complaints.",
+    "reads other people's papers.",
+]
+
+/// A file on whoever takes it out of the drawer, or on somebody else who's in there.
+fn personnel(luck: mut Luck, r: Reader) -> List<Page> {
+    var name = r.name.copy()
+    if not r.others.is_empty() and luck.one(3) {
+        name = r.others[luck.of(r.others.len())].name.copy()
+    }
+    var p = Page.new()
+    p.mark(String(CLIP), 12, -4)
+    p.add(HEADING, BLACK, String("  Personnel"))
+    p.typed(String("    "))
+    p.runs.push(Run { text: "", font: "", ink: AS_IS, face: name.copy() })
+    p.typed(String("\n"))
+    p.line()
+    p.row(String("Name"), 42, name)
+    p.row(String("Number"), 42, "{1000 + luck.of(9000)}")
+    p.row(String("Started"), 42, String("23 Sept 1996"))
+    p.row(String("Left"), 42, String("–"))
+    p.row(String("Floor"), 42, String(luck.from(["3", "3", "3", "3, 3", "all", "0"])))
+    p.line()
+    p.typed(String("Remarks\n"))
+    p.pen(String(luck.from(REMARKS[..])))
+    if luck.one(3) {
+        p.typed(String("\n\n"))
+        p.mark(String(COPY), 62, 40)
+    }
+    return [p]
+}
+
+const ILL: [str; 11] = [
+    "says there's an outside",
+    "hears the lamps",
+    "came in through a wall",
+    "lost the way back",
+    "thirsty. likes almonds",
+    "smiles, won't say why",
+    "tired feet",
+    "afraid of the lift",
+    "nothing. wants to stay",
+    "counts the beds",
+    "has a shadow too many",
+]
+const CURES: [str; 8] = [
+    "walk until better",
+    "almond water, 1 bottle",
+    "rest. do not wake",
+    "leave the light on",
+    "leave the light off",
+    "send back up",
+    "none. they pass",
+    "another blanket",
+]
+
+fn chart(luck: mut Luck, r: Reader) -> List<Page> {
+    var p = Page.new()
+    p.add(HEADING, GREEN, "Ward   bed {1 + luck.of(30)}\n")
+    p.line()
+    p.add(TYPED, GREEN, String("Patient   "))
+    p.pen("{if luck.one(2) { r.name.copy() } else { String(luck.from(["Mrs Aalto", "J. Birch", "no name given", "Mr Halden", "E. Lund", "the one from 19"])) }}\n")
+    p.add(TYPED, GREEN, String("Complaint\n"))
+    p.pen("{luck.from(ILL[..])}\n")
+    p.line()
+    for at in ["06.00", "12.00", "18.00", "03.18"] {
+        p.add(TYPED, GREEN, String(at))
+        p.to(30)
+        p.pen("{luck.from(["awake", "awake", "awake", "asleep", "not in bed", "walking", "says asleep", "under the bed", "37.0", "no change"])}\n")
+    }
+    p.line()
+    p.add(TYPED, GREEN, String("Treatment\n"))
+    p.pen(String(luck.from(CURES[..])))
+    return [p]
+}
+
+fn fuses(luck: mut Luck) -> List<Page> {
+    var p = Page.new()
+    p.add(HEADING, BLACK, String("Fuses\n"))
+    p.line()
+    let all = ["lamps, hall", "lamps, other hall", "lamps", "the hum", "not ours", "sockets", "lift", "clocks", "pool, do not", "telephone", "the warm one", "spare", "cameras", "it knows", "lamps, all"]
+    let first = luck.of(all.len())
+    for i in 0usize..10 {
+        p.typed("{i + 1}")
+        p.to(14)
+        p.pen("{all[(first + i * 4) % all.len()]}\n")
+    }
+    p.line()
+    p.add(SCRAWL, RED, String(luck.from(["leave 4 alone", "who labelled these", "not by hand", "off is also on"])))
+    return [p]
+}
+
+// ---- by hand
+
+const DIARY: [str; 34] = [
+    "Day 1\n\nI only leaned on it.",
+    "Day 2\n\nShouted for a while. The carpet takes it. I stopped because it felt as if something was waiting for me to finish.",
+    "Day 3\n\nThe hum is a B, a little flat. I had piano until I was twelve. It's the first use I've had of it.",
+    "Day 5\n\nI've been drawing arrows on the walls to find my way back. Today I found one that isn't mine.\n\nIt points the same way.",
+    "Day 9\n\nYou can sleep in the hotel. Don't ring the bell on the desk. Somebody comes.",
+    "Day 12\n\nFound the pools. The water's warm. It was still moving when I got there.",
+    "Day 14\n\nWhen the lamps go out, stand still and count. I've never got past 75.",
+    "Day 19\n\nThere's somebody far off sometimes, at the end of a hall. They don't come closer. Don't you either. It isn't that they do anything.",
+    "Day 23\n\nLook for a wall without skirting. Put your hand on it. If it's cold, go.\n\nDon't turn back for your bag like I did.",
+    "Day 30\n\nThe machines have almond water. One bottle each, then they sulk.",
+    "Day 31\n\nThe computers still work, the ones that glow. MAP is right. EXITS is mostly right.",
+    "Day 40\n\nSat under a vent for an hour because it smelled of rain.",
+    "Day 41\n\nIt was day 40 again.",
+    "Day 58\n\nIn the cellar there's a yellow line on the floor. I followed it to a boiler. The boiler doesn't lead anywhere, but it's warm.",
+    "Day 60\n\nTook the lift. It went on for a while and opened where I'd got in. Somebody had moved the chair.",
+    "Day 63\n\nMet somebody. We walked together until the ceiling got low, and after that I was carrying both bags.",
+    "Day 77\n\nThings I miss: weather. Corners with something in them. Being late.",
+    "Day 80\n\nThere's a window with a street in it. The same man parks the same car. I know the number plate by heart.\n\nIt's mine.",
+    "Day 102\n\nI don't think it goes on for ever. I think it only goes on for longer than I do.",
+    "Don't read the papers on the desks. After a while they know things.",
+    "To whoever reads this: it's the third desk I've left it on. If you've read it before, you aren't going in circles. I am.",
+    "Four steps, corner, nine steps, corner, nine steps, corner, four steps.\n\nThen a wall that wasn't there when I started counting.",
+    "If the lift opens and there's only dark, don't be brave.\n\nIt isn't your floor. Wait. It goes on by itself.",
+    "The telephone knows my name. I told it that it had the wrong number and it said no.",
+    "Slept under the desk. When I woke there was a blanket on me. Yellow.",
+    "Rules\n\n1 walk on the carpet\n2 not on the wet part\n3 be polite to the lamps\n4 there was a 4",
+    "I've stopped looking for the way out. I'm looking for the last room. There has to be a last one, or who switched the lamps on?",
+    "The camera turned to look at me, then at the door behind me, then at me.\n\nI didn't turn round. I'd like that written down.",
+    "Knock on the window and wait. If somebody knocks back, don't knock again. They're better at it.",
+    "Everything I put down here is still where I left it.\n\nI wish that were a comfort.",
+    "I folded one corner of the wallpaper back. There's more wallpaper.",
+    "Found a birthday cake on a table. Nine chairs. Eight pieces gone, and one with my name in icing.\n\nIt was very good.",
+    "Heard steps behind me all day. When I stop they take one more.\n\nTonight I'll take one more and see.",
+    "Mum, if you get this: I'm warm, I eat, there are people here at night.",
+]
+
+const WAYS: [str; 8] = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
+
+/// Which way something is, as a word. North is where z gets less, as the game has it.
+fn way_to(dx: i32, dz: i32) -> str {
+    let (ax, az) = (dx.abs(), dz.abs())
+    let slant = 2 * ax.min(az) > ax.max(az)
+    return if slant {
+        if dx > 0 { if dz < 0 { WAYS[1] } else { WAYS[3] } } else { if dz > 0 { WAYS[5] } else { WAYS[7] } }
+    } else if ax > az {
+        if dx > 0 { WAYS[2] } else { WAYS[6] }
+    } else {
+        if dz < 0 { WAYS[0] } else { WAYS[4] }
+    }
+}
+
+/// The nearest of something that a piece may have, from a place on.
+fn nearest(x: i32, z: i32, far: i32, find: fn(i32, i32) -> (i32, i32)?) -> (i32, i32)? {
+    let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
+    var best: (i32, i32)? = none
+    var least = i32.MAX
+    for k in -far..far + 1 {
+        for i in -far..far + 1 {
+            let at = find(px + i, pz + k) else continue
+            let away = (at.0 - x) * (at.0 - x) + (at.1 - z) * (at.1 - z)
+            if away < least {
+                least = away
+                best = some(at)
+            }
+        }
+    }
+    return best
+}
+
+fn lift_near(px: i32, pz: i32) -> (i32, i32)? {
+    let l = lift_in(px, pz) else return none
+    return some((l.0, l.1))
+}
+
+fn out_near(px: i32, pz: i32) -> (i32, i32)? {
+    let o = way_out(px, pz) else return none
+    return some((o.x, o.z))
+}
+
+/// How many steps it is to a place, to the nearest ten, and which way.
+fn told(x: i32, z: i32, at: (i32, i32)) -> String {
+    let (dx, dz) = (at.0 - x, at.1 - z)
+    let far = i32.saturate(f64(dx * dx + dz * dz).sqrt() / 10.0 + 0.5) * 10
+    return "{far.max(10)} steps {way_to(dx, dz)}"
+}
+
+fn diary(luck: mut Luck, x: i32, z: i32) -> List<Page> {
+    var p = Page.new()
+    p.ruled()
+    if luck.one(4) {
+        p.mark(String(RING), 46, [58, 64, 30][luck.of(3)])
+    }
+    let which = luck.of(12)
+    if which == 0 {
+        if let at = nearest(x, z, 14, lift_near) {
+            p.pen("There's a lift from here. About {told(x, z, at)}.\n\nIf you find this and I'm not in it, it's yours.")
+            return [p]
+        }
+    } else if which == 1 {
+        if let at = nearest(x, z, 24, out_near) {
+            p.pen("One wall was never finished. I put my arm in it and it was cold and there was wind.\n\n{told(x, z, at)}, from here. I'm going back for the others first.")
+            return [p]
+        }
+    }
+    p.pen(String(luck.from(DIARY[..])))
+    var out: List<Page> = [p]
+    if luck.one(5) {
+        out.extend(map(x, z))
+    }
+    return out
+}
+
+/// The walls around a place, as someone drew them, with where the lift is if they'd found it.
+fn map(x: i32, z: i32) -> List<Page> {
+    var p = Page.new()
+    p.pen("{["what I've got so far", "round here", "it keeps going", "paced this out", "don't trust the edges"][usize(pick(x, z, 790)) % 5]}\n")
+    let (x0, z0) = (x - MAPPED / 2, z - MAPPED / 2 - 1)
+    let marks = marked(x, z)
+    for row in 0..MAPPED / 3 {
+        var line = String()
+        for third in 0..3 {
+            var on_to = 3
+            let wz = z0 + row * 3 + third
+            for i in 0..MAPPED {
+                let wx = x0 + i
+                if not is_wall(wx, wz) {
+                    on_to += 3
+                    continue
+                }
+                var sides = 0u32
+                for (k, d) in [(0, -1), (1, 0), (0, 1), (-1, 0)].enumerate() {
+                    if is_wall(wx + d.0, wz + d.1) {
+                        sides |= 1 << u32.wrap(k)
+                    }
+                }
+                line.push_str("{shift(on_to)}{letter(MAP + sides + 16 * u32.wrap(third) + 48 * (pick(wx, wz, 791) % 3))}")
+                on_to = -1
+            }
+            line.push_str(shift(on_to - 3 - 3 * MAPPED))
+        }
+        for (at, mark, wide) in marks {
+            let from = 3 + 3 * (at.0 - x0) + 1 - wide / 2
+            if (at.1 - z0).floor_div(3) == row and from >= 0 and from + wide < 113 {
+                line.push_str("{shift(from)}{mark}{shift(-from - wide - 1)}")
+            }
+        }
+        line.push_str("\n")
+        p.add(MARKS, AS_IS, line)
+    }
+    p.mark(String(NORTH), 9, 0)
+    p.pen(String("    x is here"))
+    return [p]
+}
+
+/// Blocks a map shows, across and down.
+const MAPPED: i32 = 36
+
+fn marked(x: i32, z: i32) -> List<((i32, i32), str, i32)> {
+    var out: List<((i32, i32), str, i32)> = [((x, z), HERE, 9)]
+    if let at = nearest(x, z, 1, lift_near) {
+        out.push((at, LIFT_HERE, 12))
+    }
+    if let at = nearest(x, z, 1, out_near) {
+        out.push((at, OUT_HERE, 12))
+    }
+    return out
+}
+
+const BEHIND: [str; 6] = [
+    "there was somebody there when I took it",
+    "that's me on the left. I was alone",
+    "it opened by itself",
+    "walked until the carpet changed",
+    "bed 19. slept in",
+    "the flash went off in my bag",
+]
+
+/// A photograph someone took in there, and what they wrote under it.
+fn photo(luck: mut Luck) -> List<Page> {
+    var p = Page.new()
+    let which = u32.wrap(luck.of(usize(PHOTOS)))
+    p.mark(letter(PHOTO + which), 100, 7)
+    p.typed(String("\n\n\n\n\n\n\n\n\n\n\n\n"))
+    p.add(MARKER, BLACK, String(BEHIND[usize(which)]))
+    return [p]
+}
+
+const WET: [str; 7] = [
+    "My clothes were in here. These aren't mine, but they fit.",
+    "Swim as far as the dark tiles.\n\nThey aren't tiles.",
+    "Left at six to seven. Back at seven.\n\nHe was still doing lengths.",
+    "It isn't deep. It says 1.4 on the edge. I'm 1.8.\n\nI couldn't find the bottom and the bottom found me.",
+    "The duck was here before the water was.",
+    "Whoever has key 31: it isn't a locker.",
+    "Towels are for guests. The guests are for later.",
+]
+
+fn wet(luck: mut Luck) -> List<Page> {
+    var p = Page.new()
+    p.ruled()
+    p.mark(String(RING), 46, 20)
+    p.add(PEN, GREEN, String(luck.from(WET[..])))
+    return [p]
+}
+
+const POSTED: [str; 14] = [
+    "Lost: black umbrella, by the lifts.\n\nIf you find the lifts, please say.",
+    "For sale: sofa, three seats.\n\nYou'll have to find it first. So will I.",
+    "Yoga, Thursdays at twelve, meeting room.\n\nWe've been lying down since June.",
+    "Whoever drinks my milk out of the fridge:\n\nwhere is the fridge?",
+    "Piano lessons. Ring 114 and let it ring. That's the first lesson.",
+    "The choir needs tenors.\n\nThe hum is a B.",
+    "Football on Sunday. Bring a ball.\n\nThe one in the hall isn't ours.",
+    "Cake for Anne, moved to three.\n\nIt's always three.",
+    "Room to let. Yellow. No windows. Suits a quiet person.\n\nSuited one.",
+    "Found: one shoe, left, still tied.",
+    "Lift to town? I drive in on Mondays.\n\n(I've got the car. I need the road.)",
+    "Blood drive in the ward, any time.\n\nThey'll come to you.",
+    "The clock in the hall is right.\n\nStop putting it right.",
+    "Free to a good home: plant. Doesn't need light. Doesn't need water. Doesn't need you.",
+]
+
+/// What's pinned to the board: someone who's missing, what people wrote at the computers, and what was there already.
+fn board(luck: mut Luck, r: Reader) -> List<Page> {
+    var out: List<Page> = []
+    if luck.one(3) {
+        var p = Page.new()
+        p.mark(String(PIN), 12, 50)
+        p.add(HOUSE, RED, String("\n     MISSING\n\n"))
+        p.typed(String("            "))
+        p.runs.push(Run { text: "", font: "", ink: AS_IS, face: r.name.copy() })
+        p.add(MARKER, BLACK, "\n\n{r.name}\n\nLast seen here, in front of this board.\n\nIf you see them, don't tell them.")
+        out.push(p)
+    }
+    let from = r.mail.len().max(4) - 4
+    if r.mail.len() > 0 {
+        var p = Page.new()
+        p.mark(String(PIN), 12, 50)
+        p.typed(String("\n"))
+        for (by, said) in r.mail[from..] {
+            p.add(MARKER, BLUE, "{said}\n")
+            p.add(MARKER, GRAY, "   – {by}\n")
+        }
+        out.push(p)
+    }
+    let first = luck.of(POSTED.len())
+    for i in 0usize..2 {
+        var p = Page.new()
+        p.mark(String(PIN), 12, 50)
+        p.add(if (first + i) % 3 == 0 { SCRAWL } else { MARKER }, [BLACK, BLUE, GREEN][(first + i) % 3], "\n\n{POSTED[(first + i * 5) % POSTED.len()]}")
+        out.push(p)
+    }
+    return out
+}
+
+const LETTERS: [str; 9] = [
+    "Dear Mother,\n\nthe room is lovely and the bed is made whenever I look away. We haven't found the street yet. Father has gone to ask.\n\nE.",
+    "Dear Ruth,\n\nI asked for a room with a view, and they've hung one up.",
+    "We meant to stay for one night. The bill says 9014. The breakfast is very good, they say.",
+    "There's somebody in the next room. We knock good night to each other.\n\nThis evening I went round to say hello. There is no next room.",
+    "Please don't do my room today. I'm in it, under the bed.",
+    "Dear all,\n\nthe carpet goes on after the hotel stops. We followed it to see. I'm writing from the hotel, so you see how that went.",
+    "Dear Tom,\n\nthe boy with the cases says he'll bring ours up. He said it to Grandfather as well. He's very old, the boy.",
+    "To the manager:\n\nthe portrait in the hall has turned its head. I don't mind. But it's to look at my wife.",
+    "The lift man knew my floor.\n\nThere's no lift man, they told me at the desk. There's no desk, somebody told me in the lift.",
+]
+
+fn from_the_hotel(luck: mut Luck, r: Reader) -> List<Page> {
+    var p = Page.new()
+    p.add(HOUSE, RED, String("  Hotel Halden\n"))
+    p.line()
+    if luck.one(3) {
+        p.typed(String("\n"))
+        for (asks, says) in [("Guest", r.name.copy()), ("Room", "{101 + luck.of(88)}"), ("Arrived", String("23 Sept")), ("Leaving", String("–"))] {
+            p.typed(String(asks))
+            p.to(42)
+            p.add(LETTER, BLACK, "{says}\n")
+        }
+        p.typed(String("\n"))
+        p.line()
+        p.typed(String("Guests are asked to leave the key, and the room, and the rest."))
+        return [p]
+    }
+    p.add(LETTER, BLUE, "\n{luck.from(LETTERS[..])}")
+    return [p]
+}

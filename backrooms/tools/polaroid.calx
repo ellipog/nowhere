@@ -1,0 +1,101 @@
+// Prints the shots tools/photos.sh took as instant photographs, a little faded, and puts all six in one picture for the marks font.
+
+import std.image.{Image, Kind}
+import std.math.{cos, sin}
+import noise.{clamp, clouds, hash, int, mix, noise, smooth}
+import place.{enter}
+
+/// Pixels of each, and of the game's own.
+const W: usize = 240
+const H: usize = 250
+const FINE: f64 = 2.4
+
+/// What part of each shot is on the photograph: the middle of it, and how high that part is, in the shot's own pixels.
+const PARTS: [(f64, f64, f64); 6] = [(1060.0, 430.0, 460.0), (800.0, 420.0, 760.0), (800.0, 460.0, 700.0), (700.0, 520.0, 700.0), (560.0, 480.0, 740.0), (800.0, 470.0, 640.0)]
+const TILTS: [f64; 6] = [0.030, -0.022, 0.016, -0.035, 0.026, -0.015]
+
+/// The color of a shot at a place between its pixels.
+fn at(im: Image, x: f64, y: f64) -> (f64, f64, f64) {
+    let (ix, iy) = (int(x - 0.5).max(0).min(1598), int(y - 0.5).max(0).min(898))
+    let (u, v) = (clamp(x - 0.5 - f64(ix)), clamp(y - 0.5 - f64(iy)))
+    var out = (0.0, 0.0, 0.0)
+    for (dx, dy, much) in [(0, 0, (1.0 - u) * (1.0 - v)), (1, 0, u * (1.0 - v)), (0, 1, (1.0 - u) * v), (1, 1, u * v)] {
+        let c = im.get(usize.wrap(ix + dx), usize.wrap(iy + dy))
+        out = (out.0 + f64(c.r) / 255.0 * much, out.1 + f64(c.g) / 255.0 * much, out.2 + f64(c.b) / 255.0 * much)
+    }
+    return out
+}
+
+fn faded(v: f64, low: f64, top: f64) -> f64 {
+    return low + (top - low) * smooth(-0.05, 1.05, v)
+}
+
+fn main() ! Error {
+    _ = try enter()
+    var shots: List<Image> = []
+    for k in 0..6 {
+        shots.push(try Image.open("shots/photo_{k}.png"))
+    }
+    // two people in the second one, which takes two shots
+    let other = try Image.open("shots/photo_1b.png")
+    for y in 0usize..900 {
+        for x in 820usize..1600 {
+            shots[1].set(x, y, other.get(x, y))
+        }
+    }
+    var all: List<u8> = []
+    for _ in 0usize..3 * W * 2 * H * 4 {
+        all.push(0)
+    }
+    for (k, shot) in shots.enumerate() {
+        let seed = 100 + 10 * i32.wrap(u32.wrap(k))
+        let small = shot.blur(1.6)
+        let (cx, cy, high) = PARTS[k]
+        let tilt = TILTS[k]
+        for py in 0usize..H {
+            for px in 0usize..W {
+                var sum = (0.0, 0.0, 0.0, 0.0)
+                for s in 0usize..9 {
+                    let (gx, gy) = ((f64.nearest(px) + (f64.nearest(s % 3) + 0.5) / 3.0) / FINE - 50.0, (f64.nearest(py) + (f64.nearest(s / 3) + 0.5) / 3.0) / FINE - 52.0)
+                    let (x, y) = (gx * cos(tilt) + gy * sin(tilt) + 50.0, gy * cos(tilt) - gx * sin(tilt) + 52.0)
+                    // the card, 92 by 98
+                    let edge = (46.0 - (x - 50.0).abs()).min(49.0 - (y - 51.0).abs())
+                    if edge < 0.0 {
+                        let cast = ((x - 51.0).abs() - 46.0).max((y - 52.4).abs() - 49.0)
+                        sum.3 += 0.5 * smooth(2.4, -0.4, cast)
+                        continue
+                    }
+                    var c = (0.90, 0.885, 0.84)
+                    let old = 0.16 * clouds(x / 100.0, y / 104.0, 3, 3, 4, seed) + 0.10 * smooth(4.0, 0.0, edge)
+                    c = (c.0 - old * 0.6, c.1 - old * 0.8, c.2 - old * 1.4)
+                    // the picture on it, 80 by 74
+                    let (ix, iy) = (x - 50.0, y - 45.0)
+                    let inside = (40.0 - ix.abs()).min(37.0 - iy.abs())
+                    if inside > 0.0 {
+                        let scale = high / 74.0
+                        let p = at(small, cx + ix * scale, cy + iy * scale)
+                        // faded: less dark in the shadows, warm, with more of it lit in the middle
+                        let far = (ix * ix * 0.8 + iy * iy).sqrt() / 40.0
+                        let lit = 1.16 - 0.42 * smooth(0.35, 1.15, far)
+                        let gray = 0.30 * p.0 + 0.59 * p.1 + 0.11 * p.2
+                        let grain = 0.05 * (hash(int(x * 2.4), int(y * 2.4), seed + 1) - 0.5)
+                        let wear = 0.05 * smooth(0.50, 0.75, clouds(x / 100.0, y / 104.0, 4, 4, 5, seed + 2)) + 0.35 * smooth(0.6, 0.0, inside) * smooth(0.5, 0.7, noise(x * 0.4, y * 0.4, 4096, 4096, seed + 3))
+                        c = (faded(mix(gray, p.0, 0.78), 0.13, 0.98) * lit + grain + wear, faded(mix(gray, p.1, 0.78), 0.10, 0.94) * lit + grain + wear, faded(mix(gray, p.2, 0.78), 0.12, 0.82) * lit + grain + wear * 0.8)
+                    } else if inside > -0.5 {
+                        c = (c.0 * 0.86, c.1 * 0.86, c.2 * 0.86)
+                    }
+                    sum = (sum.0 + clamp(c.0), sum.1 + clamp(c.1), sum.2 + clamp(c.2), sum.3 + 1.0)
+                }
+                let a = sum.3.max(1.0e-9)
+                let to = ((k / 3 * H + py) * 3 * W + k % 3 * W + px) * 4
+                for (i, v) in [sum.0 / a, sum.1 / a, sum.2 / a, sum.3 / 9.0].enumerate() {
+                    all[to + i] = u8.wrap(i32.saturate(clamp(v) * 255.0 + 0.5))
+                }
+                if px == W - 1 and py == H - 1 {
+                    all[to + 3] = all[to + 3].max(1)
+                }
+            }
+        }
+    }
+    try Image.from_pixels(3 * W, 2 * H, Kind.Rgba, all).save("pack/assets/nowhere/textures/font/photos.png")
+}

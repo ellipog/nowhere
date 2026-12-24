@@ -25,7 +25,6 @@ const BOILER: i32 = 7
 const ROOM_DOOR: i32 = 8
 const WINDOW: i32 = 9
 const RADIATOR: i32 = 10
-pub const LIFT: i32 = 11
 const FAN: i32 = 12
 const LAMP: i32 = 100
 

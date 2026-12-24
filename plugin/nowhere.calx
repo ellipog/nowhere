@@ -9,6 +9,7 @@ import lamps.{Lamps, Watch}
 import lifts.{Lifts, Ride, Turn}
 import marks.{Marks}
 import noises.{Ears}
+import notes.{Paper}
 import pack.{Publish, Published}
 import place.{Generator, OpenLevel, Opened, Opening}
 import spots.{Spots}
@@ -53,6 +54,7 @@ pub struct NowherePlugin {
     breaker: Breaker
     typed: Typed
     said: Said
+    paper: Paper
     rung: Rung
     got_up: GotUp
     hurt: Hurt

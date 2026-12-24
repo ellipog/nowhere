@@ -20,6 +20,17 @@ The sounds are cut from recordings on Freesound that are in the public domain (C
 | the lamps going out | [Kill Switch (Large Breaker Switch)](https://freesound.org/s/131599/) by EchoCinematics |
 | the lamps coming on | [switch big breaker metal click on, off](https://freesound.org/s/451933/) by kyles, [Light switch fluorescent flickering electric bulb BANFF](https://freesound.org/s/574100/) by TRP |
 
-Drops, water coolers and the fans of the computers are made by `backrooms/tools/synth.calx`.
+Drops, water coolers, the fans, windows, heaters and sparks, and all that belongs to the lifts are made by `backrooms/tools/synth.calx`, and so is the music in the lifts and in the hotel, which was written for this project.
+
+What's written on the papers uses these fonts, unchanged. Their licenses are in `licenses/`.
+
+| Font | By | License |
+| --- | --- | --- |
+| Special Elite | Brian J. Bonislawsky (Astigmatic) | Apache 2.0 |
+| Homemade Apple | Font Diner | Apache 2.0 |
+| Rock Salt | Font Diner (Sideshow) | Apache 2.0 |
+| Reenie Beanie | James Grieshaber | OFL 1.1 |
+| Covered By Your Grace | Kimberly Geswein | OFL 1.1 |
+| Limelight | Sorkin Type Co | OFL 1.1 |
 
 The carpet is made from [Carpet011](https://ambientcg.com/view?id=Carpet011) by ambientCG, also CC0. The furniture is made from the pictures in `backrooms/source/furniture`, which were made for this project. Everything else is drawn by its tools.

@@ -1,0 +1,275 @@
+// Shows papers as the game shows them, from what plugin/print_papers.calx prints:
+//
+//   (cd ../plugin && calx run --release print_papers.calx -- papers 12 Ada Bo > ../backrooms/shots/papers.txt)
+//   calx run --release tools/note.calx -- [ACROSS] [PIXELS]
+//
+// They're in shots/papers.png, with as many pixels to one of the game's as asked for. It says which pages have more lines than fit.
+
+import std.env
+import std.font.{Font}
+import std.fs.{is_file, read_text}
+import std.image.{Color, Image, Kind}
+import std.json.{from_text, json}
+import noise.{int}
+import place.{enter}
+
+const WIDE: f64 = 114.0
+const LINES: i32 = 14
+
+@json
+struct Words {
+    font: String
+    ink: String
+    text: String
+    face: String
+}
+
+@json
+struct Side {
+    runs: List<Words>
+}
+
+@json
+struct Paper {
+    pages: List<Side>
+}
+
+/// What the pack's fonts say, as far as it matters here.
+@json
+struct Fonts {
+    providers: List<Said>
+}
+
+@json
+struct Said {
+    file: String?
+    size: f64?
+    shift: List<f64>?
+    height: f64?
+    ascent: f64?
+    chars: List<String>?
+    advances: LinkedMap<String, f64>?
+}
+
+/// A letter, drawn from a font or a picture.
+enum Kind_ {
+    Typed(usize)
+    Picture(usize)
+    Space
+    Face
+}
+
+struct Provider {
+    name: String
+    font: Font
+    size: f64
+    down: f64
+}
+
+struct Picture {
+    code: rune
+    art: Image
+    high: f64
+    up: f64
+    wide: f64
+}
+
+struct Glyph {
+    c: rune
+    how: Kind_
+    ink: Color
+    wide: f64
+}
+
+fn main() ! Error {
+    _ = try enter()
+    let args = env.args()
+    let across = if args.len() > 0 { usize.wrap(i32.parse(args[0]) ?? 4) } else { 4usize }
+    let fine = if args.len() > 1 { i32.parse(args[1]) ?? 3 } else { 3 }
+    let dir = "pack/assets/nowhere"
+    var fonts: List<Provider> = []
+    for name in ["typed", "heading", "pen", "letter", "marker", "scrawl", "house"] {
+        let all = try from_text<Fonts>(try text_of("{dir}/font/{name}.json"))
+        let p = all.providers[0].copy()
+        let file = p.file ?? panic("no file")
+        fonts.push(Provider { name: String(name), font: try Font.open("{dir}/font/{file[8..]}"), size: p.size ?? 8.0, down: if let s = p.shift { s[1] } else { 0.0 } })
+    }
+    var pictures: List<Picture> = []
+    var steps: List<(rune, f64)> = []
+    let marks = try from_text<Fonts>(try text_of("{dir}/font/marks.json"))
+    for p in marks.providers {
+        if let advances = p.advances {
+            for (k, v) in advances {
+                for c in k.runes() {
+                    steps.push((c, v))
+                }
+            }
+            continue
+        }
+        let file = p.file.copy() ?? panic("no file")
+        let path = "{dir}/textures/font/{file[13..]}"
+        if not is_file(path.copy()) {
+            println("no {path}")
+            continue
+        }
+        let all = try Image.open(path)
+        let rows = p.chars.copy() ?? List<String>()
+        let high = p.height ?? 8.0
+        let tall = all.height() / rows.len()
+        for (k, chars) in rows.enumerate() {
+            var count = 0usize
+            for _ in chars.runes() {
+                count += 1
+            }
+            let w = all.width() / count
+            for (i, c) in chars.runes().enumerate() {
+                let art = all.crop(i * w, k * tall, w, tall)
+                // as wide as what's in it
+                var last = 0usize
+                for y in 0usize..tall {
+                    for x in last..w {
+                        if art.get(x, y).a != 0 {
+                            last = x + 1
+                        }
+                    }
+                }
+                let scale = high / f64.nearest(tall)
+                pictures.push(Picture { code: c, art: art, high: high, up: p.ascent ?? 7.0, wide: (0.5 + f64.nearest(last) * scale).floor() + 1.0 })
+            }
+        }
+    }
+    let sheet = try Image.open("pack/assets/minecraft/textures/gui/book.png")
+    let page = usize.wrap(192 * fine)
+    let under = sheet.crop(0, 0, 768, 768).resize(page, page)
+    var shown: List<Image> = []
+    for (number, text) in (try text_of(String("shots/papers.txt"))).lines().enumerate() {
+        if text.is_empty() {
+            continue
+        }
+        for of in (try from_text<Paper>(text)).pages {
+            var im = Image.new(page, page, Kind.Rgba, Color.rgb(62, 56, 40))
+            im.overlay(under, 0, 0)
+            var glyphs: List<Glyph> = []
+            for run in of.runs {
+                let name = run.font.copy()
+                let ink = Color.hex(run.ink.copy()) ?? Color.rgb(0, 0, 0)
+                if not run.face.is_empty() {
+                    glyphs.push(Glyph { c: '@', how: Kind_.Face, ink: ink, wide: 9.0 })
+                    continue
+                }
+                let at = fonts.position(|f| f.name == name)
+                for c in run.text.runes() {
+                    if let n = at {
+                        if c != '\n' and not fonts[n].font.has_glyph(c) {
+                            println("{number}: {name} has no {c}")
+                        }
+                        glyphs.push(Glyph { c: c, how: Kind_.Typed(n), ink: ink, wide: if c == '\n' { 0.0 } else { fonts[n].font.advance(c, fonts[n].size) } })
+                    } else if let n = pictures.position(|p| p.code == c) {
+                        glyphs.push(Glyph { c: c, how: Kind_.Picture(n), ink: ink, wide: pictures[n].wide })
+                    } else {
+                        let step = steps.find(|s| s.0 == c)
+                        glyphs.push(Glyph { c: c, how: Kind_.Space, ink: ink, wide: if let s = step { s.1 } else { 0.0 } })
+                    }
+                }
+            }
+            // broken into lines as the game does it
+            var lines: List<List<Glyph>> = []
+            var row: List<Glyph> = []
+            var sum = 0.0
+            var some_wide = false
+            var i = 0usize
+            var space: usize? = none
+            var from = 0usize
+            while i < glyphs.len() {
+                let g = glyphs[i]
+                if g.c == '\n' {
+                    lines.push(glyphs[from..i])
+                    from = i + 1
+                    sum = 0.0
+                    some_wide = false
+                    space = none
+                    i += 1
+                    continue
+                }
+                if g.c == ' ' {
+                    space = some(i)
+                }
+                sum += g.wide
+                if some_wide and sum > WIDE {
+                    let end = space ?? i
+                    lines.push(glyphs[from..end])
+                    from = if space == none { end } else { end + 1 }
+                    i = from
+                    sum = 0.0
+                    some_wide = false
+                    space = none
+                    continue
+                }
+                some_wide = some_wide or g.wide != 0.0
+                i += 1
+            }
+            row = glyphs[from..]
+            if not row.is_empty() {
+                lines.push(row)
+            }
+            if lines.len() > usize.wrap(LINES) {
+                println("{number}: {lines.len()} lines")
+            }
+            let k = f64(fine)
+            for (n, all) in lines.enumerate() {
+                if n >= usize.wrap(LINES) {
+                    break
+                }
+                var x = 36.0
+                let y = 30.0 + 9.0 * f64.nearest(n)
+                for g in all {
+                    match g.how {
+                        Typed(at) => {
+                            let drawn = fonts[at].font.render(g.c, fonts[at].size * k)
+                            for gy in 0usize..drawn.height {
+                                for gx in 0usize..drawn.width {
+                                    let much = drawn.coverage[gy * drawn.width + gx]
+                                    dot(mut im, int(x * k + 0.5) + i32.wrap(drawn.x) + i32.wrap(u32.wrap(gx)), int((y + 7.0 + fonts[at].down) * k + 0.5) + i32.wrap(drawn.y) + i32.wrap(u32.wrap(gy)), g.ink, f64(much) / 255.0)
+                                }
+                            }
+                        }
+                        Picture(at) => {
+                            let high = usize.wrap(int(pictures[at].high * k + 0.5))
+                            let art = pictures[at].art.resize(pictures[at].art.width() * high / pictures[at].art.height(), high)
+                            im.overlay(art, i64.round(x * k), i64.round((y + 7.0 - pictures[at].up) * k))
+                        }
+                        Face => im.fill_rect(i64.round(x * k), i64.round(y * k), usize.wrap(8 * fine), usize.wrap(8 * fine), Color.rgb(180, 130, 100)),
+                        Space => {},
+                    }
+                    x += g.wide
+                }
+            }
+            shown.push(im)
+        }
+    }
+    let down = (shown.len() + across - 1) / across
+    var out = Image.new(across * page, down * page, Kind.Rgb, Color.rgb(0, 0, 0))
+    for (n, im) in shown.enumerate() {
+        out.paste(im, i64.wrap(n % across * page), i64.wrap(n / across * page))
+    }
+    try out.save("shots/papers.png")
+    println("{shown.len()} pages")
+}
+
+fn text_of(path: String) -> String ! Error {
+    let text = (try read_text(path.copy())) else fail "{path} isn't text"
+    return text
+}
+
+fn dot(im: mut Image, x: i32, y: i32, ink: Color, much: f64) {
+    if much <= 0.0 or x < 0 or y < 0 or usize.wrap(x) >= im.width() or usize.wrap(y) >= im.height() {
+        return
+    }
+    let (px, py) = (usize.wrap(x), usize.wrap(y))
+    let was = im.get(px, py)
+    im.set(px, py, Color.rgb(mixed(was.r, ink.r, much), mixed(was.g, ink.g, much), mixed(was.b, ink.b, much)))
+}
+
+fn mixed(a: u8, b: u8, much: f64) -> u8 {
+    return u8.wrap(i32.saturate(f64(a) + (f64(b) - f64(a)) * much + 0.5))
+}

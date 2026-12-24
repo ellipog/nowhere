@@ -7,6 +7,7 @@ import calcite.kit.{Event, to_bytes}
 import config.{Config}
 import lifts.{call, press}
 import noises.{AHEAD, Ears}
+import notes.{read}
 import pack.{hush}
 import sounds.{chance, play}
 import std.nbt.{parse_snbt}
@@ -93,9 +94,16 @@ fn answer(ctx: RegionCtx, p: Player, name: String, state: String, at: BlockPos, 
             try sit(ctx, p, at.x, at.y, at.z)
             return 6
         }
-        "computer" | "computer_on" | "tv" | "switch" | "fuse_box" => {
+        "computer" | "computer_on" | "tv" | "switch" => {
             try play(ctx, p, "click", x, y, z, 0.8, if name.starts_with("computer") { 1.25 } else { 1.0 })
             return 6
+        }
+        "fuse_box" => {
+            try play(ctx, p, "click", x, y, z, 0.8, 1.0)
+            if (try Config.get(ctx)).papers {
+                _ = try read(ctx, p, name.copy(), at.x, at.y, at.z)
+            }
+            return 10
         }
         "copier" => {
             try play(ctx, p, "copy", x, y, z, 1.0, 1.0)
@@ -149,6 +157,20 @@ fn answer(ctx: RegionCtx, p: Player, name: String, state: String, at: BlockPos, 
         }
         "barrier" | "light" | "car" | "car_waiting" | "car_leaving" | "car_arriving" | "car_there" => {
             return if try press(ctx, World { raw: (try ctx.player_location(p)).world }, p, now) { 6 } else { 0 }
+        }
+        "papers" | "board" | "bedside" | "side_table" | "suitcase" | "bed_foot" if (try Config.get(ctx)).papers => {
+            return if try read(ctx, p, name.copy(), at.x, at.y, at.z) { 10 } else { 0 }
+        }
+        "cabinet" if (try Config.get(ctx)).papers => {
+            try play(ctx, p, "drawer", x, y, z, 1.0, 0.95 + 0.1 * luck)
+            _ = try read(ctx, p, name.copy(), at.x, at.y, at.z)
+            return 24
+        }
+        "pool_locker" | "pool_locker_top" => {
+            // most of them are locked
+            let opens = (try Config.get(ctx)).papers and (try read(ctx, p, String("pool_locker"), at.x, at.y, at.z))
+            try play(ctx, p, if opens { "drawer" } else { "locked" }, x, y, z, 0.8, if opens { 1.3 } else { 1.15 })
+            return 24
         }
         "boiler" | "boiler_top" => {
             try play(ctx, p, "drum", x, y, z, 0.7, 0.72)
