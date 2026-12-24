@@ -593,8 +593,8 @@ fn turned_out(t: mut Thing, x: f64, y: f64, at: List<(f64, f64)>) {
 /// A painting in its frame, which doesn't always hang straight. level.glsl paints it.
 fn painting(seed: i32) -> Thing {
     var t = hung()
-    t.turn("z", [0.0, 0.0, 1.6, -3.4, 0.0][usize.wrap(seed)], (8.0, 14.0, 16.0))
-    let (x0, y0, x1, y1) = (2.2, 3.4, 13.8, 12.1)
+    t.turn("z", [0.0, 0.0, 1.6, -3.4, 0.0][usize.wrap(seed)], (8.0, 17.2, 16.0))
+    let (x0, y0, x1, y1) = (2.2, 6.6, 13.8, 15.3)
     let stuff = if seed == 1 { "mahogany" } else { "brass" }
     t.front(x0, y0, x1, y1, 16.42, "painting", ALL)
     t.solid((x0, y0, 15.9), (x1, y1, 16.3), "strap")

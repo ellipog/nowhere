@@ -254,6 +254,34 @@ fn boxes(c: Cubes, front: (i32, i32)) -> List<Solid> {
         if a[1] == 0 {
             low[1] = 0.0
         }
+        // something round leaves the four long edges of its box empty. The box would stick out from under it there, so it's drawn in to
+        // about where the round of it is
+        for j in 0usize..3 {
+            let (p, q) = ((j + 1) % 3, (j + 2) % 3)
+            if b[p] - a[p] < 6 or b[q] - a[q] < 6 or (b[p] - a[p] - b[q] + a[q]).abs() > 3 {
+                continue
+            }
+            var filled_ = 0
+            for i in a[j]..b[j] {
+                for (u, v) in [(a[p], a[q]), (b[p] - 1, a[q]), (a[p], b[q] - 1), (b[p] - 1, b[q] - 1)] {
+                    var at = [0, 0, 0]
+                    at[j] = i
+                    at[p] = u
+                    at[q] = v
+                    filled_ += if full[index(at[0], at[1], at[2])] { 1 } else { 0 }
+                }
+            }
+            if filled_ * 10 < b[j] - a[j] {
+                for k in [p, q] {
+                    let (middle, half) = ((low[k] + high[k]) / 2.0, (high[k] - low[k]) / 2.0 * 0.80)
+                    if k != 1 {
+                        low[k] = middle - half
+                        high[k] = middle + half
+                    }
+                }
+                break
+            }
+        }
         out.push(Solid { low: low, high: high, color: [byte(ink[0] / ink[3]), byte(ink[1] / ink[3]), byte(ink[2] / ink[3])] })
     }
     return out
