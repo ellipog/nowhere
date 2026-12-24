@@ -483,6 +483,13 @@ impl Thing {
         return (x + part.0 * w, y + part.1 * h, x + part.2 * w, y + part.3 * h)
     }
 
+    /// Where a side with all of some picture on it is: its lower left corner, its lower right one and its upper left one.
+    pub fn corners(self, picture: str) -> (V, V, V) {
+        let uv = self.of(picture, ALL)
+        let f = self.faces.find(|one| one.uv == uv) ?? panic("nothing has {picture} on it")
+        return (f.frame.place((f.from.0, f.from.1, f.to.2)), f.frame.place((f.to.0, f.from.1, f.to.2)), f.frame.place((f.from.0, f.to.1, f.to.2)))
+    }
+
     /// As much of a plain picture as goes on a face this big, from anywhere in it.
     fn plain(self, name: str, wide: f64, high: f64) -> Part {
         let p = self.picture(name)

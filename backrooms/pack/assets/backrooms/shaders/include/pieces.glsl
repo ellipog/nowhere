@@ -32,6 +32,12 @@ ivec2 to_sheet(ivec2 cell) {
     return (ivec2(column, row) - piece) * SIDE;
 }
 
+// Whether one sees from right before a computer's glass, where the plugin puts whoever uses it, by how high up that is. Nobody's eyes are
+// there otherwise, and what's in their hand is in the way.
+bool at_a_screen(float y) {
+    return y > 65.21 && y < 65.262;
+}
+
 bool chair_at(ivec2 cell) {
     return pick(cell, 53u) % 4u == 0u;
 }

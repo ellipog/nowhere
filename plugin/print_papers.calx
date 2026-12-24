@@ -6,7 +6,7 @@
 
 import std.env
 import std.json.{json}
-import papers.{Other, Reader, on}
+import papers.{LINES, Other, Reader, on}
 import pieces.{pick}
 
 @json
@@ -59,7 +59,11 @@ fn main() ! Error {
         var out = Paper { pages: [] }
         for p in pages {
             var side = Side { runs: [] }
-            for run in p.runs {
+            let (runs, lines) = p.laid()
+            if lines > LINES {
+                eprintln("{what} at {x} {z}: {lines} lines")
+            }
+            for run in runs {
                 side.runs.push(Words { font: String(run.font), ink: String(run.ink), text: run.text.copy(), face: run.face.copy() })
             }
             out.pages.push(side)

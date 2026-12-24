@@ -1,0 +1,14 @@
+// Tells the plugin where the glass of the computers is, in plugin/screens.calx.
+//
+//   calx run --release tools/screens.calx
+
+import std.fs.{write_text}
+import place.{enter}
+import things.{screens}
+
+fn main() ! Error {
+    _ = try enter()
+    let rows = screens().map(|s| "    (({s.0.0}, {s.0.1}, {s.0.2}), ({s.1.0}, {s.1.1}, {s.1.2}), ({s.2.0}, {s.2.1}, {s.2.2})),\n")
+    let text = "/// Where the glass of a computer is, for each of the three ways it can stand: its middle, across it to the right, and up it. In blocks,\n/// from the corner of one that faces south. Made by backrooms/tools/screens.calx.\nmodule screens\n\ntype V = (f64, f64, f64)\n\npub const SCREENS: [(V, V, V); {rows.len()}] = [\n{rows.join("")}]\n"
+    try write_text("../plugin/screens.calx", text)
+}

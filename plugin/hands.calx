@@ -5,14 +5,15 @@ import calcite.{AbiError, BlockPos, HAND_MAIN, Player, REGISTRY_ENTITY_TYPE, Reg
 import calcite.attrs.{Owner, on, session}
 import calcite.kit.{Event, to_bytes}
 import config.{Config}
+import held.{clicked}
 import lifts.{call, press}
 import noises.{AHEAD, Ears}
 import notes.{read}
 import pack.{hush}
 import sounds.{chance, play}
 import std.nbt.{parse_snbt}
-import terminal.{sit}
-import trips.{is_inside}
+import terminal.{pressed, sit}
+import inside.{is_inside}
 
 /// Ticks until a machine has something for the same player again.
 const SOLD_OUT: i64 = 6000
@@ -36,6 +37,9 @@ pub fn touched(ctx: RegionCtx, e: Event) ! AbiError {
     }
     let at = pos ?? BlockPos {}
     let now = try ctx.server_tick()
+    if (try pressed(ctx, p, now)) or (try clicked(ctx, p, now)) {
+        return
+    }
     var hands = try Hands.of(ctx, p)
     if now < hands.busy {
         return
@@ -91,7 +95,7 @@ fn answer(ctx: RegionCtx, p: Player, name: String, state: String, at: BlockPos, 
         }
         "computer_on" if (try Config.get(ctx)).computers => {
             try play(ctx, p, "click", x, y, z, 0.8, 1.25)
-            try sit(ctx, p, at.x, at.y, at.z)
+            try sit(ctx, p, at.x, at.y, at.z, state, now)
             return 6
         }
         "computer" | "computer_on" | "tv" | "switch" => {
@@ -197,4 +201,19 @@ fn sell(ctx: RegionCtx, world: World, x: f64, z: f64, dx: f64, dz: f64) ! AbiErr
     let ok(body) = parse_snbt("\{Item:{ALMOND_WATER},PickupDelay:30s,Motion:[{dx * 0.06}d,0.02d,{dz * 0.06}d]\}") else return
     let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, String("minecraft:item"))
     _ = try ctx.entity_spawn(world, kind, Vec3 { x: x, y: 64.35, z: z }, to_bytes(body))
+}
+
+/// A click of the other button is one too, which is all there is where they look at nothing.
+@on("player_swing")
+pub fn swung(ctx: RegionCtx, e: Event) ! AbiError {
+    let p = e.player("player") else return
+    let now = try ctx.server_tick()
+    _ = (try pressed(ctx, p, now)) or (try clicked(ctx, p, now))
+}
+
+/// And one at what's before a machine's glass for whoever uses it.
+@on("virtual_interact")
+pub fn poked(ctx: RegionCtx, e: Event) ! AbiError {
+    let p = e.player("player") else return
+    _ = try pressed(ctx, p, try ctx.server_tick())
 }

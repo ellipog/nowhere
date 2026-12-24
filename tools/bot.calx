@@ -8,6 +8,9 @@
 //   title NAME actionbar "walk 2"         walks that far the way it faces, or backwards where it's under 0
 //   title NAME actionbar "look 90 10"     turns to face that way, and so far down
 //   title NAME actionbar "use 8 64 3"     clicks a block with its main hand
+//   title NAME actionbar "slot 3"         has another slot of the hotbar in its hand, counted from 0
+//   title NAME actionbar "sneak"          sneaks for a moment
+//   title NAME actionbar "say hello"      writes that in the chat
 //   title NAME actionbar "/nowhere in"    runs a command
 //   title NAME actionbar "type MAP"       types that after what's in the text box it was shown last, and presses the first button
 //   title NAME actionbar "press 1"        presses that button of what it was shown last, counted from 0
@@ -69,6 +72,24 @@ fn readable(b: List<u8>) -> String {
     return String.from_utf8(out) ?? String()
 }
 
+/// All that's called text in some bytes, one after the other.
+fn texts(b: List<u8>) -> String {
+    var out = String()
+    let key = [8u8, 0, 4, 116, 101, 120, 116].to_list()
+    var i = 0usize
+    while i + key.len() + 2 < b.len() {
+        if b[i..i + key.len()] == key {
+            let from = i + key.len()
+            let until = from + 2 + usize(u16_be(b, from))
+            out.push_str(String.from_utf8(b[from + 2..until].copy()) ?? "(not text)")
+            i = until
+        } else {
+            i += 1
+        }
+    }
+    return out
+}
+
 /// What a dialog's bytes have under a name, as text.
 fn under(b: List<u8>, name: str) -> String {
     // a tag that holds text, its name with the length before it, and the text's length
@@ -113,6 +134,8 @@ struct Bot {
     told: i32 = 0
     placed: bool = false
     loaded: bool = false
+    /// Ticks until it lets go of the sneak key.
+    sneaks: i32 = 0
     ticks: i32 = 0
     /// How many blocks it clicked.
     uses: i32 = 0
@@ -278,6 +301,16 @@ impl Bot {
             }
         } else if id == 83 {
             self.offered(rest)
+        } else if id == 102 {
+            let (number, _) = varint(rest, 0) else return
+            // all the text in it, where it has any
+            let said = texts(rest)
+            if not said.is_empty() {
+                self.says("{number} says: {said}")
+            }
+        } else if id == 96 {
+            let (number, _) = varint(rest, 0) else return
+            self.says("sees as {number}")
         } else if id == 1 {
             let (number, from) = varint(rest, 0) else return
             let (kind, at) = varint(rest, from + 16) else return
@@ -325,6 +358,21 @@ impl Bot {
                     self.uses += 1
                     out.extend([0u8, 0, u8.wrap(self.uses)])
                     self.send(66, out)
+                } else if words.len() == 2 and words[0] == "slot" {
+                    let slot = i32.parse(words[1]) ?? 0
+                    self.send(54, [0, u8.wrap(slot)])
+                } else if told == "sneak" {
+                    // down with the key, and up again a little later
+                    self.send(43, [32])
+                    self.sneaks = 4
+                } else if words[0] == "say" {
+                    var out: List<u8> = []
+                    put_text(mut out, told[4..])
+                    // when, its salt, no signature, and none seen
+                    out.extend([0u8; 8])
+                    out.extend([0u8; 8])
+                    out.extend([0u8; 6])
+                    self.send(9, out)
                 } else if words[0] == "type" {
                     self.press(0, "{self.shown}{told[4..].trim()}")
                 } else if words.len() == 2 and words[0] == "press" {
@@ -389,6 +437,12 @@ impl Bot {
 
     fn tick(mut self) {
         self.ticks += 1
+        if self.sneaks > 0 {
+            self.sneaks -= 1
+            if self.sneaks == 0 {
+                self.send(43, [0])
+            }
+        }
         if self.loading > 0 {
             self.loading -= 1
             if self.loading == 0 {

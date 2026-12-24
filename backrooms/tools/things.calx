@@ -1398,3 +1398,14 @@ pub fn models_of(name: String) -> List<List<String>> {
     }
     return if out.len() == 0 { [[name.copy()]] } else { out }
 }
+
+/// Where the glass of a computer that's on is, for each of the ways it can stand: its middle, the way to its right and the way up, in
+/// blocks from the corner of one that faces south.
+pub fn screens() -> List<(V, V, V)> {
+    var out: List<(V, V, V)> = []
+    for seed in 0..3 {
+        let (a, b, c) = computer(true, seed).corners("screen_on")
+        out.push((((b.0 + c.0) / 32.0, (b.1 + c.1) / 32.0, (b.2 + c.2) / 32.0), ((b.0 - a.0) / 16.0, (b.1 - a.1) / 16.0, (b.2 - a.2) / 16.0), ((c.0 - a.0) / 16.0, (c.1 - a.1) / 16.0, (c.2 - a.2) / 16.0)))
+    }
+    return out
+}

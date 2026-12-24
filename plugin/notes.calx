@@ -1,15 +1,15 @@
-/// Reading what lies about in there. What's written comes from papers.calx, and this has it open as a book.
+/// Reading what lies about in there. What's written comes from papers.calx, and held.calx has it in someone's hand.
 module notes
 
-import calcite.{AbiError, GlobalCtx, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, Vec3}
+import calcite.{AbiError, GlobalCtx, Player, RegionCtx}
 import calcite.attrs.{message}
-import calcite.kit.{Delivery, To, to_bytes}
-import papers.{Other, Page, Reader, on}
-import pieces.{kind_at}
+import calcite.kit.{Delivery, To}
+import held.{hold, rustle}
+import papers.{Other, Reader, on}
+import pieces.{kind_at, pick as by_place}
 import place.{in_there}
-import std.nbt.{Tag}
 import terminal.{Board, Note}
-import trips.{Inside, is_inside}
+import inside.{Inside, is_inside}
 
 /// A paper someone picked up. It goes by way of the part of the server that knows who else is in there.
 @message(region: "laid_open", global: "looked_up")
@@ -64,33 +64,8 @@ pub fn laid_open(ctx: RegionCtx, paper: Paper) ! AbiError {
     for n in paper.mail {
         r.mail.push((n.by.copy(), n.said.copy()))
     }
-    let pages = on(paper.what, paper.x, paper.z, r)
-    try ctx.player_sound(p, String("minecraft:item.book.page_turn"), SOUND_CATEGORY_AMBIENT, Vec3 { x: f64(paper.x) + 0.5, y: f64(paper.y) + 0.5, z: f64(paper.z) + 0.5 }, 1.0f32, 1.0f32)
-    try ctx.player_open_book(p, to_bytes(book(pages)))
-}
-
-fn with(all: List<(str, Tag)>) -> Tag {
-    var out = Tag.Compound(LinkedMap())
-    for (key, value) in all {
-        _ = out.insert(String(key), value.copy())
-    }
-    return out
-}
-
-/// A book with these pages, as an item.
-fn book(pages: List<Page>) -> Tag {
-    var sides: List<Tag> = []
-    for page in pages {
-        var words: List<Tag> = []
-        for run in page.runs {
-            if not run.face.is_empty() {
-                words.push(with([("type", Tag.String("object")), ("object", Tag.String("player")), ("player", with([("name", Tag.String(run.face.copy()))]))]))
-            } else if not run.text.is_empty() {
-                words.push(with([("text", Tag.String(run.text.copy())), ("font", Tag.String("nowhere:{run.font}")), ("color", Tag.String(String(run.ink)))]))
-            }
-        }
-        sides.push(with([("raw", with([("text", Tag.String("")), ("extra", Tag.List(words))]))]))
-    }
-    let content = with([("title", with([("raw", Tag.String(""))])), ("author", Tag.String("")), ("pages", Tag.List(sides))])
-    return with([("id", Tag.String("minecraft:written_book")), ("count", Tag.Int(1)), ("components", with([("minecraft:written_book_content", content)]))])
+    try rustle(ctx, p, 1.0)
+    // nobody holds one quite straight
+    let tilt = (f64(by_place(paper.x, paper.z, 799) % 100) / 100.0 - 0.5) * 0.07
+    try hold(ctx, p, on(paper.what, paper.x, paper.z, r), try ctx.server_tick(), tilt)
 }

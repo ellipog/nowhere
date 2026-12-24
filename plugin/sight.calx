@@ -1,0 +1,117 @@
+/// Has someone see from somewhere else for a while, and get there and back without a jump.
+///
+/// It's done with an entity only their client has, as the game follows one of those smoothly and Calcite's own camera jumps.
+module sight
+
+import calcite.{AbiError, Location, PROTOCOL_STATE_PLAY, Player, RegionCtx, VIRTUAL_KIND_CAMERA, VirtualObject}
+import calcite.kit.{to_bytes}
+import place.{WORLD}
+import std.bytes.{put_f32_be, put_f64_be}
+import std.math.{PI, asin, atan2}
+import std.nbt.{Tag}
+
+/// Play's `add_entity`, `remove_entities`, `set_camera`, `set_entity_data` and `teleport_entity` in protocol 779.
+const ADD: u32 = 1
+const REMOVE: u32 = 79
+const CAMERA: u32 = 96
+const DATA: u32 = 102
+const TELEPORT: u32 = 129
+/// A block display, and which of its values says how many ticks it takes to get somewhere.
+const DISPLAY: usize = 15
+const TICKS: u8 = 10
+/// Its number, which is far from any the server gives.
+const NUMBER: usize = 2147480007
+const NUMBER_ID: [u8; 16] = [0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, 3]
+
+/// A place to see from, and which way.
+pub struct Sight {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub yaw: f64
+    pub pitch: f64
+}
+
+impl Sight {
+    /// From a place to another.
+    pub fn at(from: (f64, f64, f64), to: (f64, f64, f64)) -> Sight {
+        let (dx, dy, dz) = (to.0 - from.0, to.1 - from.1, to.2 - from.2)
+        let far = (dx * dx + dy * dy + dz * dz).sqrt().max(1.0e-6)
+        return Sight { x: from.0, y: from.1, z: from.2, yaw: atan2(-dx, dz) * 180.0 / PI, pitch: -asin(dy / far) * 180.0 / PI }
+    }
+}
+
+fn varint(out: mut List<u8>, value: usize) {
+    var v = value
+    while v >= 128 {
+        out.push(u8.wrap(v & 127) | 128)
+        v = v >> 7
+    }
+    out.push(u8.wrap(v))
+}
+
+fn send(ctx: RegionCtx, p: Player, packet: u32, body: List<u8>) ! AbiError {
+    try ctx.packet_send(try ctx.player_connection(p), PROTOCOL_STATE_PLAY, packet, body)
+}
+
+fn turned(degrees: f64) -> u8 {
+    return u8.wrap(i32.saturate((degrees * 256.0 / 360.0).floor()))
+}
+
+/// Has them see from somewhere, which is where they see from already. From then on they get anywhere in so many ticks.
+pub fn begin(ctx: RegionCtx, p: Player, from: Sight, ticks: usize) ! AbiError {
+    var out: List<u8> = []
+    varint(mut out, NUMBER)
+    out.extend(NUMBER_ID)
+    varint(mut out, DISPLAY)
+    for v in [from.x, from.y, from.z] {
+        put_f64_be(mut out, v)
+    }
+    // it stands still, and then its pitch, its yaw and its head's
+    out.extend([0u8, turned(from.pitch), turned(from.yaw), turned(from.yaw), 0])
+    try send(ctx, p, ADD, out)
+    var data: List<u8> = []
+    varint(mut data, NUMBER)
+    data.extend([TICKS, 1])
+    varint(mut data, ticks)
+    data.push(255)
+    try send(ctx, p, DATA, data)
+    var see: List<u8> = []
+    varint(mut see, NUMBER)
+    try send(ctx, p, CAMERA, see)
+}
+
+/// Goes on to somewhere else.
+pub fn go_to(ctx: RegionCtx, p: Player, to: Sight) ! AbiError {
+    var out: List<u8> = []
+    varint(mut out, NUMBER)
+    for v in [to.x, to.y, to.z, 0.0, 0.0, 0.0] {
+        put_f64_be(mut out, v)
+    }
+    put_f32_be(mut out, f32.nearest(to.yaw))
+    put_f32_be(mut out, f32.nearest(to.pitch))
+    // all of that is where it is, and it's in the air
+    out.extend([0u8, 0, 0, 0, 0])
+    try send(ctx, p, TELEPORT, out)
+}
+
+/// Lets them see with their own eyes again. Calcite does that when a camera of its own goes, so they get one for a tick, which `home`
+/// is given to take away.
+pub fn end(ctx: RegionCtx, p: Player, at: Sight) -> u64 ! AbiError {
+    var spec = Tag.Compound(LinkedMap())
+    _ = spec.insert(String("world"), Tag.String(String(WORLD)))
+    _ = spec.insert(String("pos"), Tag.List([Tag.Double(at.x), Tag.Double(at.y), Tag.Double(at.z)]))
+    _ = spec.insert(String("rotation"), Tag.List([Tag.Float(f32.nearest(at.yaw)), Tag.Float(f32.nearest(at.pitch))]))
+    let camera = try ctx.virtual_create(VIRTUAL_KIND_CAMERA, to_bytes(spec))
+    try ctx.virtual_show(camera, p)
+    return camera.raw
+}
+
+pub fn home(ctx: RegionCtx, p: Player, camera: u64, to: Location) ! AbiError {
+    try ctx.virtual_destroy(VirtualObject { raw: camera })
+    var out: List<u8> = [1]
+    varint(mut out, NUMBER)
+    try send(ctx, p, REMOVE, out)
+    // they may have moved their mouse meanwhile
+    try ctx.player_teleport(p, to)
+}

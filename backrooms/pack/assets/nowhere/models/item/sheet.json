@@ -1,0 +1,4 @@
+{
+    "textures": { "0": "nowhere:item/sheet", "particle": "nowhere:item/sheet" },
+    "elements": [{ "from": [0, 0, 7.98], "to": [16, 16, 8], "faces": { "north": { "uv": [0, 0, 16, 16], "texture": "#0" }, "south": { "uv": [16, 0, 0, 16], "texture": "#0" } } }]
+}

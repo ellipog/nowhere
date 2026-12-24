@@ -13,8 +13,6 @@ import std.math.{cos, sin}
 
 type Ink = (f64, f64, f64, f64)
 
-const CLEAR: Ink = (0.0, 0.0, 0.0, 0.0)
-
 /// A picture so many units big, each so many pixels, from the color and how much there is of it at each place.
 fn drawn<F: Fn(f64, f64) -> Ink>(wide: f64, high: f64, fine: f64, at: F) -> Image {
     let (w, h) = (usize.wrap(int(wide * fine + 0.5)), usize.wrap(int(high * fine + 0.5)))
@@ -104,24 +102,12 @@ fn sheet(x: f64, y: f64) -> Ink {
     return (light * mix(c.0, 0.60, k) + torn_edge, light * mix(c.1, 0.45, k) + torn_edge, light * mix(c.2, 0.29, k) + torn_edge, smooth(0.0, 0.18, inside))
 }
 
-/// The arrows at the bottom that turn the page, drawn in pencil.
-fn arrow(back: bool, lit: bool) -> Image {
-    return drawn(23.0, 13.0, 4.0, |x0, y0| {
-        let x = if back { 23.0 - x0 } else { x0 }
-        let (sx, sy) = (x + shake(x, y0, 1.0, 21), y0 + shake(x, y0, 1.4, 22))
-        let d = off(sx, sy, (2.5, 7.0), (19.5, 6.4)).min(off(sx, sy, (19.5, 6.4), (13.5, 2.6))).min(off(sx, sy, (19.5, 6.4), (14.2, 10.6)))
-        let much = stroke(d, if lit { 1.5 } else { 1.0 }) * (0.65 + 0.5 * noise(x * 3.0, y0 * 3.0, 4096, 4096, 23))
-        if lit { (0.60, 0.17, 0.13, much) } else { (0.27, 0.25, 0.24, much) }
-    })
-}
-
-// ---- marks
 
 /// The lines of ruled paper, for the upper seven rows of writing or for the ones under it.
 fn rules(from: f64) -> Image {
-    return drawn(121.0, 63.0, 2.0, |x, y0| {
+    return drawn(121.0, 70.0, 2.0, |x, y0| {
         let y = y0 + from
-        let row = y - 8.6 - ((y - 8.6) / 9.0 + 0.5).floor() * 9.0
+        let row = y - 8.8 - ((y - 8.8) / 10.0 + 0.5).floor() * 10.0
         let faint = 0.55 + 0.35 * noise(x * 0.3, y, 4096, 4096, 31)
         let blue = stroke(row, 0.42) * smooth(0.0, 2.0, x) * smooth(121.0, 118.5, x) * faint * 0.62
         let red = stroke(x - 5.4, 0.45) * faint * 0.7
@@ -247,14 +233,15 @@ fn north(x: f64, y: f64) -> Ink {
     return (0.17, 0.23, 0.47, stroke(up.min(n).min(tip), 0.8) * 0.95)
 }
 
-/// A block of wall on a map, three units wide: hatched in pencil, with a line at each side that isn't wall as well.
-fn wall(sides: i32, way: i32) -> Image {
-    return drawn(3.0, 3.0, 10.0, |x, y| {
+/// A block of wall on a map, three units wide: hatched in pencil, with a line at each side that isn't wall as well. Three of them are a
+/// line of writing high, so the third is a little higher.
+fn wall(sides: i32, way: i32, high: f64) -> Image {
+    return drawn(3.0, high, 10.0, |x, y| {
         let seed = 71 + way * 7
         let grain = 0.55 + 0.75 * noise(x * 4.0 + 31.0 * f64(sides), y * 4.0, 4096, 4096, seed)
         let slant = (x + y + 0.25 * (noise(x * 0.9, y * 0.9, 4096, 4096, seed + 1) - 0.5)) / 1.5
         var much = 0.55 * smooth(0.36, 0.20, (slant - (slant + 0.5).floor()).abs()) * grain
-        for (k, d) in [(y, x), (3.0 - x, y), (3.0 - y, x), (x, y)].enumerate() {
+        for (k, d) in [(y, x), (3.0 - x, y), (high - y, x), (x, y)].enumerate() {
             if sides & (1 << i32.wrap(u32.wrap(k))) == 0 {
                 let bent = 0.35 + 0.28 * (noise(d.1 * 0.8 + 11.0 * f64(way), f64(i32.wrap(u32.wrap(k))), 4096, 4096, seed + 2) - 0.5)
                 much = much.max(0.95 * smooth(0.36, 0.14, (d.0 - bent).abs()) * grain)
@@ -282,6 +269,57 @@ fn written(file: str, size: f64, down: f64) -> String {
     return "\{\"providers\":[\{\"type\":\"ttf\",\"file\":\"nowhere:{file}.ttf\",\"size\":{size},\"oversample\":6.0,\"shift\":[0.0,{down}]\},\{\"type\":\"reference\",\"id\":\"minecraft:default\"\}]\}\n"
 }
 
+/// The fonts for writing: what the pack calls each, its file, how big it is and how far down it's moved.
+const FONTS: [(str, str, f64, f64); 7] = [("typed", "special_elite", 8.4, 0.4), ("heading", "special_elite", 11.5, 0.6), ("pen", "reenie_beanie", 13.5, 0.4), ("letter", "homemade_apple", 7.6, 0.0), ("marker", "covered_by_your_grace", 12.5, 0.4), ("scrawl", "rock_salt", 7.4, 0.2), ("house", "limelight", 13.0, 0.4)]
+
+/// What is drawn: its picture, its number, how high it is and how much of that is over the line.
+const MARKS: [(str, u32, i32, i32); 15] = [("rules", 0xE000, 70, 7), ("rules_below", 0xE001, 70, -63), ("line", 0xE002, 4, 4), ("ring", 0xE003, 46, 12), ("box", 0xE004, 8, 7), ("ticked", 0xE005, 8, 7), ("received", 0xE006, 26, 12), ("copy", 0xE007, 26, 12), ("void", 0xE008, 26, 12), ("pin", 0xE009, 12, 12), ("clip", 0xE00A, 20, 18), ("here", 0xE00B, 9, 7), ("lift", 0xE00C, 12, 9), ("north", 0xE00D, 14, 9), ("circled", 0xE00E, 12, 9)]
+
+/// How far the game moves on after a letter that's a picture, in hundredths. The letter is in a column and a row of the picture.
+fn picture(file: str, column: usize, row: usize, columns: usize, rows: usize, high: f64) -> i32 ! Error {
+    let all = try Image.open("pack/assets/nowhere/textures/font/{file}.png")
+    let (w, h) = (all.width() / columns, all.height() / rows)
+    let one_ = all.crop(column * w, row * h, w, h)
+    var last = 0usize
+    for y in 0usize..h {
+        for x in last..w {
+            if one_.get(x, y).a != 0 {
+                last = x + 1
+            }
+        }
+    }
+    return 100 * (int((0.5 + f64.nearest(last) * high / f64.nearest(h)).floor()) + 1)
+}
+
+/// Tells the plugin how wide every letter is, so it can break lines the way the game does.
+fn widths() ! Error {
+    var out = String("/// How far the game moves on after each letter of the pack's fonts, in hundredths of a pixel. Made by backrooms/tools/paper.calx.\nmodule letters\n")
+    for (name, file, size, _) in FONTS {
+        let font = try Font.open("pack/assets/nowhere/font/{file}.ttf")
+        var all: List<String> = []
+        for n in 32u32..127 {
+            all.push("{int(font.advance(rune.try_from(n) ?? ' ', size) * 100.0 + 0.5)}")
+        }
+        out.push_str("\n/// From the space on.\npub const {name.to_upper_root()}: [i32; 95] = [{all.join(", ")}]\n")
+    }
+    var marks: List<String> = []
+    for (file, code, high, _) in MARKS {
+        marks.push("({code}, {try picture(file, 0, 0, 1, 1, f64(high))})")
+    }
+    for k in 0u32..6 {
+        marks.push("({0xE010 + k}, {try picture("photos", usize(k % 3), usize(k / 3), 3, 2, 104.0)})")
+    }
+    for third in 0u32..3 {
+        for way in 0u32..3 {
+            for sides in 0u32..16 {
+                marks.push("({0xE100 + sides + 16 * third + 48 * way}, {try picture(if third == 2 { "high_walls" } else { "walls" }, usize(sides), usize(way), 16, 3, 7.0)})")
+            }
+        }
+    }
+    out.push_str("\n/// What's drawn, by its number.\npub const MARKS: [(u32, i32); {marks.len()}] = [{marks.join(", ")}]\n")
+    try write_text("../plugin/letters.calx", out)
+}
+
 fn main() ! Error {
     _ = try enter()
     let art = "pack/assets/nowhere/textures/font"
@@ -289,16 +327,14 @@ fn main() ! Error {
     try make_dir_all(art)
     try make_dir_all(fonts)
 
-    let gui = "pack/assets/minecraft/textures/gui"
-    try make_dir_all("{gui}/sprites/widget")
-    try drawn(256.0, 256.0, 4.0, |x, y| if x < 192.0 and y < 192.0 { sheet(x, y) } else { CLEAR }).save("{gui}/book.png")
-    for (name, back) in [("page_forward", false), ("page_backward", true)] {
-        try arrow(back, false).save("{gui}/sprites/widget/{name}.png")
-        try arrow(back, true).save("{gui}/sprites/widget/{name}_highlighted.png")
-    }
+    // the sheet, as an item that's one block for 192 of the units writing is in
+    let item = "pack/assets/nowhere"
+    try drawn(192.0, 192.0, 4.0, sheet).save("{item}/textures/item/sheet.png")
+    try write_text("{item}/models/item/sheet.json", "\{\n    \"textures\": \{ \"0\": \"nowhere:item/sheet\", \"particle\": \"nowhere:item/sheet\" \},\n    \"elements\": [\{ \"from\": [0, 0, 7.98], \"to\": [16, 16, 8], \"faces\": \{ \"north\": \{ \"uv\": [0, 0, 16, 16], \"texture\": \"#0\" \}, \"south\": \{ \"uv\": [16, 0, 0, 16], \"texture\": \"#0\" \} \} \}]\n\}\n")
+    try write_text("{item}/items/sheet.json", "\{ \"model\": \{ \"type\": \"minecraft:model\", \"model\": \"nowhere:item/sheet\" \} \}\n")
 
     try rules(0.0).save("{art}/rules.png")
-    try rules(63.0).save("{art}/rules_below.png")
+    try rules(70.0).save("{art}/rules_below.png")
     try line().save("{art}/line.png")
     try drawn(46.0, 46.0, 4.0, ring).save("{art}/ring.png")
     try tick(false).save("{art}/box.png")
@@ -315,13 +351,15 @@ fn main() ! Error {
     try drawn(12.0, 12.0, 6.0, circled).save("{art}/circled.png")
 
     // the game takes no picture that sits higher than it's tall, so each has seven units, with nothing in the lower four
-    var walls = Image.new(480, 210, Kind.Rgba, Color.rgba(0, 0, 0, 0))
-    for way in 0..3 {
-        for sides in 0..16 {
-            walls.paste(wall(sides, way), i64(sides * 30), i64(way * 70))
+    for (name, high) in [("walls", 3.0), ("high_walls", 4.0)] {
+        var walls = Image.new(480, 210, Kind.Rgba, Color.rgba(0, 0, 0, 0))
+        for way in 0..3 {
+            for sides in 0..16 {
+                walls.paste(wall(sides, way, high), i64(sides * 30), i64(way * 70))
+            }
         }
+        try walls.save("{art}/{name}.png")
     }
-    try walls.save("{art}/walls.png")
 
     var all: List<String> = []
     // what moves the writing along, and back
@@ -331,7 +369,7 @@ fn main() ! Error {
         steps.push("\"{char_of(0xF810 + k)}\":-{1 << k}")
     }
     all.push("\{\"type\":\"space\",\"advances\":\{{steps.join(",")}\}\}")
-    for (file, code, high, up) in [("rules", 0xE000u32, 63, 7), ("rules_below", 0xE001, 63, -56), ("line", 0xE002, 4, 4), ("ring", 0xE003, 46, 12), ("box", 0xE004, 8, 7), ("ticked", 0xE005, 8, 7), ("received", 0xE006, 26, 12), ("copy", 0xE007, 26, 12), ("void", 0xE008, 26, 12), ("pin", 0xE009, 12, 12), ("clip", 0xE00A, 20, 18), ("here", 0xE00B, 9, 7), ("lift", 0xE00C, 12, 9), ("north", 0xE00D, 14, 9), ("circled", 0xE00E, 12, 9)] {
+    for (file, code, high, up) in MARKS {
         all.push(one(file, code, high, up))
     }
     var photos: List<String> = []
@@ -349,15 +387,16 @@ fn main() ! Error {
             }
             rows.push("\"{row}\"")
         }
-        all.push("\{\"type\":\"bitmap\",\"file\":\"nowhere:font/walls.png\",\"height\":7,\"ascent\":{7 - 3 * i32.wrap(third)},\"chars\":[{rows.join(",")}]\}")
+        all.push("\{\"type\":\"bitmap\",\"file\":\"nowhere:font/{if third == 2 { "high_walls" } else { "walls" }}.png\",\"height\":7,\"ascent\":{7 - 3 * i32.wrap(third)},\"chars\":[{rows.join(",")}]\}")
     }
     try write_text("{fonts}/marks.json", "\{\"providers\":[\n{all.join(",\n")}\n]\}\n")
+    try widths()
 
     // a black that's bigger than any screen, for a title. That's drawn at four times its size, from 10 over the middle
     try drawn(8.0, 8.0, 1.0, |x, _| (0.0 * x, 0.0, 0.0, 1.0)).save("{art}/dark.png")
     try write_text("{fonts}/dark.json", "\{\"providers\":[\n{one("dark", 0xE000, 1024, 509)}\n]\}\n")
 
-    for (name, file, size, down) in [("typed", "special_elite", 8.4, 0.4), ("heading", "special_elite", 11.5, 0.6), ("pen", "reenie_beanie", 13.5, 0.4), ("letter", "homemade_apple", 7.6, 0.0), ("marker", "covered_by_your_grace", 12.5, 0.4), ("scrawl", "rock_salt", 7.4, 0.2), ("house", "limelight", 13.0, 0.4)] {
+    for (name, file, size, down) in FONTS {
         try write_text("{fonts}/{name}.json", written(file, size, down))
     }
 }

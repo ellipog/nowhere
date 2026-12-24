@@ -10,7 +10,8 @@ import place.{in_there}
 import spots.{Spots, forget_spot, name_spot}
 import std.nbt.{Tag}
 import terminal.{Board}
-import trips.{Closed, Inside, REFUSED, TURNED_DOWN, Trip, is_inside, slip_in, slip_out}
+import inside.{Inside, is_inside}
+import trips.{Closed, REFUSED, TURNED_DOWN, Trip, slip_in, slip_out}
 
 const NODE: str = "nowhere.admin"
 /// Letters a spot's name can have.

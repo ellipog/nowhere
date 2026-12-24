@@ -7,6 +7,8 @@ import calcite.kit.{Event, Place, TaskOn, Text, from_bytes, str_field, to_bytes}
 import belongings.{give_back, put_away}
 import config.{Admin, Config}
 import figure.{forget, watch}
+import held.{drop, still_there}
+import inside.{Inside, is_inside}
 import lamps.{see}
 import lifts.{ride_on}
 import marks.{touches}
@@ -16,6 +18,7 @@ import place.{WORLD}
 import sounds.{BEAT}
 import slips.{Landing, hidden_spot, named, slip_at}
 import spots.{comes_out}
+import terminal.{stand_up}
 
 /// Ticks a client gets to load the pack.
 const PATIENCE: i64 = 1200
@@ -31,17 +34,6 @@ pub fn choose_seed(ctx: GlobalCtx, _e: Event) ! AbiError {
     if (try Seed.of(ctx)).seed == 0 {
         try (Seed { seed: (try ctx.random_u64()) | 1 }).put(ctx)
     }
-}
-
-/// Where someone in the level came from.
-@save(per: Owner.Player)
-pub struct Inside {
-    /// Whether they're in there.
-    pub inside: bool = false
-    pub from: Place = Place {}
-    pub slip: u64 = 0
-    /// Ticks they've been in there.
-    pub since: i32 = 0
 }
 
 /// Where the wall someone came through leads, kept with the wall.
@@ -83,12 +75,6 @@ pub struct Trip {
     pub quiet: bool = false
     /// Whether they just came back, and may still stand on what they slipped through.
     pub back: bool = false
-}
-
-/// Whether a player is in the level.
-pub fn is_inside(ctx: RegionCtx, p: Player) -> bool ! AbiError {
-    let at = try ctx.player_location(p)
-    return (try ctx.world_name(World { raw: at.world })) == WORLD
 }
 
 /// Sends a player on their way in, to a spot with a name or to the one of where they are.
@@ -253,6 +239,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             trip.pack = LOADING
         }
         let now = try ctx.server_tick()
+        try still_there(ctx, p, at)
         if not (try ride_on(ctx, world, p, at, now)) {
             // up where only the lifts' cars are, and theirs is gone
             try move_in(ctx, p, inside.slip)
@@ -297,6 +284,8 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         }
         try Ears.clear(ctx, p)
         try forget(ctx, p)
+        try drop(ctx, p)
+        try stand_up(ctx, p)
     }
     if trip.quiet {
         try show_mode(ctx, p, try ctx.player_game_mode(p))

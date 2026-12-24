@@ -42,6 +42,10 @@ layout(location = 8) out vec2 plain;
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
+    if (at_a_screen(float(CameraBlockPos.y) - CameraOffset.y) && dot(Position, Position) < 2.0) {
+        // out of sight
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    }
     color = Color;
     eye = Position;
     normal = Normal;

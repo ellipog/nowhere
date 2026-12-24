@@ -1,7 +1,7 @@
 {"providers":[
 {"type":"space","advances":{"":1,"":-1,"":2,"":-2,"":4,"":-4,"":8,"":-8,"":16,"":-16,"":32,"":-32,"":64,"":-64,"":128,"":-128}},
-{"type":"bitmap","file":"nowhere:font/rules.png","height":63,"ascent":7,"chars":[""]},
-{"type":"bitmap","file":"nowhere:font/rules_below.png","height":63,"ascent":-56,"chars":[""]},
+{"type":"bitmap","file":"nowhere:font/rules.png","height":70,"ascent":7,"chars":[""]},
+{"type":"bitmap","file":"nowhere:font/rules_below.png","height":70,"ascent":-63,"chars":[""]},
 {"type":"bitmap","file":"nowhere:font/line.png","height":4,"ascent":4,"chars":[""]},
 {"type":"bitmap","file":"nowhere:font/ring.png","height":46,"ascent":12,"chars":[""]},
 {"type":"bitmap","file":"nowhere:font/box.png","height":8,"ascent":7,"chars":[""]},
@@ -18,5 +18,5 @@
 {"type":"bitmap","file":"nowhere:font/photos.png","height":104,"ascent":6,"chars":["",""]},
 {"type":"bitmap","file":"nowhere:font/walls.png","height":7,"ascent":7,"chars":["","",""]},
 {"type":"bitmap","file":"nowhere:font/walls.png","height":7,"ascent":4,"chars":["","",""]},
-{"type":"bitmap","file":"nowhere:font/walls.png","height":7,"ascent":1,"chars":["","",""]}
+{"type":"bitmap","file":"nowhere:font/high_walls.png","height":7,"ascent":1,"chars":["","",""]}
 ]}

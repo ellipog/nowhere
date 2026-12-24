@@ -1,9 +1,10 @@
 /// What's written on the papers in there: on the desks, on the boards, in the drawers. The same thing always says the same, by where
 /// it is, but for what it knows about whoever reads it.
 ///
-/// A page of a book has 14 lines of 114 across, which `print_papers.calx` shows with `backrooms/tools/note.calx`.
+/// A page has 14 lines of 114 across, which `print_papers.calx` shows with `backrooms/tools/note.calx`.
 module papers
 
+import letters
 import pieces.{CELLAR, DEAD_LAMPS, HOTEL, SIDE, TILES, WARD, WATER, kind_at, pick}
 import plan.{is_wall, lift_in}
 import slips.{way_out}
@@ -51,6 +52,40 @@ const MAP: u32 = 0xE100
 const RIGHT: u32 = 0xF800
 const LEFT: u32 = 0xF810
 
+/// Lines on a page, and how wide one is, in hundredths.
+pub const LINES: i32 = 14
+const ACROSS: i32 = 11400
+
+/// How far one moves on after a letter, in hundredths.
+fn wide_of(font: str, c: rune) -> i32 {
+    let n = u32(c)
+    if n == 10 {
+        return 0
+    }
+    if font == MARKS {
+        if n >= RIGHT and n < RIGHT + 8 {
+            return 100 << (n - RIGHT)
+        } else if n >= LEFT and n < LEFT + 8 {
+            return -(100 << (n - LEFT))
+        }
+        return if let one = letters.MARKS.find(|m| m.0 == n) { one.1 } else { 0 }
+    }
+    if n < 32 or n > 126 {
+        // the game's own letter, as these fonts have only the usual ones
+        return 600
+    }
+    let at = usize(n - 32)
+    return match font {
+        "typed" => letters.TYPED[at],
+        "heading" => letters.HEADING[at],
+        "pen" => letters.PEN[at],
+        "letter" => letters.LETTER[at],
+        "marker" => letters.MARKER[at],
+        "scrawl" => letters.SCRAWL[at],
+        _ => letters.HOUSE[at],
+    }
+}
+
 /// Some letters of one kind.
 pub struct Run {
     pub text: String
@@ -77,19 +112,6 @@ pub struct Reader {
     pub mail: List<(String, String)> = []
 }
 
-/// How wide each letter of the typewriter and of the pen is, from the space on, in hundredths. It follows from the fonts and their
-/// sizes in backrooms/tools/paper.calx.
-const TYPED_WIDE: [i32; 95] = [
-    246, 232, 296, 466, 443, 560, 568, 165, 235, 237, 439, 417, 283, 534, 294, 468, 513, 479, 482, 468, 514, 452, 494, 466, 503, 491, 288, 276, 389, 535, 389, 395,
-    559, 462, 507, 486, 523, 536, 509, 517, 548, 416, 454, 489, 506, 586, 527, 518, 465, 506, 535, 495, 499, 522, 514, 541, 489, 471, 498, 262, 468, 263, 336, 573,
-    183, 475, 475, 460, 507, 457, 397, 490, 518, 477, 349, 521, 454, 557, 531, 490, 493, 477, 486, 436, 429, 536, 508, 570, 555, 498, 444, 231, 219, 233, 470,
-]
-const PEN_WIDE: [i32; 95] = [
-    559, 306, 315, 857, 497, 845, 441, 247, 321, 386, 460, 435, 240, 346, 188, 414, 482, 390, 495, 495, 535, 477, 410, 527, 562, 540, 263, 266, 630, 524, 624, 529,
-    718, 548, 763, 705, 605, 498, 454, 635, 516, 701, 494, 632, 518, 693, 639, 544, 481, 659, 691, 616, 576, 539, 451, 755, 556, 424, 760, 498, 414, 740, 778, 431,
-    363, 657, 447, 497, 486, 471, 528, 447, 518, 209, 209, 537, 285, 707, 475, 378, 509, 398, 427, 420, 431, 498, 381, 522, 495, 381, 547, 571, 547, 622, 759,
-]
-
 pub struct Page {
     pub runs: List<Run> = []
     /// How far along the line typing and the pen are, in hundredths.
@@ -101,15 +123,99 @@ impl Page {
         return Page {}
     }
 
+    /// The same with each line ending where it's full, between words where it can, and how many lines that is.
+    pub fn laid(self) -> (List<Run>, i32) {
+        // every letter there is, and which run it's from. One that's a face is none of the letters
+        var all: List<(rune, usize)> = []
+        for (i, run) in self.runs.enumerate() {
+            if not run.face.is_empty() {
+                all.push(('\u{0}', i))
+            }
+            for c in run.text.runes() {
+                all.push((c, i))
+            }
+        }
+        // where a line ends, and whether a space there goes
+        var ends: List<(usize, bool)> = []
+        var (sum, some_wide, i) = (0, false, 0usize)
+        var space: usize? = none
+        while i < all.len() {
+            let (c, at) = all[i]
+            if c == '\n' {
+                sum = 0
+                some_wide = false
+                space = none
+                i += 1
+                continue
+            }
+            if c == ' ' {
+                space = some(i)
+            }
+            let wide = if u32(c) == 0 { 900 } else { wide_of(self.runs[at].font, c) }
+            sum += wide
+            if some_wide and sum > ACROSS {
+                let end = space ?? i
+                ends.push((end, space != none))
+                i = if space != none { end + 1 } else { end }
+                sum = 0
+                some_wide = false
+                space = none
+                continue
+            }
+            some_wide = some_wide or wide != 0
+            i += 1
+        }
+        var out: List<Run> = []
+        var (lines, next) = (1, 0usize)
+        for (k, (c, at)) in all.enumerate() {
+            var text = String()
+            var skips = false
+            if next < ends.len() and ends[next].0 == k {
+                text.push('\n')
+                lines += 1
+                skips = ends[next].1
+                next += 1
+            }
+            if c == '\n' {
+                lines += 1
+            }
+            let from = self.runs[at].copy()
+            if u32(c) == 0 {
+                if not text.is_empty() {
+                    out.push(Run { text: text, font: from.font, ink: from.ink })
+                }
+                out.push(from)
+                continue
+            }
+            if not skips {
+                text.push(c)
+            }
+            let last = out.len()
+            if last > 0 and out[last - 1].face.is_empty() and out[last - 1].font == from.font and out[last - 1].ink == from.ink {
+                out[last - 1].text.push_str(text)
+            } else if not text.is_empty() {
+                out.push(Run { text: text, font: from.font, ink: from.ink })
+            }
+        }
+        // a break at the very end starts no line
+        if all.len() > 0 and all[all.len() - 1].0 == '\n' {
+            lines -= 1
+            let last = out.len() - 1
+            let text = out[last].text.copy()
+            out[last].text = text[..text.len() - 1].copy()
+        }
+        return (out, lines)
+    }
+
     fn add(mut self, font: str, ink: str, text: own String) {
         for c in text.runes() {
             let n = u32(c)
             if n == 10 {
                 self.at = 0
             } else if font == TYPED {
-                self.at += if n >= 32 and n < 127 { TYPED_WIDE[usize(n - 32)] } else { 510 }
+                self.at += if n >= 32 and n < 127 { letters.TYPED[usize(n - 32)] } else { 510 }
             } else if font == PEN {
-                self.at += if n >= 32 and n < 127 { PEN_WIDE[usize(n - 32)] } else { 470 }
+                self.at += if n >= 32 and n < 127 { letters.PEN[usize(n - 32)] } else { 470 }
             }
         }
         self.runs.push(Run { text: text, font: font, ink: ink })

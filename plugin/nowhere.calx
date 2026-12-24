@@ -4,7 +4,8 @@ import calcite.attrs.{plugin}
 import commands.{MyWalls, Nowhere, Errand}
 import config.{Admin, Config}
 import figure.{Figure, Left}
-import hands.{Hands, Touched}
+import hands.{Hands, Poked, Swung, Touched}
+import held.{Gone, Held, QuitReading, Raise}
 import lamps.{Lamps, Watch}
 import lifts.{Lifts, Ride, Turn}
 import marks.{Marks}
@@ -13,8 +14,9 @@ import notes.{Paper}
 import pack.{Publish, Published}
 import place.{Generator, OpenLevel, Opened, Opening}
 import spots.{Spots}
-import terminal.{Board, Breaker, GotUp, Rung, Said, Screen, Typed}
-import trips.{Answered, Beat, Broke, ChooseSeed, Closed, Hurt, Inside, Joined, Placed, Seed, Stepped, Trip, Way}
+import terminal.{Board, Breaker, GotUp, Rung, Said, Screen, Scrolled, Sits, Typed}
+import inside.{Inside}
+import trips.{Answered, Beat, Broke, ChooseSeed, Closed, Hurt, Joined, Placed, Seed, Stepped, Trip, Way}
 
 @plugin(id: "nowhere", name: "Nowhere", version: "0.1.0")
 pub struct NowherePlugin {
@@ -55,6 +57,14 @@ pub struct NowherePlugin {
     typed: Typed
     said: Said
     paper: Paper
+    held: Held
+    raise: Raise
+    gone: Gone
+    swung: Swung
+    poked: Poked
+    scrolled: Scrolled
+    sits: Sits
+    quit_reading: QuitReading
     rung: Rung
     got_up: GotUp
     hurt: Hurt

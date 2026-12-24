@@ -1,0 +1,24 @@
+/// Who's in the level.
+module inside
+
+import calcite.{AbiError, Player, RegionCtx, World}
+import calcite.attrs.{Owner, save}
+import calcite.kit.{Place}
+import place.{WORLD}
+
+/// Where someone in the level came from.
+@save(per: Owner.Player)
+pub struct Inside {
+    /// Whether they're in there.
+    pub inside: bool = false
+    pub from: Place = Place {}
+    pub slip: u64 = 0
+    /// Ticks they've been in there.
+    pub since: i32 = 0
+}
+
+/// Whether a player is in the level.
+pub fn is_inside(ctx: RegionCtx, p: Player) -> bool ! AbiError {
+    let at = try ctx.player_location(p)
+    return (try ctx.world_name(World { raw: at.world })) == WORLD
+}

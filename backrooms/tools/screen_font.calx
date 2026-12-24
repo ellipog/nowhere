@@ -1,0 +1,86 @@
+// Makes the letters of the computers' screens as a font of the pack's, for what people do at one. They're the ones the screens in the
+// rooms have, from glyphs.calx, with each dot drawn as the lines of an old tube leave it.
+//
+//   calx run --release tools/screen_font.calx
+
+import std.fs.{write_text}
+import std.image.{Color, Image, Kind}
+import glyphs.{glyph, is_lit}
+import place.{enter}
+
+/// Pixels to a dot, and how much of one is lit in each row of those.
+const FINE: usize = 4
+const ROW: [f64; 4] = [0.78, 1.0, 1.0, 0.55]
+/// What's drawn here: a full block, its halves, a line and a cross. They're six dots wide, and the letters five.
+const DRAWN: [rune; 5] = ['█', '▀', '▄', '─', '┼']
+
+fn main() ! Error {
+    _ = try enter()
+    var chars: List<rune> = []
+    for n in 33u32..127 {
+        chars.push(rune.try_from(n) ?? ' ')
+    }
+    chars.extend(DRAWN)
+    while chars.len() % 16 != 0 {
+        chars.push('\u{0}')
+    }
+    let rows = chars.len() / 16
+    var out = Image.new(16 * 6 * FINE, rows * 10 * FINE, Kind.Rgba, Color.rgba(255, 255, 255, 0))
+    var lines: List<String> = []
+    for (n, c) in chars.enumerate() {
+        if n % 16 == 0 {
+            lines.push(String())
+        }
+        let last = lines.len() - 1
+        if u32(c) == 0 {
+            lines[last].push_str("\\u0000")
+            continue
+        }
+        if c == '"' or c == '\\' {
+            lines[last].push('\\')
+        }
+        lines[last].push(c)
+        var name = String()
+        name.push(c)
+        let code = usize(glyph(name))
+        for y in 0usize..10 {
+            for x in 0usize..6 {
+                let lit = match c {
+                    '█' => true,
+                    '▀' => y < 5,
+                    '▄' => y >= 5,
+                    '─' => y == 4,
+                    '┼' => (y == 4 or y == 5 or x == 2 or x == 3) and x < 5,
+                    _ => x < 5 and y < 9 and is_lit(code, x, y),
+                }
+                if not lit {
+                    continue
+                }
+                for fy in 0..FINE {
+                    for fx in 0..FINE {
+                        out.set((n % 16 * 6 + x) * FINE + fx, (n / 16 * 10 + y) * FINE + fy, Color.rgba(255, 255, 255, u8.wrap(i32.saturate(255.0 * ROW[fy]))))
+                    }
+                }
+            }
+        }
+    }
+    let to = "pack/assets/nowhere"
+    try out.save("{to}/textures/font/screen.png")
+    // behind a line that's picked, all of it at once
+    var bar = Image.new(216, 40, Kind.Rgba, Color.rgba(255, 255, 255, 255))
+    for y in 0usize..40 {
+        for x in 0usize..216 {
+            bar.set(x, y, Color.rgba(255, 255, 255, u8.wrap(i32.saturate(235.0 * ROW[y % 4]))))
+        }
+    }
+    try bar.save("{to}/textures/font/bar.png")
+    var steps: List<String> = ["\" \":6"]
+    for k in 0u32..9 {
+        for (from, sign) in [(0xF800u32, ""), (0xF810, "-")] {
+            var one = String()
+            one.push(rune.try_from(from + k) ?? ' ')
+            steps.push("\"{one}\":{sign}{1 << k}")
+        }
+    }
+    try write_text("{to}/font/screen.json", "\{\"providers\":[\n\{\"type\":\"space\",\"advances\":\{{steps.join(",")}\}\},\n\{\"type\":\"bitmap\",\"file\":\"nowhere:font/screen.png\",\"height\":10,\"ascent\":8,\"chars\":[{lines.map(|l| "\"{l}\"").join(",")}]\},\n\{\"type\":\"bitmap\",\"file\":\"nowhere:font/bar.png\",\"height\":10,\"ascent\":8,\"chars\":[\"\u{E000}\"]\},\n\{\"type\":\"reference\",\"id\":\"minecraft:default\"\}\n]\}\n")
+}

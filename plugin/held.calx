@@ -1,0 +1,230 @@
+/// A paper someone has picked up. It comes up in front of them, where they stand, and they put it down again with a click or by walking off.
+module held
+
+import calcite.{AbiError, Location, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, VIRTUAL_KIND_FAKE_ENTITY, VirtualObject, Vec3}
+import calcite.attrs.{Owner, nbt, on, session, task}
+import calcite.kit.{Event, TaskOn, from_bytes, to_bytes}
+import papers.{LINES, MARKS, Page}
+import place.{WORLD}
+import std.math.{PI, cos, sin}
+import std.nbt.{Tag, parse_snbt}
+
+/// How far from their eyes it is, and how big: the sheet is 192 of the units its writing is in, with some room around it.
+const FAR: f64 = 0.30
+const BIG: f64 = 0.44
+/// Where the writing begins on the sheet, from its upper left corner.
+const LEFT: f64 = 36.0
+const TOP: f64 = 28.0
+/// How far down it comes from, and ticks it takes to come up and to go down.
+const DOWN: f64 = -0.46
+const UP_IN: i32 = 7
+const DOWN_IN: i32 = 5
+/// What a line on every page is as wide as, so the others are where they should be.
+const WIDEST: i32 = 118
+
+@session(per: Owner.Player)
+pub struct Held {
+    pub sheet: u64 = 0
+    pub words: u64 = 0
+    pub pages: List<String> = []
+    pub page: i32 = 0
+    /// Where they stood, and which way they looked.
+    pub x: f64 = 0.0
+    pub z: f64 = 0.0
+    pub yaw: f64 = 0.0
+    /// How it's turned in their hand, and until when a click does nothing.
+    pub tilt: f64 = 0.0
+    pub busy: i64 = 0
+}
+
+/// The sheet and what's on it, and how they're turned.
+@nbt
+pub struct Two {
+    pub sheet: u64 = 0
+    pub words: u64 = 0
+    pub tilt: f64 = 0.0
+}
+
+fn with(all: List<(str, Tag)>) -> Tag {
+    var out = Tag.Compound(LinkedMap())
+    for (key, value) in all {
+        _ = out.insert(String(key), value.copy())
+    }
+    return out
+}
+
+fn floats(all: List<f64>) -> Tag {
+    return Tag.List(all.map(|v| Tag.Float(f32.nearest(v))))
+}
+
+/// A page as the text the game shows, always as many lines and always as wide.
+fn text_of(page: Page) -> Tag {
+    let (runs, lines) = page.laid()
+    var words: List<Tag> = []
+    for run in runs {
+        if not run.face.is_empty() {
+            words.push(with([("type", Tag.String("object")), ("object", Tag.String("player")), ("player", with([("name", Tag.String(run.face.copy()))]))]))
+        } else if not run.text.is_empty() {
+            words.push(with([("text", Tag.String(run.text.copy())), ("font", Tag.String("nowhere:{run.font}")), ("color", Tag.String(String(run.ink)))]))
+        }
+    }
+    var rest = String()
+    for _ in lines.min(LINES)..LINES + 1 {
+        rest.push('\n')
+    }
+    // the last line is empty, but for how far it goes on
+    for bit in 0u32..8 {
+        if WIDEST & (1 << bit) != 0 {
+            rest.push(rune.try_from(0xF800 + bit) ?? ' ')
+        }
+    }
+    words.push(with([("text", Tag.String(rest)), ("font", Tag.String("nowhere:{MARKS}"))]))
+    return with([("text", Tag.String("")), ("extra", Tag.List(words))])
+}
+
+/// How the sheet and what's on it lie, at a place from where they end up. `up` is how high that is.
+fn shapes(tilt: f64, up: f64) -> (Tag, Tag) {
+    let turned = floats([0.0, 0.0, sin(tilt / 2.0), cos(tilt / 2.0)])
+    let still = floats([0.0, 0.0, 0.0, 1.0])
+    let unit = BIG / 192.0
+    let sheet = with([("translation", floats([0.0, up, 0.0])), ("left_rotation", turned.copy()), ("right_rotation", still.copy()), ("scale", floats([BIG, BIG, BIG]))])
+    // text stands on its last line, with the middle of its widest one over the middle
+    let high = f64(LINES + 1) * 10.0 - 1.0
+    let (dx, dy) = ((LEFT - 96.0 + f64(WIDEST) / 2.0 - 1.0) * unit, (96.0 - TOP - high) * unit)
+    let big = unit / 0.025
+    let words = with([("translation", floats([dx * cos(tilt) - dy * sin(tilt), up + dx * sin(tilt) + dy * cos(tilt), 0.0012])), ("left_rotation", turned), ("right_rotation", still), ("scale", floats([big, big, big]))])
+    return (sheet, words)
+}
+
+/// Has someone hold these pages, and read the first.
+pub fn hold(ctx: RegionCtx, p: Player, pages: List<Page>, now: i64, tilt: f64) ! AbiError {
+    try drop(ctx, p)
+    let at = try ctx.player_location(p)
+    let low = (try ctx.entity_snapshot(try ctx.player_entity(p))).flags & 2 != 0
+    let (yaw, pitch) = (f64(at.yaw) * PI / 180.0, f64(at.pitch) * PI / 180.0)
+    let eye = at.y + (if low { 1.27 } else { 1.62 })
+    let spot = Tag.List([Tag.Double(at.x - sin(yaw) * cos(pitch) * FAR), Tag.Double(eye - sin(pitch) * FAR), Tag.Double(at.z + cos(yaw) * cos(pitch) * FAR)])
+    let turned = Tag.List([Tag.Float(f32.nearest(f64(at.yaw) + 180.0)), Tag.Float(f32.nearest(-f64(at.pitch)))])
+    var h = Held { x: at.x, z: at.z, yaw: f64(at.yaw), tilt: tilt, busy: now + i64(UP_IN) }
+    for page in pages {
+        h.pages.push("{text_of(page)}")
+    }
+    let (sheet, words) = shapes(tilt, DOWN)
+    let item = with([("id", Tag.String("minecraft:paper")), ("count", Tag.Int(1)), ("components", with([("minecraft:item_model", Tag.String("nowhere:sheet"))]))])
+    let ok(first) = parse_snbt(h.pages[0].copy()) else return
+    for (kind, body) in [("item_display", with([("item", item), ("transformation", sheet), ("view_range", Tag.Float(1.0f32))])), ("text_display", with([("text", first), ("transformation", words), ("line_width", Tag.Int(1000)), ("background", Tag.Int(0)), ("alignment", Tag.String("left")), ("view_range", Tag.Float(1.0f32))]))] {
+        let made = try ctx.virtual_create(VIRTUAL_KIND_FAKE_ENTITY, to_bytes(with([("world", Tag.String(String(WORLD))), ("type", Tag.String("minecraft:{kind}")), ("pos", spot.copy()), ("rotation", turned.copy()), ("nbt", body.copy())])))
+        try ctx.virtual_show(made, p)
+        if kind == "item_display" {
+            h.sheet = made.raw
+        } else {
+            h.words = made.raw
+        }
+    }
+    try h.put(ctx, p)
+    // the game has to have it where it begins before it can have it move
+    _ = try Raise.after(ctx, TaskOn.Player(p), 2, 0, to_bytes((Two { sheet: h.sheet, words: h.words, tilt: tilt }).to_nbt()))
+}
+
+fn move_to(ctx: RegionCtx, two: Two, up: f64, ticks: i32) {
+    let (sheet, words) = shapes(two.tilt, up)
+    for (raw, shape) in [(two.sheet, sheet), (two.words, words)] {
+        // it can be gone already
+        if let err(_) = ctx.virtual_update(VirtualObject { raw: raw }, to_bytes(with([("nbt", with([("transformation", shape.copy()), ("interpolation_duration", Tag.Int(ticks)), ("start_interpolation", Tag.Int(0))]))]))) {
+            return
+        }
+    }
+}
+
+@task
+pub fn raise(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    let ok(two) = Two.from_nbt(try from_bytes(captures)) else return
+    move_to(ctx, two, 0.0, UP_IN)
+}
+
+@task
+pub fn gone(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    let ok(two) = Two.from_nbt(try from_bytes(captures)) else return
+    take(ctx, two)
+}
+
+fn take(ctx: RegionCtx, two: Two) {
+    for raw in [two.sheet, two.words] {
+        if raw != 0 {
+            match ctx.virtual_destroy(VirtualObject { raw: raw }) {
+                ok => {},
+                // it's gone already
+                err(_) => {},
+            }
+        }
+    }
+}
+
+/// Takes it out of their hands at once.
+pub fn drop(ctx: RegionCtx, p: Player) ! AbiError {
+    let h = try Held.of(ctx, p)
+    if h.sheet != 0 {
+        take(ctx, Two { sheet: h.sheet, words: h.words })
+        try Held.clear(ctx, p)
+    }
+}
+
+/// Has them put it down.
+pub fn put_down(ctx: RegionCtx, p: Player) ! AbiError {
+    let h = try Held.of(ctx, p)
+    if h.sheet == 0 {
+        return
+    }
+    let two = Two { sheet: h.sheet, words: h.words, tilt: h.tilt }
+    move_to(ctx, two, DOWN, DOWN_IN)
+    try rustle(ctx, p, 0.8)
+    try Held.clear(ctx, p)
+    _ = try Gone.after(ctx, TaskOn.Player(p), u32.wrap(DOWN_IN + 1), 0, to_bytes(two.to_nbt()))
+}
+
+pub fn rustle(ctx: RegionCtx, p: Player, pitch: f64) ! AbiError {
+    let at = try ctx.player_location(p)
+    try ctx.player_sound(p, String("minecraft:item.book.page_turn"), SOUND_CATEGORY_AMBIENT, Vec3 { x: at.x, y: at.y + 1.3, z: at.z }, 0.8f32, f32.nearest(pitch))
+}
+
+/// A click of someone who holds one: the next page, or down with it. False if they don't.
+pub fn clicked(ctx: RegionCtx, p: Player, now: i64) -> bool ! AbiError {
+    var h = try Held.of(ctx, p)
+    if h.sheet == 0 {
+        return false
+    }
+    if now < h.busy {
+        return true
+    }
+    h.page += 1
+    if h.page >= i32.wrap(u32.wrap(h.pages.len())) {
+        try put_down(ctx, p)
+        return true
+    }
+    if let ok(text) = parse_snbt(h.pages[usize.wrap(h.page)].copy()) {
+        try ctx.virtual_update(VirtualObject { raw: h.words }, to_bytes(with([("nbt", with([("text", text)]))])))
+        try rustle(ctx, p, 1.1)
+    }
+    h.busy = now + 5
+    try h.put(ctx, p)
+    return true
+}
+
+/// Has them put it down when they walk off or turn away from it.
+pub fn still_there(ctx: RegionCtx, p: Player, at: Location) ! AbiError {
+    let h = try Held.of(ctx, p)
+    if h.sheet == 0 {
+        return
+    }
+    let (dx, dz) = (at.x - h.x, at.z - h.z)
+    let turned = (f64(at.yaw) - h.yaw) * PI / 180.0
+    if dx * dx + dz * dz > 0.36 or cos(turned) < 0.35 {
+        try put_down(ctx, p)
+    }
+}
+
+@on("player_quit")
+pub fn quit_reading(ctx: RegionCtx, e: Event) ! AbiError {
+    let p = e.player("player") else return
+    try drop(ctx, p)
+}
