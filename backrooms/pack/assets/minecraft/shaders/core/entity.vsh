@@ -120,7 +120,7 @@ void main() {
     } else if (lit.z > 0.99 && in_the_floor(Position.y - CameraOffset.y + float(CameraBlockPos.y))) {
         // in the floor
         vec2 at = vec2(CameraBlockPos.xz - part_of(CameraBlockPos.xz, 240) * 240) - CameraOffset.xz;
-        eye = turned_over(eye, from, float(CameraBlockPos.y - 64) - CameraOffset.y, at, GameTime * 1200.0);
+        eye = turned_over(eye, from, float(CameraBlockPos.y - 64) - CameraOffset.y, at, GameTime * 1200.0, looks_along(ModelViewMat));
         gl_Position = ProjMat * ModelViewMat * vec4(eye, 1.0);
         normal.y = -normal.y;
         glass.x = 3.0;

@@ -50,6 +50,12 @@ float shown_of(int kind, vec3 way) {
     return min(1.8 * shown_in(clamp(-way.y, 0.0, 1.0), on.x, on.y), 0.9);
 }
 
+// Which way the camera looks along the floor, also where it looks straight down.
+vec2 looks_along(mat4 view) {
+    vec2 right = normalize(vec2(view[0][0], view[2][0]) + 1e-6);
+    return vec2(right.y, -right.x);
+}
+
 // Whether something this high is somebody's image in there. plugin/puddles.calx has it stand right under the carpet, upright.
 const float UNDER_FLOOR = 62.2;
 
@@ -64,7 +70,17 @@ bool flames_in_the_floor(float y) {
 
 // Where a corner of that is to be seen, `eye` as it stands there and `from` where it's seen from, both from the camera, which is `up` over
 // the floor. It's upside down, and goes with the water. `at` is where the camera is in the level.
-vec3 turned_over(vec3 eye, vec3 from, float up, vec2 at, float time) {
+//
+// Whoever looks at themself in there bends over it. Their own image leans the way they look, `ahead`, or its feet would be before all the rest
+// of it: the head is under the camera and the feet are a step behind that.
+const float LEANS = 0.78;
+const float OWN = 0.85;
+
+vec3 turned_over(vec3 eye, vec3 from, float up, vec2 at, float time, vec2 ahead) {
+    if (dot(eye.xz, eye.xz) < OWN * OWN) {
+        float high = eye.y + up + 64.0 - UNDER_FLOOR;
+        eye.xz -= ahead * LEANS * clamp(1.0 - high / 1.62, -0.1, 1.0);
+    }
     eye.y = -(eye.y + up + 64.0 - UNDER_FLOOR) - up;
     // where on the floor that is
     float t = (-up - from.y) / min(eye.y - from.y, -0.01);
