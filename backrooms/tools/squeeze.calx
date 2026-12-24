@@ -19,9 +19,9 @@ const GREEN_ONLY: usize = 1
 /// boxes and what's on the computers.
 const PHOTO_STEP: u32 = 4
 
-/// The level's texture as a smaller PNG.
+/// The level's texture as a smaller PNG. It keeps which pixels are see-through, as the game goes by those. See marks.calx.
 pub fn squeeze(im: Image) -> List<u8> {
-    let whole = im.to(Kind.Rgb)
+    let whole = im.to(Kind.Rgba)
     let wide = whole.width()
     var px = whole.pixels.copy()
     for y in 0..SQUARES.1 {
@@ -33,7 +33,7 @@ pub fn squeeze(im: Image) -> List<u8> {
             let square = y / 512 * 4 + x / 512
             let step = STEPS[square]
             for c in 0..3usize {
-                let i = (y * wide + x) * 3 + c
+                let i = (y * wide + x) * 4 + c
                 if square == GREEN_ONLY and c != 1 {
                     px[i] = 128
                 } else {
@@ -49,7 +49,7 @@ pub fn squeeze(im: Image) -> List<u8> {
         for y in top..top + h {
             for x in left..left + w {
                 for c in 0..3usize {
-                    let i = (usize.wrap(y) * wide + usize.wrap(x)) * 3 + c
+                    let i = (usize.wrap(y) * wide + usize.wrap(x)) * 4 + c
                     px[i] = u8.wrap(((u32(px[i]) + PHOTO_STEP / 2) / PHOTO_STEP * PHOTO_STEP).min(255))
                 }
             }
@@ -108,18 +108,21 @@ fn bits(bytes: List<u8>) -> f64 {
 
 /// Each row with the filter that leaves the fewest bits, not the smallest numbers, which is what most programs go by.
 fn png(px: List<u8>, width: usize, height: usize) -> List<u8> {
-    let row = width * 3
-    var raw: List<u8> = []
-    for y in 0..height {
+    let row = width * 4
+    var rows: List<List<u8>> = []
+    for _ in 0..height {
+        rows.push([])
+    }
+    parallel for y in 0usize..height {
         var best: List<u8> = []
         var least = 1.0e18
         for kind in 0..5usize {
             var got: List<u8> = [u8.wrap(kind)]
             for i in 0..row {
                 let at = y * row + i
-                let a = if i >= 3 { i32(px[at - 3]) } else { 0 }
+                let a = if i >= 4 { i32(px[at - 4]) } else { 0 }
                 let b = if y > 0 { i32(px[at - row]) } else { 0 }
-                let c = if i >= 3 and y > 0 { i32(px[at - row - 3]) } else { 0 }
+                let c = if i >= 4 and y > 0 { i32(px[at - row - 4]) } else { 0 }
                 got.push(u8.wrap(i32(px[at]) - guess(a, b, c, kind)))
             }
             let cost = bits(got)
@@ -128,13 +131,17 @@ fn png(px: List<u8>, width: usize, height: usize) -> List<u8> {
                 best = got
             }
         }
-        raw.extend(best)
+        rows[y] = best
+    }
+    var raw: List<u8> = []
+    for r in rows {
+        raw.extend(r)
     }
     var out: List<u8> = [137, 80, 78, 71, 13, 10, 26, 10]
     var head: List<u8> = []
     put(mut head, u32.wrap(width))
     put(mut head, u32.wrap(height))
-    head.extend([8u8, 2, 0, 0, 0])
+    head.extend([8u8, 6, 0, 0, 0])
     chunk(mut out, "IHDR", head)
     chunk(mut out, "IDAT", compress(raw, Format.Zlib, 9))
     chunk(mut out, "IEND", [])

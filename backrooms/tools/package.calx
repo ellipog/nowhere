@@ -2,19 +2,31 @@
 //
 //   calx run --release tools/package.calx
 
-import std.fs.{Kind, read, walk, write, write_text}
+import std.fs.{Kind as What, read, walk, write, write_text}
 import std.json
 import std.zip.{Writer}
 import place.{enter}
 import squeeze.{squeeze}
-import std.image.{Image}
+import std.image.{Image, Kind}
+
+/// How many see-through pixels there are.
+fn clear(im: Image) -> i32 {
+    let px = im.to(Kind.Rgba)
+    var n = 0
+    for i in 0usize..px.pixels.len() / 4 {
+        if px.pixels[i * 4 + 3] == 0 {
+            n += 1
+        }
+    }
+    return n
+}
 
 fn main() ! Error {
     let root = try enter()
     let dir = "{root}/pack"
     var files: List<String> = []
     for e in try walk(dir.copy()) {
-        if e.kind == Kind.File and not e.path.ends_with(".md") {
+        if e.kind == What.File and not e.path.ends_with(".md") {
             files.push(e.path.copy())
         }
     }
@@ -29,7 +41,10 @@ fn main() ! Error {
             bytes = "{try json.parse(text)}".to_bytes()
         }
         if name.ends_with("/level.png") {
-            bytes = squeeze(try Image.decode(bytes))
+            let whole = try Image.decode(bytes)
+            bytes = squeeze(whole)
+            // the game draws the furniture by what's see-through in there
+            assert(clear(whole) > 0 and clear(whole) == clear(try Image.decode(bytes)))
         }
         w.add(name, bytes, level: 9)
     }

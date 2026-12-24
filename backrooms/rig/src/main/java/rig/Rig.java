@@ -38,7 +38,8 @@ public final class Rig {
 
     public static void tick(Minecraft mc) {
         mc.options.pauseOnLostFocus = false;
-        if (busy || Film.walking() || (arriving && Act.going())) return;
+        Hands.tick(mc);
+        if (busy || Hands.busy() || Film.walking() || (arriving && Act.going())) return;
         arriving = false;
         if (waiting > 0) {
             waiting--;
@@ -52,7 +53,7 @@ public final class Rig {
         try {
             if (LINES.isEmpty()) next();
             // Several lines a tick, until one has something to wait for
-            while (!LINES.isEmpty() && waiting == 0 && !busy && !chunks && !Film.walking() && !arriving) run(mc, LINES.poll().strip());
+            while (!LINES.isEmpty() && waiting == 0 && !busy && !chunks && !Hands.busy() && !Film.walking() && !arriving) run(mc, LINES.poll().strip());
         } catch (Exception e) {
             System.out.println("[rig] " + e);
             LINES.clear();
@@ -76,7 +77,7 @@ public final class Rig {
         int space = line.indexOf(' ');
         String word = space < 0 ? line : line.substring(0, space);
         String rest = space < 0 ? "" : line.substring(space + 1);
-        if (Act.run(mc, word, rest)) return;
+        if (Act.run(mc, word, rest) || Hands.run(mc, word, rest)) return;
         switch (word) {
             case "arrive" -> arriving = true;
             case "say" -> System.out.println("[rig] frame " + Film.asked() + ": " + rest);
