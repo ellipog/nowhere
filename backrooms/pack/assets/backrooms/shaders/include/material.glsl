@@ -16,9 +16,8 @@ vec3 leaning(vec3 n, vec3 right, vec3 down, vec3 lean, float much) {
 
 // How much more or less light a place gets with its own bumps, `look.n`, than it would flat, as `n`, and in `shine` what it throws back of the
 // lamps. `keeps` is how much of its light the furniture leaves it.
-float by_lamps(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, ivec2 cell, vec3 n, Look look, Matter of, vec3 way, vec3 light, float keeps, Now now, out vec3 shine) {
+float by_lamps(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, ivec2 cell, vec3 n, Look look, Matter of, vec3 way, vec3 light, float keeps, Lamps all, Now now, out vec3 shine) {
     shine = vec3(0.0);
-    Lamps all = lamps_by(atlas, corner, p, base, cell, now);
     vec4 far = all.east * all.east + all.south * all.south + all.up * all.up;
     // each as it'd be straight in front
     vec4 gives = all.up * all.power / (far * sqrt(far) + 0.05);
@@ -36,7 +35,8 @@ float by_lamps(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, ivec2 cell, ve
     float sum = 0.0;
     float seen = max(-dot(look.n, way), 0.02);
     for (int k = 0; k < 4; k++) {
-        if (gives[k] <= 0.0) {
+        // one that gives next to nothing shows nowhere either
+        if (gives[k] < 0.02) {
             continue;
         }
         // the place on the lamp that's the closest to where it'd be mirrored
@@ -67,7 +67,7 @@ float height_in(sampler2D atlas, vec2 uv, vec2 dx, vec2 dy) {
 
 // The way a side of furniture faces with the bumps its picture has: what's lighter in it is a little higher. `much` is how much, `wide` how
 // many of the picture's pixels there are to one of the screen's.
-vec3 embossed(sampler2D atlas, vec2 uv, vec2 tx, vec2 ty, vec3 px, vec3 py, vec3 n, float much, float wide) {
+vec3 embossed(sampler2D atlas, vec2 uv, vec2 tx, vec2 ty, vec3 px, vec3 py, vec3 n, vec3 color, float much, float wide) {
     much *= 1.0 - smoothstep(1.5, 4.0, wide);
     float area = tx.x * ty.y - tx.y * ty.x;
     if (much <= 0.0 || abs(area) < 1e-16) {
@@ -75,11 +75,12 @@ vec3 embossed(sampler2D atlas, vec2 uv, vec2 tx, vec2 ty, vec3 px, vec3 py, vec3
     }
     vec2 size = vec2(textureSize(atlas, 0));
     vec2 e = max(wide, 1.0) / size;
-    float across = height_in(atlas, uv + vec2(e.x, 0.0), tx, ty) - height_in(atlas, uv - vec2(e.x, 0.0), tx, ty);
-    float along = height_in(atlas, uv + vec2(0.0, e.y), tx, ty) - height_in(atlas, uv - vec2(0.0, e.y), tx, ty);
+    float here = sqrt(dot(color, vec3(0.30, 0.59, 0.11)));
+    float across = height_in(atlas, uv + vec2(e.x, 0.0), tx, ty) - here;
+    float along = height_in(atlas, uv + vec2(0.0, e.y), tx, ty) - here;
     // how far that is there
-    vec3 u = (px * ty.y - py * tx.y) / area * e.x * 2.0;
-    vec3 v = (py * tx.x - px * ty.x) / area * e.y * 2.0;
+    vec3 u = (px * ty.y - py * tx.y) / area * e.x;
+    vec3 v = (py * tx.x - px * ty.x) / area * e.y;
     const float HIGH = 0.026;
     vec3 slope = u * (across / max(dot(u, u), 1e-12)) + v * (along / max(dot(v, v), 1e-12));
     slope *= HIGH * much;

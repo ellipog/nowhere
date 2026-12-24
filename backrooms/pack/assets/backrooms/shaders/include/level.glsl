@@ -143,11 +143,12 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         corner_dark *= (1.0 - 0.18 * exp(-near * 4.0)) * (1.0 - 0.18 * exp(-down * 3.6)) * (1.0 - 0.24 * exp(-max(p.y, 0.0) * 3.4));
     }
 
+    Lamps lamps = lamps_by(atlas, corner, own ? p + facing * 0.03 : p + n * 0.002, base, cell, now);
     // what it'd be with nothing in the way, and how much of that is left
     vec3 whole = light;
     float kept = 1.0;
     if (shade > 0.0 && p.y < TOP - 0.01) {
-        vec2 keeps = shaded(atlas, corner, own ? p + facing * 0.03 : p + n * 0.002, own ? facing : n, base, cell, sets, light.r, own, beam, now);
+        vec2 keeps = shaded(atlas, corner, own ? p + facing * 0.03 : p + n * 0.002, own ? facing : n, base, cell, sets, light.r, own, beam, lamps, now);
         kept = mix(1.0, keeps.x, shade * (own ? 0.7 : 1.0));
         light *= kept;
         beam.light *= mix(1.0, keeps.y, shade);
@@ -244,12 +245,13 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
             look.color = mix(look.color, vec3(0.50, 0.46, 0.35), 0.35 * smoothstep(0.50, 0.95, mid.b * 0.4 + (0.70 - middle) * 0.9));
         }
     } else if (furniture) {
-        look.color = to_linear(graded(atlas, texcoord, tx, ty).rgb);
+        vec3 as_is = graded(atlas, texcoord, tx, ty).rgb;
+        look.color = to_linear(as_is);
         float edge = pow(1.0 - abs(dot(way, facing)), 5.0);
         float wide = max(length(tx), length(ty)) * float(textureSize(atlas, 0).x);
         if (matter.y > 0.0) {
             of = Matter(matter.x, matter.y, matter.z);
-            look.n = embossed(atlas, texcoord, tx, ty, px, py, facing, matter.w, wide);
+            look.n = embossed(atlas, texcoord, tx, ty, px, py, facing, as_is, matter.w, wide);
         }
         // which of all those there are
         float one = hash(vec2(lamp_of(cell)) + 101.0);
@@ -526,10 +528,10 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     }
     light *= corner_dark;
     vec3 shines = vec3(0.0);
-    if (glows < 0.5 && dist < 40.0 && (furniture ? of.shows > 0.0 : !under)) {
-        float more = by_lamps(atlas, corner, own ? p + facing * 0.03 : p, base, cell, own ? facing : n, look, of, way, whole, kept, now, shines);
-        light *= mix(1.0, more, smoothstep(40.0, 24.0, dist));
-        shines *= corner_dark * smoothstep(40.0, 24.0, dist);
+    if (glows < 0.5 && dist < 26.0 && (furniture ? of.shows > 0.0 : !under)) {
+        float more = by_lamps(atlas, corner, own ? p + facing * 0.03 : p, base, cell, own ? facing : n, look, of, way, whole, kept, lamps, now, shines);
+        light *= mix(1.0, more, smoothstep(26.0, 14.0, dist));
+        shines *= corner_dark * smoothstep(26.0, 14.0, dist);
     }
     vec3 torch = camera_lamp(eye, look.n, now);
     vec3 spark = SPARK * max(dot(look.n, now.flash), 0.0);

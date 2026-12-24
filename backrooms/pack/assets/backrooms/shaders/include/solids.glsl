@@ -137,7 +137,7 @@ struct Beam {
 // How much of its light a place keeps, with the furniture around it. `p` is from `base`, `n` is the way its surface faces, and
 // `lit` is how bright it is with nothing there. What it's part of itself doesn't count for furniture: that's what `own` is for.
 // The second number is for the light of `beam`.
-vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell, int sets, float lit, bool own, Beam beam, Now now) {
+vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell, int sets, float lit, bool own, Beam beam, Lamps all, Now now) {
     ivec2 to = to_sheet(base + cell) + base;
     int set = set_of(sets, base + cell);
     ivec2 on_sheet = (cell + to + SHEET * 4) % SHEET;
@@ -147,7 +147,6 @@ vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cel
     if (around == 0 && here.y == 0) {
         return vec2(1.0);
     }
-    Lamps all = lamps_by(atlas, corner, p, base, cell, now);
     vec4 east = all.east;
     vec4 south = all.south;
     float up = all.up;

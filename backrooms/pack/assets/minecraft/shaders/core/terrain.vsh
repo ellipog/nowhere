@@ -122,7 +122,8 @@ void main() {
 #ifdef ALPHA_CUTOUT
     level_matter = vec4(0.0);
     ivec2 sheet;
-    if (find_level(Sampler0, uv, sheet)) {
+    // only as far as level.glsl has any use for it, as there are a lot of corners
+    if (dot(eye, eye) < 900.0 && find_level(Sampler0, uv, sheet)) {
         level_matter = matter_of(pixel - vec2(sheet));
     }
     level_from = vec3(0.0);
