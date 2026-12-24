@@ -1,3 +1,4 @@
+import belongings.{Kept}
 import blocks.{Blocks}
 import calcite.attrs.{plugin}
 import commands.{MyWalls, Nowhere}
@@ -21,6 +22,7 @@ pub struct NowherePlugin {
     seed: Seed
     choose_seed: ChooseSeed
     inside: Inside
+    kept: Kept
     way: Way
     marks: Marks
     closed: Closed

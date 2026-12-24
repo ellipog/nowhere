@@ -4,6 +4,7 @@ module trips
 import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_SURVIVAL, GlobalCtx, Location, Player, REGISTRY_DAMAGE_TYPE, REGISTRY_SOUND_EVENT, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DISCARDED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, RegistryEntry, STATUS_NOT_FOUND, Uuid, Vec3, World}
 import calcite.attrs.{Owner, on, save, session, task}
 import calcite.kit.{Event, Place, TaskOn, Text, from_bytes, str_field, to_bytes}
+import belongings.{give_back, put_away}
 import config.{Admin, Config}
 import level.{BUZZING}
 import marks.{touches}
@@ -238,6 +239,9 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let first = not trip.met
     trip.met = true
     if name == WORLD {
+        if trip.going and inside.inside and cfg.items == "wait" {
+            try put_away(ctx, p)
+        }
         if trip.going or first {
             trip.going = false
             trip.wall = inside.inside
@@ -285,6 +289,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         if first {
             try slip_out(ctx, p, some(inside.from.copy()))
         }
+        try give_back(ctx, p)
         try Inside.clear(ctx, p)
         trip.back = true
     }

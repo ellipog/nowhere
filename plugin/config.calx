@@ -25,6 +25,8 @@ pub struct Config {
     pub time_limit: i32 = 0
     /// What dying in there does. "stay" puts you back where you came in, "leave" takes you out, both with your things and no death, and "normal" is a death as anywhere.
     pub dying: String = "stay"
+    /// What becomes of what you have on you. "keep" leaves it with you, and "wait" has you come in empty-handed and gives it all back when you're out.
+    pub items: String = "keep"
     /// Everyone can break and place blocks in there, not only who has nowhere.admin.
     pub building: bool = false
     /// Asks for the resource pack when someone joins, not the first time they slip.

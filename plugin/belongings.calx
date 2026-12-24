@@ -1,0 +1,107 @@
+/// What players had on them as they came in, for as long as the level has them empty-handed.
+module belongings
+
+import calcite.{AbiError, LOG_LEVEL_WARN, Player, REGISTRY_ENTITY_TYPE, RegionCtx, Vec3, World}
+import calcite.attrs.{Owner, save}
+import calcite.kit.{Nbt, from_bytes, log, to_bytes}
+import std.nbt.{Tag}
+
+/// The slots that aren't armour or the other hand come first.
+const BAG: u32 = 36
+const SLOTS: u32 = 41
+
+/// A slot and what was in it.
+pub struct Stack {
+    pub slot: i32
+    pub item: Tag
+}
+
+impl Nbt for Stack {
+    fn to_nbt(self) -> Tag {
+        var out = LinkedMap<String, Tag>()
+        out.insert(String("slot"), Tag.Int(self.slot))
+        out.insert(String("item"), self.item.copy())
+        return Tag.Compound(out)
+    }
+
+    fn from_nbt(tag: Tag) -> Stack ! String {
+        if let Tag.Compound(all) = tag {
+            if let Tag.Int(slot) = all.find(String("slot")) {
+                if let item = all.find(String("item")) {
+                    return Stack { slot: slot, item: item.copy() }
+                }
+            }
+        }
+        fail String("a slot and an item were expected")
+    }
+}
+
+@save(per: Owner.Player)
+pub struct Kept {
+    /// Whether their things are here, and not on them.
+    pub away: bool = false
+    pub stacks: List<Stack> = []
+}
+
+/// Takes everything someone has on them, until they're out.
+pub fn put_away(ctx: RegionCtx, p: Player) ! AbiError {
+    if (try Kept.of(ctx, p)).away {
+        return
+    }
+    let bag = try ctx.player_inventory(p)
+    var stacks: List<Stack> = []
+    for slot in 0u32..SLOTS {
+        let item = try ctx.inventory_get(bag, slot)
+        if not item.is_empty() {
+            stacks.push(Stack { slot: i32.wrap(slot), item: try from_bytes(item) })
+        }
+    }
+    let kept = Kept { away: true, stacks: stacks }
+    if let err(_) = kept.put(ctx, p) {
+        // a record holds a megabyte, and nothing's taken that isn't written down
+        try log(ctx, LOG_LEVEL_WARN, "{try ctx.player_name(p)} has too much on them to put away, so they keep it")
+        return
+    }
+    for s in kept.stacks {
+        try ctx.inventory_set(bag, u32.wrap(s.slot), [])
+    }
+}
+
+/// Gives it back, each thing where it was. What they have from in there goes in a free slot, or on the ground.
+pub fn give_back(ctx: RegionCtx, p: Player) ! AbiError {
+    let kept = try Kept.of(ctx, p)
+    if not kept.away {
+        return
+    }
+    let bag = try ctx.player_inventory(p)
+    var found: List<List<u8>> = []
+    for s in kept.stacks {
+        let there = try ctx.inventory_get(bag, u32.wrap(s.slot))
+        if not there.is_empty() {
+            found.push(there)
+        }
+        try ctx.inventory_set(bag, u32.wrap(s.slot), to_bytes(s.item))
+    }
+    for item in found {
+        var left = true
+        for slot in 0u32..BAG {
+            if left and (try ctx.inventory_get(bag, slot)).is_empty() {
+                try ctx.inventory_set(bag, slot, item)
+                left = false
+            }
+        }
+        if left {
+            try drop_at(ctx, p, item)
+        }
+    }
+    try Kept.clear(ctx, p)
+}
+
+fn drop_at(ctx: RegionCtx, p: Player, item: List<u8>) ! AbiError {
+    let at = try ctx.player_location(p)
+    var body = LinkedMap<String, Tag>()
+    body.insert(String("Item"), try from_bytes(item))
+    body.insert(String("PickupDelay"), Tag.Short(10))
+    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, String("minecraft:item"))
+    _ = try ctx.entity_spawn(World { raw: at.world }, kind, Vec3 { x: at.x, y: at.y + 0.5, z: at.z }, to_bytes(Tag.Compound(body)))
+}

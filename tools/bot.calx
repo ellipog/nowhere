@@ -1,0 +1,336 @@
+// A player without a window, for trying the plugin on the test server.
+//
+//   calx tools/bot.calx NAME SECONDS          joins, takes every pack it's offered, and leaves after that long
+//   calx tools/bot.calx NAME SECONDS refuse   turns every pack down
+//
+// It does what it's told to in its action bar:
+//
+//   title NAME actionbar "walk 2"         walks that far the way it faces, or backwards where it's under 0
+//   title NAME actionbar "/nowhere in"    runs a command
+//
+// It comes back by itself when it dies.
+
+import std.bytes.{f32_be, f64_be, put_f32_be, put_f64_be, put_u16_be, u16_be}
+import std.env.{args}
+import std.math.{PI, cos, sin}
+import std.net.{Conn, Event, Net}
+import std.time.{Instant}
+import std.zlib.{Format, decompress}
+
+const PORT: u16 = 25996
+const PROTOCOL: usize = 779
+const TICK: u64 = 50000000
+const MOST: usize = 1 << 23
+
+fn put_varint(out: mut List<u8>, value: usize) {
+    var v = value
+    while v >= 128 {
+        out.push(u8.wrap(v & 127) | 128)
+        v = v >> 7
+    }
+    out.push(u8.wrap(v))
+}
+
+fn put_text(out: mut List<u8>, text: String) {
+    let bytes = text.to_bytes()
+    put_varint(mut out, bytes.len())
+    out.extend(bytes)
+}
+
+/// The number at `at` and where it ends, or none while part of it is missing.
+fn varint(b: List<u8>, at: usize) -> (usize, usize)? {
+    var v = 0usize
+    for i in 0usize..5usize {
+        if at + i >= b.len() {
+            return none
+        }
+        v |= usize(b[at + i] & 127) << u32.wrap(7 * i)
+        if b[at + i] < 128 {
+            return some((v, at + i + 1))
+        }
+    }
+    return none
+}
+
+/// What can be read of a text in the server's own form.
+fn readable(b: List<u8>) -> String {
+    var out: List<u8> = []
+    for c in b {
+        if c >= 32 and c < 127 {
+            out.push(c)
+        }
+    }
+    return String.from_utf8(out) ?? String()
+}
+
+enum State {
+    Login
+    Setup
+    Play
+}
+
+struct Bot {
+    net: Net
+    conn: Conn
+    got: List<u8> = []
+    state: State = State.Login
+    /// Whether packets are in their compressed form.
+    packed: bool = false
+    refuses: bool
+    /// The pack it's loading, and the ticks that takes.
+    pack: List<u8> = []
+    loading: i32 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+    z: f64 = 0.0
+    yaw: f64 = 0.0
+    /// How far it still has to walk.
+    dx: f64 = 0.0
+    dz: f64 = 0.0
+    placed: bool = false
+    loaded: bool = false
+    ticks: i32 = 0
+}
+
+impl Bot {
+    fn send(self, id: usize, body: List<u8>) {
+        var inner: List<u8> = []
+        if self.packed {
+            inner.push(0)
+        }
+        put_varint(mut inner, id)
+        inner.extend(body)
+        var out: List<u8> = []
+        put_varint(mut out, inner.len())
+        out.extend(inner)
+        self.net.write(self.conn, out)
+    }
+
+    fn says(self, what: String) {
+        eprintln("{f64(self.ticks) / 20.0:.1} s  {what}")
+    }
+
+    fn hello(self, name: String) {
+        var out: List<u8> = []
+        put_varint(mut out, PROTOCOL)
+        put_text(mut out, String("127.0.0.1"))
+        put_u16_be(mut out, PORT)
+        put_varint(mut out, 2)
+        self.send(0, out)
+        var me: List<u8> = []
+        put_text(mut me, name)
+        me.extend([0u8; 16])
+        self.send(0, me)
+    }
+
+    /// Answers what a pack's offer is up to.
+    fn answer(self, pack: List<u8>, action: u8) {
+        var out = pack.copy()
+        out.push(action)
+        self.send(match self.state { Play => 50, _ => 6 }, out)
+    }
+
+    /// The next whole packet, unpacked.
+    fn next(mut self) -> List<u8>? ! String {
+        let (size, from) = varint(self.got, 0) else return none
+        if self.got.len() < from + size {
+            return none
+        }
+        var body = self.got[from..from + size].copy()
+        self.got = self.got[from + size..].copy()
+        if self.packed {
+            let (whole, start) = varint(body, 0) else fail String("a packet without a length")
+            body = body[start..].copy()
+            if whole > 0 {
+                let ok(all) = decompress(body, Format.Zlib, MOST) else fail String("a packet that doesn't unpack")
+                body = all
+            }
+        }
+        return some(body)
+    }
+
+    fn handle(mut self, body: List<u8>) ! String {
+        let (id, at) = varint(body, 0) else fail String("a packet without a number")
+        let rest = body[at..].copy()
+        match self.state {
+            Login => {
+                if id == 0 {
+                    fail "turned away: {readable(rest)}"
+                } else if id == 2 {
+                    self.send(3, [])
+                    self.packed = rest[rest.len() - 1] & 2 != 0
+                    self.state = State.Setup
+                    var out: List<u8> = []
+                    put_text(mut out, String("en_us"))
+                    out.extend([8, 0, 1, 127, 1, 0, 1, 0])
+                    self.send(0, out)
+                } else if id == 1 {
+                    fail String("the server wants encryption, which this doesn't do")
+                }
+            },
+            Setup => {
+                if id == 2 {
+                    fail "disconnected: {readable(rest)}"
+                } else if id == 3 {
+                    self.send(3, [])
+                    self.state = State.Play
+                    self.says(String("in play"))
+                } else if id == 4 {
+                    self.send(4, rest)
+                } else if id == 5 {
+                    self.send(5, rest)
+                } else if id == 9 {
+                    self.offered(rest)
+                } else if id == 15 {
+                    self.send(7, rest)
+                }
+            },
+            Play => try self.played(id, rest),
+        }
+    }
+
+    fn played(mut self, id: usize, rest: List<u8>) ! String {
+        if id == 12 {
+            // so many chunks a tick
+            var out: List<u8> = []
+            put_f32_be(mut out, 25.0)
+            self.send(11, out)
+        } else if id == 33 {
+            fail "disconnected: {readable(rest)}"
+        } else if id == 46 {
+            self.send(28, rest)
+        } else if id == 63 {
+            self.send(45, rest)
+        } else if id == 70 {
+            self.says(String("dies"))
+            self.send(12, [0])
+        } else if id == 74 {
+            let (which, at) = varint(rest, 0) else fail String("a place without a number")
+            self.x = f64_be(rest, at)
+            self.y = f64_be(rest, at + 8)
+            self.z = f64_be(rest, at + 16)
+            self.yaw = f64(f32_be(rest, at + 48))
+            self.dx = 0.0
+            self.dz = 0.0
+            var out: List<u8> = []
+            put_varint(mut out, which)
+            out.extend(rest[at..at + 24])
+            out.extend(rest[at + 48..at + 56])
+            self.send(0, out)
+            self.placed = true
+            self.says("put at {self.x:.2} {self.y:.2} {self.z:.2}")
+        } else if id == 82 {
+            self.says(String("a pack is taken off"))
+            if self.loading > 0 {
+                self.loading = 0
+                self.answer(self.pack, 7)
+            }
+        } else if id == 83 {
+            self.offered(rest)
+        } else if id == 85 {
+            self.loaded = false
+            self.says(String("another world, or back from the dead"))
+        } else if id == 90 {
+            // plain text comes as a tag: its kind, its length and the text
+            if rest.len() > 3 and rest[0] == 8 {
+                let told = readable(rest[3..3 + usize(u16_be(rest, 1))].copy())
+                let words = told.split(" ")
+                if words.len() == 2 and words[0] == "walk" {
+                    let far = f64.parse(words[1]) ?? 0.0
+                    self.dx = -sin(self.yaw * PI / 180.0) * far
+                    self.dz = cos(self.yaw * PI / 180.0) * far
+                } else if told.starts_with("/") {
+                    var out: List<u8> = []
+                    put_text(mut out, told[1..])
+                    self.send(7, out)
+                }
+                self.says("told: {told}")
+            }
+        } else if id == 120 {
+            // only this plugin's come with their name
+            let name = readable(rest)
+            if name.contains("nowhere:") {
+                self.says("hears {name}")
+            }
+        }
+    }
+
+    fn offered(mut self, rest: List<u8>) {
+        self.pack = rest[0..16].copy()
+        if self.refuses {
+            self.says(String("turns a pack down"))
+            self.answer(self.pack, 1)
+            return
+        }
+        self.says(String("takes a pack"))
+        self.answer(self.pack, 3)
+        self.answer(self.pack, 4)
+        self.loading = 20
+    }
+
+    fn tick(mut self) {
+        self.ticks += 1
+        if self.loading > 0 {
+            self.loading -= 1
+            if self.loading == 0 {
+                self.says(String("has the pack on"))
+                self.answer(self.pack, 0)
+            }
+        }
+        if self.placed {
+            if not self.loaded {
+                self.loaded = true
+                self.send(44, [])
+            }
+            let far = (self.dx * self.dx + self.dz * self.dz).sqrt()
+            if far > 0.0 {
+                let part = (0.2 / far).min(1.0)
+                self.x += self.dx * part
+                self.z += self.dz * part
+                self.dx -= self.dx * part
+                self.dz -= self.dz * part
+                var out: List<u8> = []
+                for v in [self.x, self.y, self.z] {
+                    put_f64_be(mut out, v)
+                }
+                out.push(1)
+                self.send(30, out)
+            }
+            self.send(13, [])
+        }
+    }
+}
+
+fn main() ! String {
+    let given = args()
+    if given.len() < 2 {
+        fail String("give it a name and how many seconds to stay")
+    }
+    let seconds = i32.parse(given[1]) ?? 30
+    let ok(net) = Net.new() else fail String("no network")
+    let ok(conn) = net.connect("127.0.0.1", PORT) else fail String("can't connect")
+    var bot = Bot { net: net, conn: conn, refuses: given.len() > 2 and given[2] == "refuse" }
+    bot.hello(given[0].copy())
+    var events: List<Event> = []
+    let start = unsafe { Instant.now() }
+    while bot.ticks < seconds * 20 {
+        let now = unsafe { Instant.now() }.nanos_since(start)
+        let due = (u64.wrap(i64(bot.ticks)) + 1) * TICK
+        if now >= due {
+            bot.tick()
+            continue
+        }
+        bot.net.poll(i64.wrap((due - now) / 1000000 + 1), mut events)
+        for e in events {
+            match e {
+                Closed(_) => fail String("the server hung up"),
+                Received(_) => _ = bot.net.read(bot.conn, mut bot.got),
+                _ => {},
+            }
+        }
+        while let body = try bot.next() {
+            try bot.handle(body)
+        }
+    }
+    bot.says(String("leaves"))
+}

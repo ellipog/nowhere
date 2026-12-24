@@ -25,6 +25,7 @@ The settings are in `plugins/nowhere/config.toml`:
 | `exits_to_find` | `true` | some walls without skirting are ways out |
 | `time_limit` | `0` | minutes until you're back by yourself |
 | `dying` | `"stay"` | `"stay"` puts you back where you came in, `"leave"` takes you out, `"normal"` is a death |
+| `items` | `"keep"` | `"wait"` has you come in with nothing on you, and gives it all back when you're out |
 | `building` | `false` | everyone can break and place blocks in there |
 | `ask_at_join` | `true` | ask for the resource pack at join, not at the first slip |
 | `question` | | what the question says |
