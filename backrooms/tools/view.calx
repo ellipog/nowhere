@@ -19,6 +19,7 @@
 //   area=2    as if the place were of this kind: 1 dead lamps, 2 water, 3 tiles, 4 a ward
 //   program=5   every computer runs this one of tools/programs.calx. With `all` it's each of them, on the first computer
 //   figure=5.5,9.5,90   someone stands at that x and z, with their body facing that way and their head to the camera
+//   plain     as it looks to those whose game doesn't use the pack's shaders, such as with Sodium
 //   timing    says how long the graphics card takes, with what's behind the walls drawn too
 //   count     says how many faces each kind of block has around there
 
@@ -28,6 +29,7 @@ import std.image.{Image, Kind}
 import std.math.{PI, atan2, cos, sin, tan}
 import std.process.{Command, Stdio}
 import std.zip.{Zip}
+import marks.{has_mark, touches}
 import patches.{TALL, WIDE, is_thing}
 import camcorder.{Camcorder}
 import gl.{Gl}
@@ -64,25 +66,15 @@ struct Model {
     after: List<bool>
 }
 
-/// Whether the game draws a side after the walls, as it does those with something see-through in their part of the texture.
-fn is_after(side: Side) -> bool ! Error {
-    let us = side.uv.map(|c| c.0 * f64.nearest(WIDE))
-    let vs = side.uv.map(|c| c.1 * f64.nearest(TALL))
-    let left = us[0].min(us[1]).min(us[2]).min(us[3])
-    let right = us[0].max(us[1]).max(us[2]).max(us[3])
-    let bottom = vs[0].max(vs[1]).max(vs[2]).max(vs[3])
-    // the most and the least of it that rounding could leave
-    var found: [bool; 2] = [false; 2]
-    for (i, off) in [(0usize, 0.002), (1, -0.002)] {
-        let x0 = usize.wrap(i32.saturate((left - off).floor()))
-        let y1 = usize.wrap(i32.saturate((bottom + off).ceil()) - 1)
-        let x1 = usize.wrap(i32.saturate((right + off).ceil()) - 1)
-        found[i] = is_thing(x0, y1) or is_thing(x1, y1)
+/// Whether the game draws a side after the walls, as marks.calx has it do with the furniture's.
+fn is_after(side: Side, pixels: List<u8>) -> bool ! Error {
+    let (a, b) = (side.uv[0], side.uv[2])
+    let most = touches(a.0, a.1, b.0, b.1, true)
+    let after = is_thing(most.2 - 1, most.3 - 1)
+    if has_mark(pixels, most) != after or has_mark(pixels, touches(a.0, a.1, b.0, b.1, false)) != after {
+        fail "a side whose pixels are {most} isn't drawn with the rest of its kind"
     }
-    if found[0] != found[1] {
-        fail "a side that goes from {left} to {right} and down to {bottom} is too close to the pictures on the furniture"
-    }
-    return found[0]
+    return after
 }
 
 // ---- the shaders
@@ -292,7 +284,7 @@ fn main() ! Error {
     _ = try enter()
     // what's left of the arguments without the words that say how
     var given: List<String> = []
-    var (cam, count_them, timing) = (false, false, false)
+    var (cam, count_them, timing, plain) = (false, false, false, false)
     var seconds = 24.0
     var dark = 0.0
     var zoom = 1.0
@@ -305,6 +297,8 @@ fn main() ! Error {
             cam = true
         } else if a == "timing" {
             timing = true
+        } else if a == "plain" {
+            plain = true
         } else if a == "count" {
             count_them = true
         } else if let ("time", s) = a.split_once("=") {
@@ -332,6 +326,8 @@ fn main() ! Error {
             given.push(a.copy())
         }
     }
+    let level = (try Image.open("pack/assets/backrooms/textures/block/level.png")).to(Kind.Rgba)
+    assert(level.width() == WIDE and level.height() == TALL)
     let l = make(1)
     let world = World { laid: lay(l, furnish(l, 1)) }
     let states = world.laid.palette.states.copy()
@@ -371,7 +367,7 @@ fn main() ! Error {
                     }
                     var after: List<bool> = []
                     for side in sides {
-                        after.push(try is_after(side))
+                        after.push(try is_after(side, level.pixels))
                     }
                     made.push(Model { first: shapes, hidden: sides.map(|side| side.hidden), after: after })
                     shapes += i32.wrap(u32.wrap(sides.len()))
@@ -398,14 +394,15 @@ fn main() ! Error {
             let which = if runs == "all" { String("int(now.time / 1000.0)") } else { runs.copy() }
             surface = surface.replace("int which = ward ?", "int which = {which}; int unused_ = ward ?")
         }
+        if plain {
+            surface = surface.replace("if (find_level(Sampler0, uv, corner))", "if (false)")
+        }
         both.push(try g.program(places, surface))
     }
     let program = both[0]
     g.share(both[1], [("Globals", 0), ("Projection", 1), ("TerrainUniform", 2), ("Fog", 3), ("ChunkSection", 4)], [("Sampler0", 0), ("Sampler2", 1), ("TerrainVertexBuffer", 2)])
     let camera = if cam { some(try Camcorder.open(g, jar)) } else { none }
     g.use_again(program)
-    let level = (try Image.open("pack/assets/backrooms/textures/block/level.png")).to(Kind.Rgba)
-    assert(level.width() == WIDE and level.height() == TALL)
 
     let row = usize.wrap(ATLAS) * 4
     var atlas = filled(row * usize.wrap(ATLAS), 0u8)

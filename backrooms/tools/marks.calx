@@ -1,0 +1,73 @@
+/// Has the game draw the furniture by itself, after the walls and with a shader built for just that.
+///
+/// The game goes by the texture: a side whose part of it has something see-through is drawn after the rest. So each side of the
+/// furniture gets one pixel that is. The pack's shaders don't look at that, and those whose game doesn't use them see a nick.
+module marks
+
+import std.fs.{read_text, walk}
+import std.json
+import std.json.{Json}
+import patches.{TALL, WIDE, is_thing}
+
+/// Which pixels a part of the texture touches, from and to, without what's only there by rounding.
+type Area = (usize, usize, usize, usize)
+
+fn number(v: Json, at: String) -> f64 {
+    return (v.pointer(at) ?? Json.Null).as_f64() ?? 0.0
+}
+
+/// The pixels a side from one corner to another touches. With `more` it's all it could, and without it what it does for sure.
+pub fn touches(u0: f64, v0: f64, u1: f64, v1: f64, more: bool) -> Area {
+    let off = if more { 0.002 } else { -0.002 }
+    let (w, h) = (f64.nearest(WIDE), f64.nearest(TALL))
+    return (pixel((u0.min(u1) * w - off).floor()), pixel((v0.min(v1) * h - off).floor()), pixel((u0.max(u1) * w + off).ceil()), pixel((v0.max(v1) * h + off).ceil()))
+}
+
+fn pixel(v: f64) -> usize {
+    return usize.wrap(i32.saturate(v).max(0))
+}
+
+/// Whether one of the see-through pixels is in there.
+pub fn has_mark(pixels: List<u8>, a: Area) -> bool {
+    for y in a.1..a.3.min(TALL) {
+        for x in a.0..a.2.min(WIDE) {
+            if pixels[(y * WIDE + x) * 4 + 3] == 0 {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+/// Makes the pixels see-through that have to be, and all others not.
+pub fn mark(pixels: mut List<u8>) ! Error {
+    for i in 0..WIDE * TALL {
+        pixels[i * 4 + 3] = 255
+    }
+    var all: List<(usize, Area)> = []
+    for file in try walk("pack/assets/backrooms/models/block") {
+        let model = try json.parse((try read_text(file.path)) ?? "")
+        let elements = model.get("elements") ?? Json.Null
+        for i in 0usize..elements.len() {
+            let faces = (elements.at(i) ?? Json.Null).get("faces") ?? Json.Null
+            for side in faces.keys() {
+                let f = faces.get(side) ?? Json.Null
+                let a = touches(number(f, "/uv/0") / 16.0, number(f, "/uv/1") / 16.0, number(f, "/uv/2") / 16.0, number(f, "/uv/3") / 16.0, false)
+                if is_thing(a.2 - 1, a.3 - 1) {
+                    all.push(((a.2 - a.0) * (a.3 - a.1), a))
+                }
+            }
+        }
+    }
+    // the small ones first, so the bigger ones that have them in them need none of their own
+    all.sort_by(|a, b| a.0.cmp(b.0))
+    var many = 0
+    for (_, a) in all {
+        if not has_mark(pixels, a) {
+            // the last there is less than half of
+            pixels[((a.3 - 1) * WIDE + a.2 - 1) * 4 + 3] = 0
+            many += 1
+        }
+    }
+    println("{many} see-through pixels for {all.len()} sides")
+}

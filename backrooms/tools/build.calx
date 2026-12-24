@@ -15,7 +15,8 @@ import figure.{figure}
 import furnish.{Furniture, furnish}
 import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
-import patches.{TALL, WIDE, is_thing, patches}
+import marks.{mark}
+import patches.{TALL, WIDE, patches}
 import pieces.{ACROSS, DOWN, SIDE}
 import programs.{AMBER, CAMERA, COLOR, DEFRAG, LAND, GREEN, HALL, HEART, LOGO, MAP, PAPER, PONG, Program, STARS, WHITE, programs}
 import sheet.{LAYERS, LEVELS, WITH_CHAIR, WITH_HOLE, cables, lay}
@@ -261,11 +262,7 @@ fn main() ! Error {
     }
     try plugin(l, sets)
     var pixels = a.pixels.copy()
-    for y in 0..TALL {
-        for x in 0..WIDE {
-            pixels[(y * WIDE + x) * 4 + 3] = if is_thing(x, y) { 0 } else { 255 }
-        }
-    }
+    try mark(mut pixels)
     let im = Image.from_pixels(WIDE, TALL, Kind.Rgba, pixels)
     try im.save("{dir}/level.png")
     // or the game takes what's see-through for holes, and fills them in
