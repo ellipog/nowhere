@@ -1,0 +1,41 @@
+crouch off
+attribute @s minecraft:step_height base set 0.6
+attribute @s minecraft:movement_speed base set 0.07
+fear 0.2
+tp @s -15.4 64 4.6 -30 6
+wait 10
+chunks
+film film/pc.mp4
+act
+stare -12.5 65.2 8.3 0.6
+go -13.7 6.5
+wait 44
+use
+wait 22
+type map
+wait 14
+button Enter
+wait 70
+type exits
+wait 12
+button Enter
+wait 50
+type lamps off
+wait 14
+button Enter
+wait 30
+button Leave
+wait 1
+close
+fear 0.6
+wait 14
+stare -13.0 67.5 14 0.9
+wait 30
+fear 0.8
+eyes 80 0 1.0
+wait 26
+eyes 300 2 1.0
+wait 26
+cut
+halt
+nowhere dark 0

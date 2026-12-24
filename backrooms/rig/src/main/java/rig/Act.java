@@ -21,6 +21,8 @@ public final class Act {
     private static double glanceYaw, glancePitch, glanceNext, glanceEnd;
     private static boolean sprint;
     private static double stuck, lastX, lastZ;
+    /** How the head was left, to notice when the server turned it. */
+    private static double left;
 
     private Act() {}
 
@@ -34,7 +36,7 @@ public final class Act {
 
     public static void start(Minecraft mc) {
         on = true;
-        yaw = restYaw = mc.player.getYRot();
+        yaw = restYaw = left = mc.player.getYRot();
         pitch = restPitch = mc.player.getXRot();
         turning = tilting = 0;
         glanceNext = 1e9;
@@ -63,6 +65,20 @@ public final class Act {
                 spot = null;
                 eyes = n.length >= 2 ? new double[] { n[0], n[1] } : null;
                 quick = n.length > 2 ? n[2] : 1;
+            }
+            // so far to the right of where it looks now
+            case "look" -> {
+                spot = null;
+                eyes = new double[] { yaw + n[0], n[1] };
+                quick = n.length > 2 ? n[2] : 1;
+            }
+            // so far ahead, and to the right
+            case "ahead" -> {
+                double a = Math.toRadians(yaw), b = n.length > 1 ? n[1] : 0;
+                PATH.clear();
+                PATH.add(new double[] { mc.player.getX() - Math.sin(a) * n[0] - Math.cos(a) * b, mc.player.getZ() + Math.cos(a) * n[0] - Math.sin(a) * b });
+                sprint = false;
+                stuck = 0;
             }
             // a place to look at
             case "stare" -> {
@@ -106,6 +122,12 @@ public final class Act {
     }
 
     public static void frame(Minecraft mc, double t, double dt) {
+        double turned = wrap(mc.player.getYRot() - left);
+        if (Math.abs(turned) > 0.5) {
+            yaw += turned;
+            restYaw += turned;
+            if (eyes != null) eyes[0] += turned;
+        }
         Vec3 eye = mc.player.getEyePosition();
         double x = mc.player.getX(), z = mc.player.getZ();
         double v = Math.min(8, Math.hypot(mc.player.getDeltaMovement().x, mc.player.getDeltaMovement().z) * 20);
@@ -191,6 +213,7 @@ public final class Act {
         double outYaw = yaw + arm * noise(t * 0.8, 1) + 0.4 * arm * noise(t * 2.7, 2) + tremble * noise(t * 13, 3) + 0.7 * step * Math.sin(Math.PI * steps);
         double outPitch = pitch + 0.8 * arm * noise(t * 0.7, 4) + 0.35 * arm * noise(t * 3.1, 5) + tremble * noise(t * 12, 6)
             + (0.25 + 0.9 * fear) * Math.sin(2 * Math.PI * breath) + step * (Math.abs(Math.sin(Math.PI * steps)) - 0.6);
+        left = outYaw;
         mc.player.setYRot((float) outYaw);
         mc.player.setXRot((float) Math.max(-89, Math.min(89, outPitch)));
     }

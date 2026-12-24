@@ -1,0 +1,66 @@
+crouch off
+attribute @s minecraft:step_height base set 0.6
+attribute @s minecraft:movement_speed base set 0.07
+fear 0.2
+tp @s 24.6 64 40.2 140 2
+wait 10
+chunks
+film film/lift.mp4
+act
+stare 22.93 65.1 36 0.5
+go 22.6 37.3
+arrive
+wait 12
+use
+wait 14
+eyes 182 -14 0.5
+say called
+wait 118
+say opens
+eyes 180 0 0.6
+wait 42
+go 22.0 36.0 22.0 35.1
+say walks in
+wait 44
+eyes 180 0 0.5
+go 22.25 35.3
+wait 34
+crouch on
+wait 9
+crouch off
+wait 9
+crouch on
+wait 8
+crouch off
+wait 18
+stare 22.95 201.557 35.51 0.7
+wait 22
+use
+say pressed
+wait 24
+eyes 180 -2 0.6
+wait 60
+fear 0.75
+wait 60
+jolt 380 -20
+eyes 2 0 1.2
+wait 30
+eyes 180 0 1.1
+wait 20
+say waits for the doors
+eyes 6 0 0.7
+wait 70
+fear 0.5
+say goes out
+go 22.0 35.7 22.0 36.6
+wait 70
+say there
+halt
+ahead 4
+wait 50
+look 40 -4 0.5
+wait 40
+look -80 0 0.5
+wait 40
+cut
+halt

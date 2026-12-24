@@ -1,0 +1,51 @@
+fear 0.1
+crouch off
+attribute @s minecraft:step_height base set 1.1
+attribute @s minecraft:movement_speed base set 0.085
+execute in minecraft:overworld run tp @s 127.5 68 -186.5 90 -6
+wait 10
+chunks
+film film/slip.mp4
+act
+say village
+stare 107.5 74.5 -187 0.5
+go 121.0 -186.6 116.2 -185.2
+wait 60
+stare 100 75 -205 0.6
+wait 24
+go 113.4 -183.0
+stare 92 92 -214 0.45
+arrive
+wait 40
+say backs off
+stare 90 102 -216 0.4
+go 113.2 -180.1
+wait 45
+say in there
+halt
+eyes 70 40 0.5
+wait 60
+chunks
+wait 22
+say arrived
+fear 0.4
+attribute @s minecraft:movement_speed base set 0.055
+eyes 84 34 0.5
+wait 14
+eyes 88 3 0.35
+wait 34
+eyes 40 -12 0.45
+wait 24
+fear 0.6
+eyes 268 6 0.8
+wait 34
+eyes 80 2 0.7
+wait 14
+say off
+glance on
+eyes
+go -16.4 6.0 -19.0 9.0 -22.0 13.0
+wait 80
+glance off
+cut
+halt

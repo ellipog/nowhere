@@ -1,0 +1,35 @@
+crouch off
+attribute @s minecraft:step_height base set 0.6
+attribute @s minecraft:movement_speed base set 0.07
+fear 0.3
+nowhere dark 0
+tp @s 88.4 64 76.6 2 -2
+wait 20
+chunks
+film film/dark.mp4
+act
+stare 88.4 65.8 84 0.5
+go 88.4 77.6
+wait 44
+nowhere dark 60
+wait 22
+fear 0.8
+wait 34
+attribute @s minecraft:movement_speed base set 0.05
+go 88.5 80.6
+stare 88.4 66.2 84 0.6
+wait 56
+summon item_display 87.6 64 71.0 {Tags:["film"],item:{id:"minecraft:paper",count:1,components:{"minecraft:item_model":"nowhere:figure_body"}},Rotation:[-20f,0f],billboard:"fixed",shadow_radius:0.42f,transformation:{translation:[0f,0.95f,0f],scale:[0.95f,0.95f,0.95f],left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f]},view_range:2f,shadow_strength:0.7f}
+summon item_display 87.6 64 71.0 {Tags:["film"],item:{id:"minecraft:paper",count:1,components:{"minecraft:item_model":"nowhere:figure_head"}},billboard:"vertical",transformation:{translation:[0f,0.95f,0f],scale:[0.95f,0.95f,0.95f],left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f]},view_range:2f,shadow_strength:0.7f}
+wait 8
+eyes 177 2 1.0
+wait 14
+fear 1.0
+wait 44
+nowhere dark 0
+wait 16
+kill @e[type=minecraft:item_display,tag=film]
+wait 40
+cut
+halt
+kill @e[type=minecraft:item_display,tag=film]

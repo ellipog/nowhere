@@ -353,6 +353,10 @@ fn main() ! Error {
     }
     try write_text("{fonts}/marks.json", "\{\"providers\":[\n{all.join(",\n")}\n]\}\n")
 
+    // a black that's bigger than any screen, for a title. That's drawn at four times its size, from 10 over the middle
+    try drawn(8.0, 8.0, 1.0, |x, _| (0.0 * x, 0.0, 0.0, 1.0)).save("{art}/dark.png")
+    try write_text("{fonts}/dark.json", "\{\"providers\":[\n{one("dark", 0xE000, 1024, 509)}\n]\}\n")
+
     for (name, file, size, down) in [("typed", "special_elite", 8.4, 0.4), ("heading", "special_elite", 11.5, 0.6), ("pen", "reenie_beanie", 13.5, 0.4), ("letter", "homemade_apple", 7.6, 0.0), ("marker", "covered_by_your_grace", 12.5, 0.4), ("scrawl", "rock_salt", 7.4, 0.2), ("house", "limelight", 13.0, 0.4)] {
         try write_text("{fonts}/{name}.json", written(file, size, down))
     }

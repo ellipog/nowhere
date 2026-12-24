@@ -17,6 +17,7 @@ import plan.{lift_in}
 import slips.{Landing}
 import sounds.{chance, play}
 import std.math.{PI, atan2, cos, sin}
+import std.nbt.{Tag, parse_snbt}
 
 /// How long one of the shader's rounds takes, and how much earlier a block changes, so every client has it by then.
 const ROUND: i64 = 64
@@ -487,6 +488,9 @@ fn step_out(ctx: RegionCtx, world: World, l: Lift, s: Someone) ! AbiError {
     let to = if l.found { l.to } else { l.spot }
     try put(ctx, world, s, l.spot, to, s.right, -0.45, 0)
     try left(ctx, s.who, some(to))
+    // they come out of the dark, which also hides that it takes their game a moment to have what's there
+    let ok(dark) = parse_snbt("\{text:\"\u{E000}\",font:\"nowhere:dark\"\}") else return
+    try ctx.player_send_title(try ctx.player_by_uuid(s.who), to_bytes(dark), to_bytes(Tag.String("")), 0, 7, 14)
 }
 
 /// Notes that someone isn't in the car any more, and which lift they came out of if that's another one.

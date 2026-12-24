@@ -1,0 +1,23 @@
+fear 0.3
+attribute @s minecraft:step_height base set 0.6
+attribute @s minecraft:movement_speed base set 0.07
+tp @s 183.6 64 -9.9 295 6
+wait 6
+chunks
+film film/ward.mp4
+act
+eyes 297 6 0.4
+go 186.0 -9.7
+wait 60
+cut
+halt
+tp @s 88.0 64 175.4 276 0
+wait 6
+chunks
+film film/hotel.mp4
+act
+eyes 278 -2 0.4
+go 95.5 175.0
+wait 60
+cut
+halt

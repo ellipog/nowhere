@@ -51,7 +51,11 @@ public final class Film {
     public static void stop() {
         on = false;
         FRAMES.add(END);
-        System.out.println("[rig] film ends, " + asked + " frames");
+        try {
+            System.out.println("[rig] film ends, " + asked + " frames, sound at " + Files.size(Rig.HOME.resolve("build/game.wav")));
+        } catch (Exception e) {
+            System.out.println("[rig] film: " + e);
+        }
     }
 
     /** Turns to where it's told over some seconds, slow at both ends. */
