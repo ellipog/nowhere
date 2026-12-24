@@ -1,75 +1,265 @@
 module commands
 
-import calcite.{BlockPos, GlobalCtx, Player, RegionCtx, World}
-import calcite.attrs.{command}
-import calcite.kit.{Argument, Source, Text}
-import marks.{looked_at, mark}
-import trips.{Closed, is_inside, slip_in, slip_out}
+import calcite.{AbiError, BlockPos, GlobalCtx, LOG_LEVEL_WARN, Player, PlayerInfo, RegionCtx, Uuid, World}
+import calcite.attrs.{command, message}
+import calcite.kit.{CommandInput, Delivery, Part, Source, Text, TickCtx, To, arg_player, arg_spec, arg_text, arg_value, command_spec, is_command, log, need, parser_of, reply, string_parser, suggest, tell}
+import marks.{looked_at, mark, marks_near, unmark}
+import place.{WORLD}
+import spots.{Spots, forget_spot, name_spot}
+import std.nbt.{Tag}
+import trips.{Closed, Inside, REFUSED, TURNED_DOWN, Trip, is_inside, slip_in, slip_out}
 
-/// What `/nowhere` does.
-pub enum Do {
-    In
-    Out
-    Mark
-    Unmark
-}
+const NODE: str = "nowhere.admin"
+/// Letters a spot's name can have.
+const LONGEST: usize = 32
+/// How far around someone `/nowhere marks` looks, in chunks.
+const AROUND: i32 = 4
 
-impl Argument for Do {
-    const READS: str = "word"
+/// `/nowhere` and all that comes after it.
+pub struct Nowhere {}
 
-    fn parse_arg(raw: String) -> Do ! String {
-        return match raw {
-            "in" => Do.In,
-            "out" => Do.Out,
-            "mark" => Do.Mark,
-            "unmark" => Do.Unmark,
-            _ => fail String("It's in, out, mark or unmark."),
-        }
+impl Part for Nowhere {
+    fn part_load(ctx: GlobalCtx) ! AbiError {
+        // the console can run those that say who they're for
+        try add(ctx, "in", ["who", "spot"], 0, "global")
+        try add(ctx, "out", ["who"], 0, "global")
+        try add(ctx, "who", [], 0, "global")
+        try add(ctx, "spots", [], 0, "global")
+        try add(ctx, "unspot", ["spot"], 1, "global")
+        try add(ctx, "spot", ["name"], 1, "region")
+        try add(ctx, "mark", ["spot", "at"], 0, "region")
+        try add(ctx, "unmark", ["at"], 0, "region")
+        try add(ctx, "marks", [], 0, "region")
     }
 
-    fn suggest_arg(partial: String) -> List<String> {
-        var out: List<String> = []
-        for word in ["in", "out", "mark", "unmark"] {
-            if word.starts_with(partial) {
-                out.push(String(word))
-            }
+    fn part_call(token: u64, kind: u32, target: u64, data: List<u8>) -> i32? {
+        _ = target
+        if not is_command(kind) {
+            return none
         }
-        return out
+        let ok(cmd) = CommandInput.read(data) else return none
+        if cmd.command != "nowhere" or cmd.path.len() < 2 {
+            return none
+        }
+        return match answer(token, cmd) {
+            ok => some(0),
+            err(e) => some(e.code),
+        }
     }
 }
 
-/// Sends someone in, takes them out, or marks the block they look at as one to slip through: whoever runs it, unless it
-/// names a player.
-@command("nowhere", requires: "nowhere.admin")
-pub fn nowhere(ctx: RegionCtx, src: Source, what: Do, who: Player? = none) -> Text ! Text {
-    let p = who ?? src.player() else fail Text.plain("Name a player.")
-    match what {
-        Do.In => {
-            if try is_inside(ctx, p) {
-                fail Text.plain("They're already in there.")
-            }
-            try slip_in(ctx, p)
-            return Text.plain("On the way.")
-        },
-        Do.Out => {
-            if not (try is_inside(ctx, p)) {
-                fail Text.plain("They aren't in there.")
-            }
+/// Registers a word that comes after `/nowhere`, and what follows it. So many of those can't be left out.
+fn add(ctx: GlobalCtx, word: str, args: List<str>, needed: i32, scope: str) ! AbiError {
+    var specs: List<Tag> = []
+    for name in args {
+        let (parser, props) = match name {
+            "who" => parser_of("Player"),
+            "at" => parser_of("BlockPos"),
+            _ => (string_parser("word"), LinkedMap<String, Tag>()),
+        }
+        specs.push(arg_spec(name, parser, props, name == "spot"))
+    }
+    _ = try ctx.command_register(command_spec([String("nowhere"), String(word)], specs, needed, String(NODE), scope))
+}
+
+fn answer(token: u64, cmd: CommandInput) ! AbiError {
+    let ctx = GlobalCtx { token: token }
+    if let (_, partial) = cmd.suggest {
+        try complete(ctx, partial)
+        return
+    }
+    match run(ctx, RegionCtx { token: token }, cmd) {
+        ok(t) => try reply(ctx, t, false),
+        err(t) => try reply(ctx, t, true),
+    }
+}
+
+/// Runs one of them, with the context it was registered for.
+fn run(global: GlobalCtx, region: RegionCtx, cmd: CommandInput) -> Text ! Text {
+    return match cmd.path[1] {
+        "in" => try bring(global, cmd, false),
+        "out" => try bring(global, cmd, true),
+        "who" => try who_is_in(global),
+        "spots" => try all_spots(global),
+        "unspot" => try unspot(global, cmd),
+        "spot" => try spot(region, cmd),
+        "mark" => try marked(region, cmd),
+        "unmark" => try unmarked(region, cmd),
+        _ => try list_marks(region, cmd),
+    }
+}
+
+fn complete(ctx: GlobalCtx, partial: String) ! AbiError {
+    var names: List<String> = []
+    for s in (try Spots.of(ctx)).all {
+        if s.name.starts_with(partial) {
+            names.push(s.name.copy())
+        }
+    }
+    try suggest(ctx, names)
+}
+
+/// Who a command is for: whoever it names, or whoever runs it.
+fn meant(cmd: CommandInput) -> Player ! Text {
+    let p = (try arg_player(cmd, "who")) ?? cmd.sender.player() else fail Text.plain("Name a player.")
+    return p
+}
+
+fn runner(cmd: CommandInput) -> Player ! Text {
+    let p = cmd.sender.player() else fail Text.plain("Only players can do that.")
+    return p
+}
+
+/// A spot's name out of a command. Empty where it has none.
+fn spot_name(cmd: CommandInput, arg: str) -> String ! Text {
+    let name = (try arg_text(cmd, arg)) ?? String()
+    if name.len() > LONGEST {
+        fail Text.plain("A name can have {LONGEST} letters.")
+    }
+    return name
+}
+
+// ---- in and out
+
+/// Asks the region a player is in to send them in or take them out.
+@message(region: "carry_out")
+pub struct Errand {
+    pub who: Uuid = Uuid {}
+    pub out: bool = false
+    pub to: String = ""
+    /// Who asked for it, if it's a player.
+    pub by: Uuid? = none
+}
+
+fn bring(ctx: GlobalCtx, cmd: CommandInput, out: bool) -> Text ! Text {
+    let p = try meant(cmd)
+    let uuid = try ctx.player_uuid(p)
+    let there = (try in_there(ctx)).any(|i| i.player == p.raw)
+    if out and not there {
+        fail Text.plain("They aren't in there.")
+    }
+    if there and not out {
+        fail Text.plain("They're already in there.")
+    }
+    if not out and (try Trip.of(ctx, p)).pack == REFUSED {
+        fail Text.plain(TURNED_DOWN)
+    }
+    var by: Uuid? = none
+    if let asker = cmd.sender.player() {
+        by = some(try ctx.player_uuid(asker))
+    }
+    try (Errand { who: uuid, out: out, to: try spot_name(cmd, "spot"), by: by }).send(ctx, To.Player(p), Delivery {})
+    return Text.plain(if out { "Out." } else { "On the way." })
+}
+
+pub fn carry_out(ctx: RegionCtx, errand: Errand) ! AbiError {
+    let p = try ctx.player_by_uuid(errand.who)
+    if errand.out {
+        if try is_inside(ctx, p) {
             try slip_out(ctx, p, none)
-            return Text.plain("Out.")
-        },
-        Do.Mark => return try marked(ctx, p, true),
-        Do.Unmark => return try marked(ctx, p, false),
+        }
+        return
     }
+    let err(why) = slip_in(ctx, p, errand.to) else return
+    if let by = errand.by {
+        if let ok(asker) = ctx.player_by_uuid(by) {
+            try tell(ctx, asker, why)
+            return
+        }
+    }
+    try log(ctx, LOG_LEVEL_WARN, "{try ctx.player_name(p)} didn't slip: {why.markup}")
 }
 
-fn marked(ctx: RegionCtx, p: Player, on: bool) -> Text ! Text {
-    let pos = (try looked_at(ctx, p)) else fail Text.plain("Look at a block.")
-    let world = World { raw: (try ctx.player_location(p)).world }
-    if not (try mark(ctx, world, pos, on)) {
-        fail Text.plain(if on { "It's marked already." } else { "It isn't marked." })
+/// Everyone in the level.
+fn in_there(ctx: GlobalCtx) -> List<PlayerInfo> ! AbiError {
+    var all = try ctx.server_players()
+    // the level can still be on its way, just after the server started
+    let ok(world) = ctx.world_by_name(String(WORLD)) else return []
+    all.retain(|i| i.world == world.raw)
+    return all
+}
+
+fn who_is_in(ctx: GlobalCtx) -> Text ! Text {
+    var lines: List<String> = []
+    for i in try in_there(ctx) {
+        let p = Player { raw: i.player }
+        let inside = try Inside.of(ctx, p)
+        let here = "{whole(i.x)} {whole(i.y)} {whole(i.z)}"
+        let from = if inside.inside { ", from {whole(inside.from.x)} {whole(inside.from.y)} {whole(inside.from.z)} in {inside.from.world}" } else { "" }
+        lines.push("{try ctx.player_name(p)} at {here} for {minutes(inside.since)}{from}")
     }
-    return Text.plain(if on { "Marked {at(pos)}. Whoever touches it slips." } else { "Unmarked {at(pos)}." })
+    return Text.plain(if lines.is_empty() { String("Nobody's in there.") } else { lines.join("\n") })
+}
+
+fn whole(v: f64) -> i32 {
+    return i32.saturate(v.floor())
+}
+
+fn minutes(ticks: i32) -> String {
+    let m = ticks / 1200
+    return if m == 1 { String("1 minute") } else { "{m} minutes" }
+}
+
+// ---- spots with a name
+
+fn spot(ctx: RegionCtx, cmd: CommandInput) -> Text ! Text {
+    let p = try runner(cmd)
+    let name = try spot_name(cmd, "name")
+    if not (try is_inside(ctx, p)) {
+        fail Text.plain("Stand in the level, by the wall they should come out of.")
+    }
+    if not (try name_spot(ctx, p, name)) {
+        fail Text.plain("Stand in front of a plain wall.")
+    }
+    return Text.plain("What leads to {name} comes out here now.")
+}
+
+fn unspot(ctx: GlobalCtx, cmd: CommandInput) -> Text ! Text {
+    let name = try spot_name(cmd, "spot")
+    if not (try forget_spot(ctx, name)) {
+        fail Text.plain("There's no spot named {name}.")
+    }
+    return Text.plain("Forgot {name}.")
+}
+
+fn all_spots(ctx: GlobalCtx) -> Text ! Text {
+    let lines = (try Spots.of(ctx)).all.map(|s| "{s.name} at {s.x + s.dx} {s.z + s.dz}")
+    return Text.plain(if lines.is_empty() { String("No spot has a name.") } else { lines.join("\n") })
+}
+
+// ---- marked blocks
+
+/// The block a command names, or the one its player looks at.
+fn block_of(ctx: RegionCtx, cmd: CommandInput, p: Player) -> BlockPos ! Text {
+    let named: BlockPos? = try arg_value(cmd, "at")
+    if let pos = named {
+        return pos
+    }
+    let pos = (try looked_at(ctx, p)) else fail Text.plain("Look at a block.")
+    return pos
+}
+
+fn marked(ctx: RegionCtx, cmd: CommandInput) -> Text ! Text {
+    let p = try runner(cmd)
+    let pos = try block_of(ctx, cmd, p)
+    let to = try spot_name(cmd, "spot")
+    try mark(ctx, World { raw: (try ctx.player_location(p)).world }, pos, to)
+    return Text.plain("Marked {at(pos)}. Whoever touches it slips{if to.is_empty() { String() } else { " to {to}" }}.")
+}
+
+fn unmarked(ctx: RegionCtx, cmd: CommandInput) -> Text ! Text {
+    let p = try runner(cmd)
+    let pos = try block_of(ctx, cmd, p)
+    if not (try unmark(ctx, World { raw: (try ctx.player_location(p)).world }, pos)) {
+        fail Text.plain("It isn't marked.")
+    }
+    return Text.plain("Unmarked {at(pos)}.")
+}
+
+fn list_marks(ctx: RegionCtx, cmd: CommandInput) -> Text ! Text {
+    let p = try runner(cmd)
+    let lines = (try marks_near(ctx, try ctx.player_location(p), AROUND)).map(|m| if m.to.is_empty() { at(m.at) } else { "{at(m.at)} to {m.to}" })
+    return Text.plain(if lines.is_empty() { String("No marked blocks around here.") } else { lines.join("\n") })
 }
 
 fn at(pos: BlockPos) -> String {

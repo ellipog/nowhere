@@ -80,6 +80,11 @@ impl Landing {
     }
 }
 
+/// The slip that everything with the same name leads to.
+pub fn named(name: String) -> u64 {
+    return mix(of_text(name), 9)
+}
+
 /// Where a slip comes out.
 pub fn landing(slip: u64) -> Landing {
     let h = mix(slip, 1)

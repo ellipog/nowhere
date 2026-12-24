@@ -11,7 +11,8 @@ import marks.{touches}
 import pack.{ID, pop, push, show_mode}
 import pieces.{SIDE, piece_at}
 import place.{WORLD}
-import slips.{Landing, hidden_spot, landing, slip_at}
+import slips.{Landing, hidden_spot, named, slip_at}
+import spots.{comes_out}
 
 /// Ticks between two looks at a player.
 const BEAT: i32 = 5
@@ -61,6 +62,7 @@ pub const ASKED: i32 = 1
 pub const LOADING: i32 = 2
 pub const LOADED: i32 = 3
 pub const REFUSED: i32 = 4
+pub const TURNED_DOWN: str = "It needs the resource pack, which they turned down. They can turn it on for this server in their server list."
 /// The client has the file and is putting it on, behind its loading screen.
 pub const FETCHED: i32 = 5
 
@@ -93,14 +95,14 @@ pub fn is_inside(ctx: RegionCtx, p: Player) -> bool ! AbiError {
     return (try ctx.world_name(World { raw: at.world })) == WORLD
 }
 
-/// Sends a player on their way in.
-pub fn slip_in(ctx: RegionCtx, p: Player) ! Text {
+/// Sends a player on their way in, to a spot with a name or to the one of where they are.
+pub fn slip_in(ctx: RegionCtx, p: Player, to: String) ! Text {
     var trip = try Trip.of(ctx, p)
     if trip.going or try is_inside(ctx, p) {
         return
     }
     if trip.pack == REFUSED {
-        fail Text.plain("It needs the resource pack, which they turned down. They can turn it on for this server in their server list.")
+        fail Text.plain(TURNED_DOWN)
     }
     let here = try ctx.player_location(p)
     var from = trip.free.copy()
@@ -109,7 +111,7 @@ pub fn slip_in(ctx: RegionCtx, p: Player) ! Text {
     if from.world != world or far > 4.0 {
         from = Place { world: world.copy(), x: here.x, y: here.y, z: here.z, yaw: here.yaw, pitch: here.pitch }
     }
-    let slip = slip_at((try Seed.of(ctx)).seed, world, from.x, from.z)
+    let slip = if to.is_empty() { slip_at((try Seed.of(ctx)).seed, world, from.x, from.z) } else { named(to) }
     if trip.pack != LOADED {
         // one who was asked at join and has yet to answer needs no second question
         if trip.pack != ASKED and not (try push(ctx, p, (try Config.get(ctx)).question)) {
@@ -124,8 +126,8 @@ pub fn slip_in(ctx: RegionCtx, p: Player) ! Text {
 }
 
 /// Sends a player on their way in, where nobody waits for an answer.
-fn slipped(ctx: RegionCtx, p: Player) -> bool {
-    return match slip_in(ctx, p) {
+fn slipped(ctx: RegionCtx, p: Player, to: String) -> bool {
+    return match slip_in(ctx, p, to) {
         ok => true,
         err(_) => false,
     }
@@ -144,7 +146,7 @@ pub fn slip_out(ctx: RegionCtx, p: Player, to: own Place?) ! AbiError {
 }
 
 fn move_in(ctx: RegionCtx, p: Player, slip: u64) ! AbiError {
-    let to = landing(slip)
+    let to = try comes_out(ctx, slip)
     // the level can still be on its way, just after the server started
     let ok(world) = ctx.world_by_name(String(WORLD)) else return
     try ctx.player_teleport(p, Location { world: world.raw, x: f64(to.x + to.dx) + 0.5, y: f64(Landing.y()), z: f64(to.z + to.dz) + 0.5, yaw: to.yaw(), pitch: 0.0f32 })
@@ -152,7 +154,7 @@ fn move_in(ctx: RegionCtx, p: Player, slip: u64) ! AbiError {
 
 /// Loosens the wall behind someone who came in, and notes where it leads. False while its chunk isn't loaded.
 fn arrive(ctx: RegionCtx, p: Player, inside: Inside) -> bool ! AbiError {
-    let at = landing(inside.slip)
+    let at = try comes_out(ctx, inside.slip)
     let world = try ctx.world_by_name(String(WORLD))
     let ok(chunk) = ctx.chunk_at(world, at.x >> 4, at.z >> 4) else return false
     if (try Way.of(ctx, chunk)).slip != inside.slip {
@@ -298,12 +300,13 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         trip.free = Place { world: name.copy(), x: at.x, y: at.y, z: at.z, yaw: at.yaw, pitch: at.pitch }
     }
     let spot = cfg.hidden_spots > 0 and hidden_spot((try Seed.of(ctx)).seed, name, feet.x, feet.z, cfg.hidden_spots)
-    let here = not cfg.never_from.contains(name) and (spot or try touches(ctx, at))
+    let touched: String? = if cfg.never_from.contains(name) { none } else { try touches(ctx, at) }
+    let here = touched != none or (spot and not cfg.never_from.contains(name))
     let slips = here and not trip.back
     trip.back = trip.back and here
     try trip.put(ctx, p)
     if slips or (cfg.at_random_hours > 0.0 and not cfg.never_from.contains(name) and f64.nearest((try ctx.random_u64()) >> 11) / 9007199254740992.0 < f64(BEAT) / (cfg.at_random_hours * 72000.0)) {
-        _ = slipped(ctx, p)
+        _ = slipped(ctx, p, touched ?? String())
     }
 }
 
@@ -410,7 +413,7 @@ pub fn hurt(ctx: RegionCtx, e: Event) ! AbiError {
     if not stuck or not cfg.stuck_in_a_block or cfg.never_from.contains(try ctx.world_name(World { raw: (try ctx.player_location(p)).world })) {
         return
     }
-    if slipped(ctx, p) {
+    if slipped(ctx, p, String()) {
         try Event.cancel(ctx, true)
     }
 }

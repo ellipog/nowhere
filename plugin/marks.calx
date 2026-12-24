@@ -2,7 +2,7 @@
 module marks
 
 import calcite.{AbiError, BlockPos, Location, Player, RegionCtx, World}
-import calcite.attrs.{Owner, save}
+import calcite.attrs.{Owner, nbt, save}
 import std.math.{cos, sin}
 
 /// How far off a block can be marked, in blocks.
@@ -12,9 +12,16 @@ const PER_DEGREE: f64 = 0.017453292519943295
 /// How close to a block counts as touching it.
 const TOUCH: f64 = 0.08
 
+/// A marked block, and the name of the spot it leads to. Without one it's the spot of wherever they slipped.
+@nbt
+pub struct Mark {
+    pub at: BlockPos = BlockPos {}
+    pub to: String = ""
+}
+
 @save(per: Owner.Chunk)
 pub struct Marks {
-    pub at: List<BlockPos> = []
+    pub all: List<Mark> = []
 }
 
 fn floor(v: f64) -> i32 {
@@ -38,25 +45,40 @@ pub fn looked_at(ctx: RegionCtx, p: Player) -> BlockPos? ! AbiError {
     return none
 }
 
-/// Marks a block, or takes its mark away. False where it was so already.
-pub fn mark(ctx: RegionCtx, world: World, pos: BlockPos, on: bool) -> bool ! AbiError {
+/// Marks a block, whether it had a mark or not.
+pub fn mark(ctx: RegionCtx, world: World, pos: BlockPos, to: String) ! AbiError {
     let chunk = try ctx.chunk_at(world, pos.x >> 4, pos.z >> 4)
     var marks = try Marks.of(ctx, chunk)
-    let had = marks.at.contains(pos)
-    if had == on {
-        return false
-    }
-    if on {
-        marks.at.push(pos)
-    } else {
-        marks.at.retain(|m| m != pos)
-    }
+    marks.all.retain(|m| m.at != pos)
+    marks.all.push(Mark { at: pos, to: to.copy() })
     try marks.put(ctx, chunk)
-    return true
 }
 
-/// Whether a player there touches a marked block, one they stand on too.
-pub fn touches(ctx: RegionCtx, at: Location) -> bool ! AbiError {
+/// Takes a block's mark away. False where it had none.
+pub fn unmark(ctx: RegionCtx, world: World, pos: BlockPos) -> bool ! AbiError {
+    let chunk = try ctx.chunk_at(world, pos.x >> 4, pos.z >> 4)
+    var marks = try Marks.of(ctx, chunk)
+    let had = marks.all.len()
+    marks.all.retain(|m| m.at != pos)
+    try marks.put(ctx, chunk)
+    return marks.all.len() < had
+}
+
+/// The marked blocks within so many chunks of a place.
+pub fn marks_near(ctx: RegionCtx, at: Location, chunks: i32) -> List<Mark> ! AbiError {
+    let world = World { raw: at.world }
+    var out: List<Mark> = []
+    for cz in (floor(at.z) >> 4) - chunks..(floor(at.z) >> 4) + chunks + 1 {
+        for cx in (floor(at.x) >> 4) - chunks..(floor(at.x) >> 4) + chunks + 1 {
+            let ok(chunk) = ctx.chunk_at(world, cx, cz) else continue
+            out.extend((try Marks.of(ctx, chunk)).all)
+        }
+    }
+    return out
+}
+
+/// Where a marked block that a player there touches leads, one they stand on too.
+pub fn touches(ctx: RegionCtx, at: Location) -> String? ! AbiError {
     let world = World { raw: at.world }
     let wide = 0.3 + TOUCH
     let (x0, x1) = (at.x - wide, at.x + wide)
@@ -64,13 +86,13 @@ pub fn touches(ctx: RegionCtx, at: Location) -> bool ! AbiError {
     for cz in (floor(z0) >> 4)..(floor(z1) >> 4) + 1 {
         for cx in (floor(x0) >> 4)..(floor(x1) >> 4) + 1 {
             let ok(chunk) = ctx.chunk_at(world, cx, cz) else continue
-            for m in (try Marks.of(ctx, chunk)).at {
-                let (x, y, z) = (f64(m.x), f64(m.y), f64(m.z))
-                if x < x1 and x + 1.0 > x0 and z < z1 and z + 1.0 > z0 and y < at.y + 1.8 + TOUCH and y + 1.0 > at.y - TOUCH and (try ctx.block_get(world, m)) != 0 {
-                    return true
+            for m in (try Marks.of(ctx, chunk)).all {
+                let (x, y, z) = (f64(m.at.x), f64(m.at.y), f64(m.at.z))
+                if x < x1 and x + 1.0 > x0 and z < z1 and z + 1.0 > z0 and y < at.y + 1.8 + TOUCH and y + 1.0 > at.y - TOUCH and (try ctx.block_get(world, m.at)) != 0 {
+                    return some(m.to.copy())
                 }
             }
         }
     }
-    return false
+    return none
 }

@@ -1,0 +1,69 @@
+/// Spots in the level that have a name, so a marked block or a command can lead to one of them.
+module spots
+
+import calcite.{AbiError, BlockPos, GlobalCtx, Player, RegionCtx, World}
+import calcite.attrs.{Owner, nbt, save}
+import calcite.kit.{TickCtx}
+import slips.{Landing, landing, named}
+
+/// How far from a wall someone can stand and still name the spot in front of it.
+const NEAR: i32 = 4
+
+/// A wall of the level and which way it faces, with the slip that comes out of it.
+@nbt
+pub struct Spot {
+    pub name: String = ""
+    pub slip: u64 = 0
+    pub x: i32 = 0
+    pub z: i32 = 0
+    pub dx: i32 = 0
+    pub dz: i32 = 1
+}
+
+@save(per: Owner.Global)
+pub struct Spots {
+    pub all: List<Spot> = []
+}
+
+/// Where a slip comes out: at the spot somebody gave its name to, or where its number says.
+pub fn comes_out<C: TickCtx>(ctx: C, slip: u64) -> Landing ! AbiError {
+    for s in (try Spots.of(ctx)).all {
+        if s.slip == slip {
+            return Landing { x: s.x, z: s.z, dx: s.dx, dz: s.dz }
+        }
+    }
+    return landing(slip)
+}
+
+/// Gives the nearest wall a name, for someone who stands in the level. False where there's none.
+pub fn name_spot(ctx: RegionCtx, p: Player, name: String) -> bool ! AbiError {
+    let at = try ctx.player_location(p)
+    let world = World { raw: at.world }
+    let (x, z) = (i32.saturate(at.x.floor()), i32.saturate(at.z.floor()))
+    for far in 1..NEAR + 1 {
+        for (dx, dz) in [(0, 1), (0, -1), (1, 0), (-1, 0)] {
+            let (foot, head) = (try block_name(ctx, world, x - dx * far, z - dz * far, 0), try block_name(ctx, world, x - dx * far, z - dz * far, 1))
+            if foot.starts_with("nowhere:loose_wall") or (foot == "nowhere:skirting" and head == "nowhere:wall") {
+                var spots = try Spots.of(ctx)
+                spots.all.retain(|s| s.name != name)
+                spots.all.push(Spot { name: name.copy(), slip: named(name), x: x - dx * far, z: z - dz * far, dx: dx, dz: dz })
+                try spots.put(ctx)
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn block_name(ctx: RegionCtx, world: World, x: i32, z: i32, up: i32) -> String ! AbiError {
+    return try ctx.block_state_name(try ctx.block_get(world, BlockPos { x: x, y: Landing.y() + up, z: z }))
+}
+
+/// Takes a spot's name away. What led there leads to where the name's own number says.
+pub fn forget_spot(ctx: GlobalCtx, name: String) -> bool ! AbiError {
+    var spots = try Spots.of(ctx)
+    let before = spots.all.len()
+    spots.all.retain(|s| s.name != name)
+    try spots.put(ctx)
+    return spots.all.len() < before
+}

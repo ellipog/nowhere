@@ -32,12 +32,18 @@ The settings are in `plugins/nowhere/config.toml`:
 
 | Command | Who | |
 | --- | --- | --- |
-| `/nowhere in [player]` | `nowhere.admin` | sends someone in |
+| `/nowhere in [player] [spot]` | `nowhere.admin` | sends someone in |
 | `/nowhere out [player]` | `nowhere.admin` | takes them out |
-| `/nowhere mark`, `/nowhere unmark` | `nowhere.admin` | makes the block you look at one that people slip through |
+| `/nowhere who` | `nowhere.admin` | who's in there, where, and for how long |
+| `/nowhere mark [spot] [x y z]` | `nowhere.admin` | makes a block, or the one you look at, one that people slip through |
+| `/nowhere unmark [x y z]`, `/nowhere marks` | `nowhere.admin` | takes that away again, and lists the marked blocks around you |
+| `/nowhere spot <name>` | `nowhere.admin` | names the wall you stand in front of in the level |
+| `/nowhere spots`, `/nowhere unspot <name>` | `nowhere.admin` | lists the names, and takes one away |
 | `/mywalls <true\|false>` | everyone | whether others can use the walls you came in through |
 
-Operators have `nowhere.admin`.
+Operators have `nowhere.admin`. The console can run `in`, `out`, `who`, `spots` and `unspot`.
+
+Marked blocks with the same spot lead to the same place in the level. That's the wall somebody named, or one of its own if nobody did.
 
 `stuck_in_a_block` and `dying` need a Calcite nightly from 2026-12-24 or later. Older ones don't tell plugins about damage.
 
