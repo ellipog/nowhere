@@ -58,6 +58,7 @@
 - The dimension uses the Nether's dimension type and the void's biome, as Calcite can't make a world with a plugin's own yet. Where the level hasn't loaded one sees the Nether's fog, which is always (23, 31, 48) here. `lens.fsh` makes that dark, and all of the picture black while there's nothing else in it.
 - The wall someone came in through lets them out as soon as they step into it, also by accident.
 - The recordings are real ones, CC0, listed in `pack/CREDITS.md`. No Mojang sounds.
+- **Time.** The server gives the plugin 10 ms a tick for all players together and turns it off after five ticks over that in a minute. So players are looked at on different ticks, those outside less often from 60 players on, and larger pieces of work ask `plugin/load.calx` for room first. Anything new that runs for every player has to do that too, and be tried with a hundred of them.
 
 ## Tested
 

@@ -1,8 +1,8 @@
 /// Going in and out of the level, and what someone hears and has on while they're there.
 module trips
 
-import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_SURVIVAL, HEIGHTMAP_MOTION_BLOCKING, LOG_LEVEL_WARN, Location, Player, REGISTRY_DAMAGE_TYPE, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DISCARDED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, STATUS_BUDGET_EXCEEDED, STATUS_NOT_FOUND, STATUS_PENDING, Uuid, World}
-import calcite.attrs.{Owner, Priority, message, on, save, session, task}
+import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_SURVIVAL, GlobalCtx, HEIGHTMAP_MOTION_BLOCKING, LOG_LEVEL_WARN, Location, Player, REGISTRY_DAMAGE_TYPE, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DISCARDED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, STATUS_BUDGET_EXCEEDED, STATUS_NOT_FOUND, STATUS_PENDING, Task, Uuid, World}
+import calcite.attrs.{Owner, Priority, every, message, on, save, session, task}
 import calcite.kit.{Delivery, Event, Place, TaskOn, Text, To, from_bytes, log, str_field, tell, to_bytes}
 import belongings.{give_back, put_away}
 import config.{Admin, Config}
@@ -14,6 +14,7 @@ import held.{drop, still_there}
 import inside.{Inside, is_inside}
 import lamps.{see}
 import lifts.{ride_on}
+import load.{room, spend}
 import marks.{Mark, touches}
 import noises.{Ears, floor, listen}
 import pack.{ID, darken, pop, push, show_mode}
@@ -31,6 +32,11 @@ import things.{clear_away}
 
 /// Ticks a client gets to load the pack.
 const PATIENCE: i64 = 1200
+/// How many there have to be on the server for those outside to be looked at half as often, and so on.
+const CROWDED: i32 = 60
+/// What a look at someone takes, and at someone in there. load.calx has what of.
+const LOOK: i32 = 100
+const LOOK_INSIDE: i32 = 280
 /// Ticks someone waits at most for the place they go to.
 const LINGERS: i64 = 60
 
@@ -66,6 +72,9 @@ pub struct Trip {
     pub until: i64 = 0
     /// Whether the wall behind them has yet to come loose.
     pub wall: bool = false
+    /// What looks at them, and once in how many ticks.
+    pub task: u64 = 0
+    pub every: i32 = 0
     /// Ticks they've waited for the place they come in at.
     pub waited: i32 = 0
     /// Where they last stood free.
@@ -91,6 +100,11 @@ pub struct Errand {
 
 pub fn carry_out(ctx: RegionCtx, errand: Errand) ! AbiError {
     let p = try ctx.player_by_uuid(errand.who)
+    if not (try room(ctx, 300)) {
+        // it's there again in the next tick
+        try errand.send(ctx, To.Player(p), Delivery {})
+        return
+    }
     if errand.out {
         if try is_inside(ctx, p) {
             try slip_out(ctx, p, none, "command")
@@ -117,8 +131,11 @@ pub fn carry_out(ctx: RegionCtx, errand: Errand) ! AbiError {
 /// `rules` are the settings of the block they touched.
 pub fn slip_in(ctx: RegionCtx, p: Player, to: String, group: String, rules: List<Rule>) ! Text {
     var trip = try Trip.of(ctx, p)
-    if trip.going or try is_inside(ctx, p) {
+    if trip.going {
         return
+    }
+    if try is_inside(ctx, p) {
+        fail Text.plain("They're already in there.")
     }
     if trip.pack == REFUSED {
         fail Text.plain(TURNED_DOWN)
@@ -158,6 +175,7 @@ pub fn slip_in(ctx: RegionCtx, p: Player, to: String, group: String, rules: List
     }
     trip.going = true
     trip.waited = 0
+    try pace(ctx, p, mut trip, BEAT)
     trip.until = (try ctx.server_tick()) + PATIENCE
     try trip.put(ctx, p)
     try (Inside { inside: true, from: from, slip: slip, private: private, group: group.copy(), rules: rules.copy() }).put(ctx, p)
@@ -295,10 +313,34 @@ pub fn joined(ctx: RegionCtx, e: Event) ! AbiError {
     if cfg.ask_at_join and not (try is_inside(ctx, p)) and (try push(ctx, p, cfg.question)) {
         trip.pack = ASKED
     }
+    try pace(ctx, p, mut trip, BEAT)
     try trip.put(ctx, p)
-    // in step with the game's time, so a clock ticks as its hand jumps
-    let left = i64(BEAT) - (try ctx.server_tick()) % i64(BEAT)
-    _ = try Beat.after(ctx, TaskOn.Player(p), u32.wrap(left), u32.wrap(BEAT), to_bytes((try ctx.player_uuid(p)).to_nbt()))
+}
+
+/// Has somebody be looked at once in so many ticks. Which ticks goes by who they are: all that's done in one tick counts together, and
+/// the server turns off a plugin that takes too long too often.
+fn pace(ctx: RegionCtx, p: Player, trip: mut Trip, ticks: i32) ! AbiError {
+    if trip.every == ticks {
+        return
+    }
+    if trip.task != 0 {
+        try ctx.task_cancel(Task { raw: trip.task })
+    }
+    let me = try ctx.player_uuid(p)
+    let first = 1 + i32.wrap(i64.wrap((me.least ^ me.most >> 7) % u64.wrap(i64(ticks))))
+    trip.task = (try Beat.after(ctx, TaskOn.Player(p), u32.wrap(first), u32.wrap(ticks), to_bytes(me.to_nbt()))).raw
+    trip.every = ticks
+}
+
+/// How many are on the server.
+@session(per: Owner.Global)
+pub struct Crowd {
+    pub online: i32 = 0
+}
+
+@every(ticks: 100)
+pub fn count(ctx: GlobalCtx) ! AbiError {
+    try (Crowd { online: i32.wrap(u32.wrap((try ctx.server_players()).len())) }).put(ctx)
 }
 
 @on("resource_pack_status")
@@ -357,6 +399,24 @@ pub fn taken(ctx: RegionCtx, e: Event) ! AbiError {
 
 @task
 pub fn beat(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if not (try room(ctx, LOOK)) {
+        let ok(who) = Uuid.from_nbt(try from_bytes(captures)) else return
+        let ok(p) = ctx.player_by_uuid(who) else return
+        _ = try Again.after(ctx, TaskOn.Player(p), 1, 0, captures)
+        return
+    }
+    try look_at(ctx, captures)
+}
+
+/// A look there was no room for. If there still isn't any, there's always the next.
+@task
+pub fn again(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if try room(ctx, LOOK) {
+        try look_at(ctx, captures)
+    }
+}
+
+fn look_at(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     if let err(e) = look(ctx, captures) {
         // a chunk that isn't loaded yet, or someone who just left: the next beat looks again
         if e.code != STATUS_NOT_FOUND {
@@ -375,6 +435,9 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let name = try ctx.world_name(world)
     var inside = try Inside.of(ctx, p)
     let cfg = over(try Config.get(ctx), inside.rules)
+    if inside.inside {
+        try spend(ctx, LOOK_INSIDE - LOOK)
+    }
     var leaving = try Leaving.of(ctx, p)
     if leaving.until != 0 {
         if not leaving.sent {
@@ -503,8 +566,10 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let here = touched != none or (spot and not cfg.never_from.contains(name))
     let slips = here and not trip.back
     trip.back = trip.back and here
+    // out here there's little to look for, so it's less often the more there are
+    try pace(ctx, p, mut trip, BEAT * (1 + (try Crowd.of(ctx)).online / CROWDED).min(8))
     try trip.put(ctx, p)
-    if slips or (cfg.at_random_hours > 0.0 and not cfg.never_from.contains(name) and f64.nearest((try ctx.random_u64()) >> 11) / 9007199254740992.0 < f64(BEAT) / (cfg.at_random_hours * 72000.0)) {
+    if slips or (cfg.at_random_hours > 0.0 and not cfg.never_from.contains(name) and f64.nearest((try ctx.random_u64()) >> 11) / 9007199254740992.0 < f64(trip.every) / (cfg.at_random_hours * 72000.0)) {
         let by = touched ?? Mark {}
         _ = slipped(ctx, p, by.to, by.rules)
     }

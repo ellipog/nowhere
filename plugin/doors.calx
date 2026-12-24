@@ -10,6 +10,7 @@ import calcite.{AbiError, BlockBox, BlockPos, Chunk, Entity, Location, REGISTRY_
 import calcite.attrs.{Owner, nbt, save, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import cover.{cover}
+import load.{spend}
 import noises.{AHEAD, floor}
 import picks.{pick as choose, seed_at}
 import pieces.{SIDE}
@@ -288,6 +289,7 @@ fn stop(ctx: RegionCtx, raw: u64) {
 @task
 pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(one) = Where.from_nbt(try from_bytes(captures)) else return
+    try spend(ctx, 250)
     let world = try ctx.world_by_name(one.world)
     let now = try ctx.server_tick()
     let chunk = try ctx.chunk_at(world, one.x >> 4, one.z >> 4)

@@ -1,11 +1,13 @@
 /// What someone in the level hears: the lamps, what stands near them, and what's somewhere else in there.
 module noises
 
-import calcite.{AbiError, Location, Player, REGISTRY_PARTICLE_TYPE, RegionCtx, Vec3}
-import calcite.attrs.{Owner, nbt, session}
+import calcite.{AbiError, Location, Player, REGISTRY_PARTICLE_TYPE, RegionCtx, Uuid, Vec3, World}
+import calcite.attrs.{Owner, nbt, session, task}
+import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import level.{BOTTOM, BUZZING, CABLES, NOISY, NOISY_FIRST}
 import pack.{hush}
 import pieces.{ACROSS, CELLAR, DEAD_LAMPS, DOWN, HOTEL, SIDE, SPARKS_EVERY, TILES, WARD, WATER, hole_at, kind_at, piece_at, set_at, sparks_at}
+import place.{is_level}
 import sounds.{BEAT, chance, play, play_named}
 import steps.{Steps}
 import std.math.{PI, cos, sin}
@@ -61,8 +63,6 @@ pub struct Ears {
     pub tape: i32 = 0
     pub far: i32 = 1800
     pub act: i32 = 700
-    /// The second a clock last ticked in.
-    pub second: i64 = 0
     pub running: List<Running> = []
     pub due: List<Due> = []
     /// Ticks to when the band plays again.
@@ -205,10 +205,13 @@ pub fn listen(ctx: RegionCtx, p: Player, at: Location, now: i64, ears: mut Ears)
     }
     let around = sources(at, 13.0)
     try machines(ctx, p, around, now, mut ears)
-    try sparks(ctx, p, at, now)
-    if now / 20 != ears.second {
-        ears.second = now / 20
-        try clocks(ctx, p, at, around, ears.dark, ears.second)
+    // clocks tick on the second, as their hands jump, and that's between two looks at most players
+    let wait = (20 - now % 20) % 20
+    if wait == 0 {
+        try sparks(ctx, p, at, now)
+        try clocks(ctx, p, at, around, ears.dark, now / 20)
+    } else if wait < i64(BEAT) and ((now + wait) % 24000 % SPARKS_EVERY == 0 or around.any(|s| s.kind == CLOCK or s.kind == TALL_CLOCK)) {
+        _ = try OnTheSecond.after(ctx, TaskOn.Player(p), u32.wrap(wait), 0, to_bytes((try ctx.player_uuid(p)).to_nbt()))
     }
     for d in ears.due {
         if d.at <= now {
@@ -236,6 +239,20 @@ pub fn listen(ctx: RegionCtx, p: Player, at: Location, now: i64, ears: mut Ears)
         }
     }
     try ears.steps.walk(ctx, p, at)
+}
+
+/// What someone hears at the very second.
+@task
+pub fn on_the_second(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    let ok(who) = Uuid.from_nbt(try from_bytes(captures)) else return
+    let ok(p) = ctx.player_by_uuid(who) else return
+    let at = try ctx.player_location(p)
+    if not is_level(try ctx.world_name(World { raw: at.world })) or at.y < 30.0 {
+        return
+    }
+    let now = try ctx.server_tick()
+    try sparks(ctx, p, at, now)
+    try clocks(ctx, p, at, sources(at, 13.0), (try Ears.of(ctx, p)).dark, now / 20)
 }
 
 /// Starts what runs near someone, and lets each go on for as long as they stay.

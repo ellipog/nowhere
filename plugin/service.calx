@@ -5,6 +5,7 @@ import calcite.{AbiError, GlobalCtx, STATUS_BAD_ARGUMENT, Uuid}
 import calcite.attrs.{export_fn, export_service, nbt, service_fn}
 import calcite.kit.{Delivery, To}
 
+import inside.{Inside}
 import privates.{CLOSING, OPEN, Owned, close, let_in}
 import place.{in_there}
 import slips.{Landing}
@@ -71,8 +72,7 @@ pub fn serve_let_in(ctx: GlobalCtx, s: LetIn) -> bool ! AbiError {
         fail AbiError { code: STATUS_BAD_ARGUMENT }
     }
     let p = try ctx.player_by_uuid(s.player)
-    let trip = try Trip.of(ctx, p)
-    if trip.pack == REFUSED or trip.going or (try in_there(ctx)).any(|i| i.player == p.raw) {
+    if (try Inside.of(ctx, p)).inside or (try Trip.of(ctx, p)).pack == REFUSED {
         return false
     }
     if let err(_) = let_in(ctx, s.player, s.group, s.spot, 0) {
@@ -85,7 +85,7 @@ pub fn serve_let_in(ctx: GlobalCtx, s: LetIn) -> bool ! AbiError {
 @export_fn
 pub fn serve_take(ctx: GlobalCtx, t: Take) -> bool ! AbiError {
     let p = try ctx.player_by_uuid(t.player)
-    if not (try in_there(ctx)).any(|i| i.player == p.raw) {
+    if not (try Inside.of(ctx, p)).inside and not (try in_there(ctx)).any(|i| i.player == p.raw) {
         return false
     }
     try (Errand { who: t.player, out: true }).send(ctx, To.Player(p), Delivery {})

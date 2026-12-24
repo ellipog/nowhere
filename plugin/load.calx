@@ -1,0 +1,39 @@
+/// Keeps what the plugin does in one tick within bounds.
+///
+/// The server gives it 10 ms a tick for everyone together, and turns it off if it takes longer five times in a minute. So each larger piece
+/// of work says about how long it takes, and what can wait does so when a tick is full, such as when sixty people walk onto a block at once.
+module load
+
+import calcite.{AbiError, RegionCtx}
+import calcite.attrs.{Owner, session}
+
+/// How much there's room for in a tick, in microseconds as measured on an i9. A slower computer takes two or three times that.
+const MOST: i32 = 3600
+
+@session(per: Owner.Global)
+pub struct Load {
+    pub tick: i64 = 0
+    pub used: i32 = 0
+}
+
+/// Whether there's still room for something in this tick. If so it's counted.
+pub fn room(ctx: RegionCtx, cost: i32) -> bool ! AbiError {
+    let load = try now_(ctx)
+    if load.used + cost > MOST {
+        return false
+    }
+    try (Load { tick: load.tick, used: load.used + cost }).put(ctx)
+    return true
+}
+
+/// Counts something that can't wait.
+pub fn spend(ctx: RegionCtx, cost: i32) ! AbiError {
+    let load = try now_(ctx)
+    try (Load { tick: load.tick, used: load.used + cost }).put(ctx)
+}
+
+fn now_(ctx: RegionCtx) -> Load ! AbiError {
+    let tick = try ctx.server_tick()
+    let load = try Load.of(ctx)
+    return if load.tick == tick { load } else { Load { tick: tick, used: 0 } }
+}

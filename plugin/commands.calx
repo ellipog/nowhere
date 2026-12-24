@@ -179,11 +179,12 @@ fn group_name(cmd: CommandInput) -> String ! Text {
 fn bring(ctx: GlobalCtx, cmd: CommandInput, out: bool) -> Text ! Text {
     let p = try meant(cmd)
     let uuid = try ctx.player_uuid(p)
-    let there = (try in_there(ctx)).any(|i| i.player == p.raw)
-    if out and not there and not (try Trip.of(ctx, p)).going {
+    // somebody an admin took in has no record of it, and looking for them among everyone is dearer
+    let known = (try Inside.of(ctx, p)).inside
+    if out and not known and not (try in_there(ctx)).any(|i| i.player == p.raw) {
         fail Text.plain("They aren't in there.")
     }
-    if there and not out {
+    if known and not out {
         fail Text.plain("They're already in there.")
     }
     if not out and (try Trip.of(ctx, p)).pack == REFUSED {
@@ -196,9 +197,6 @@ fn bring(ctx: GlobalCtx, cmd: CommandInput, out: bool) -> Text ! Text {
     let group = try group_name(cmd)
     let to = try spot_name(cmd, "spot")
     if not group.is_empty() {
-        if (try Trip.of(ctx, p)).going {
-            fail Text.plain("They're on their way already.")
-        }
         try let_in(ctx, uuid, group, to, 0)
     }
     try (Errand { who: uuid, out: out, to: if group.is_empty() { to.copy() } else { String() }, group: group, by: by }).send(ctx, To.Player(p), Delivery {})

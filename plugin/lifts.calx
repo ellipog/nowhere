@@ -9,6 +9,7 @@ import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import config.{Config}
 import cover.{cover}
+import load.{spend}
 import mirror.{Guest, Image, Looks, go, go_ahead, leave, look_away, look_in, none_ahead, stand, stand_ahead, visit, wipe}
 import noises.{AHEAD, EYES, Ears, floor, quiet}
 import pack.{hush}
@@ -345,6 +346,7 @@ fn stop(ctx: RegionCtx, raw: u64) {
 @task
 pub fn turn(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(spot) = Where.from_nbt(try from_bytes(captures)) else return
+    try spend(ctx, 300)
     let world = try ctx.world_by_name(spot.world)
     let now = try ctx.server_tick()
     let chunk = try ctx.chunk_at(world, spot.x >> 4, spot.z >> 4)
