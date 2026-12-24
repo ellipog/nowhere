@@ -43,6 +43,10 @@ layout(location = 9) flat out vec2 level_dark;
 layout(location = 10) flat out int level_sets;
 // The way to a cable that sparks, as long as it's bright
 layout(location = 11) out vec3 level_flash;
+#ifdef ALPHA_CUTOUT
+// Where what one sees is seen from, for what's close
+layout(location = 12) flat out vec3 level_from;
+#endif
 
 // Stains and such repeat after this many blocks, a whole number of pieces and of sections. The carpet is at GROUND.
 const int REPEAT = 240;
@@ -106,6 +110,14 @@ void main() {
 #endif
     vec3 eye = place + vec3(ChunkPosition - CameraBlockPos) + CameraOffset;
     gl_Position = ProjMat * ModelViewMat * vec4(eye, 1.0);
+
+#ifdef ALPHA_CUTOUT
+    level_from = vec3(0.0);
+    if (dot(eye, eye) < 64.0) {
+        vec4 center = inverse(ProjMat * ModelViewMat) * vec4(0.0, 0.0, 1.0, 0.0);
+        level_from = abs(center.w) > 1e-9 ? center.xyz / center.w : vec3(0.0);
+    }
+#endif
 
     float shade = float(byte_of(face.z, corner)) / 255.0;
     tint = vec4(vec3(byte_of(face.y, 1), byte_of(face.y, 2), byte_of(face.y, 3)) / 255.0 * shade, 1.0);

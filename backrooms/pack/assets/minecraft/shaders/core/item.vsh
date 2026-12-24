@@ -73,7 +73,7 @@ void thing_at_last(vec3 at, bool through) {
     ivec3 by = ivec3(0);
     if (through) {
         door_is = ivec2(bits >> 12 & 7u, bits >> 15);
-        by = door_is.x > 3 ? ivec3(0, -136, 0) : ivec3(door_is.y / 293 - 146, 0, door_is.y % 293 - 146);
+        by = door_is.x > 3 ? ivec3(0, -int(CAR_UP), 0) : ivec3(door_is.y / 293 - 146, 0, door_is.y % 293 - 146);
         door = vec3(block.x, 64 - by.y - CameraBlockPos.y, block.y) + CameraOffset;
     }
     ivec3 from = CameraBlockPos + by;
@@ -148,6 +148,14 @@ void main() {
     deep = vec4(0.0);
     wide = vec4(0.0);
     mat4 all_ = ProjMat * ModelViewMat;
+    if (lit.w == 0.0 && lit.z > 0.99 && by_a_car(Position.y - CameraOffset.y + float(CameraBlockPos.y))) {
+        // what someone in a lift's mirror holds, as entity.vsh has them
+        eye.y += RAISED;
+        gl_Position = all_ * vec4(eye, 1.0);
+        vec4 nearer = all_ * vec4(eye * (1.0 - min(1.2 / max(length(eye), 0.01), 0.3)), 1.0);
+        gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+        lit.z = 0.72;
+    }
     mat4 back = inverse(all_);
     vec4 center = back * vec4(0.0, 0.0, 1.0, 0.0);
     origin = abs(center.w) > 1e-9 ? center.xyz / center.w : vec3(0.0);

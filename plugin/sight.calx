@@ -15,7 +15,7 @@ pub const ADD: u32 = 1
 pub const REMOVE: u32 = 79
 const CAMERA: u32 = 96
 pub const DATA: u32 = 102
-const TELEPORT: u32 = 129
+pub const TELEPORT: u32 = 129
 /// A block display, and which of its values says how many ticks it takes to get somewhere.
 const DISPLAY: usize = 15
 const TICKS: u8 = 10

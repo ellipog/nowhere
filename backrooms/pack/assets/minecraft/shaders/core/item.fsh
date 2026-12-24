@@ -81,7 +81,7 @@ bool of_level(out vec4 c) {
     Start start;
     if (rooms) {
         // someone who walks out of a lift's car sees where they get, until they're there. In the car that's in a wall, so there's nothing
-        start = from_here(origin, CameraOffset, CameraBlockPos - ivec3(0, CameraBlockPos.y > 64 + int(CAR_UP) / 2 ? int(CAR_UP) : 0, 0));
+        start = from_here(origin, CameraOffset, CameraBlockPos - ivec3(0, by_a_car(float(CameraBlockPos.y)) ? int(CAR_UP) : 0, 0));
     } else if (lit.w == 5.0) {
         // out of the car, and out of the wall that's in. Its frame is as deep
         vec3 n = normalize(normal);
@@ -104,7 +104,8 @@ bool of_level(out vec4 c) {
     float far;
     c = vec4(along(Sampler0, corner, start, origin, eye - origin, px, py, !rooms, lit.xy, ahead, time, far), 1.0);
     if (rooms) {
-        if (far < 0.0) {
+        // from right before a car, its own wall isn't there
+        if (far < 0.0 || far < 1.3 && by_a_car(float(CameraBlockPos.y))) {
             discard;
         }
         // a little before what's there
@@ -143,7 +144,13 @@ vec3 furniture_there() {
     }
     // counted from where the blocks there count it from, which can be further on
     ivec2 from = part_of(base.xy + ivec2(floor(there.xz)), 240) * 240;
-    return draw_level(Sampler0, corner, uv, there + vec3(base.xy - from, 0.0).xzy, from, eye, plain, base.z, px, py, tx, ty, now);
+    seen_from = origin;
+    vec3 c = draw_level(Sampler0, corner, uv, there + vec3(base.xy - from, 0.0).xzy, from, eye, plain, base.z, px, py, tx, ty, now);
+    if (further_in > 0.0) {
+        vec4 at = vec4(eye + normalize(eye - origin) * further_in, 1.0);
+        gl_FragDepth = dot(deep, at) / dot(wide, at);
+    }
+    return c;
 }
 #endif
 

@@ -16,8 +16,13 @@ layout(location = 0) out vec4 fragColor;
 // somewhere else. It's as dark as a corridor instead.
 const vec3 NOTHING = vec3(23.0, 31.0, 48.0) / 255.0;
 
+// Down where the lifts' cars are that's black.
+bool nothing(vec3 c) {
+    return all(lessThan(abs(c - NOTHING), vec3(0.002))) || CameraBlockPos.y < 32 && c == vec3(0.0);
+}
+
 vec3 light_of(vec3 c) {
-    if (all(lessThan(abs(c - NOTHING), vec3(0.002)))) {
+    if (nothing(c)) {
         return vec3(0.170, 0.140, 0.062);
     }
     vec3 l = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
@@ -29,17 +34,20 @@ vec3 light_of(vec3 c) {
     return l;
 }
 
-// Whether there's nothing in the picture yet, as the level is still on its way to someone who got somewhere far off. All of it is the
-// color of the game's fog then, which has nothing to do with this place.
+// Whether there's nothing in most of the picture yet, as the level is still on its way to someone who got somewhere far off. It's the color
+// of the game's fog then, which has nothing to do with this place.
 bool nothing_yet(ivec2 size) {
     const vec2 AT[8] = vec2[8](vec2(0.10, 0.50), vec2(0.25, 0.80), vec2(0.50, 0.50), vec2(0.40, 0.15), vec2(0.60, 0.90), vec2(0.10, 0.90), vec2(0.50, 0.70), vec2(0.30, 0.35));
-    vec3 first = texelFetch(InSampler, ivec2(AT[0] * vec2(size)), 0).rgb;
-    for (int i = 1; i < 8; i++) {
-        if (texelFetch(InSampler, ivec2(AT[i] * vec2(size)), 0).rgb != first) {
-            return false;
-        }
+    int none = 0;
+    int same = 0;
+    vec3 first;
+    for (int i = 0; i < 8; i++) {
+        vec3 c = texelFetch(InSampler, ivec2(AT[i] * vec2(size)), 0).rgb;
+        first = i == 0 ? c : first;
+        none += nothing(c) ? 1 : 0;
+        same += c == first ? 1 : 0;
     }
-    return true;
+    return none > 4 || same == 8;
 }
 
 vec2 bend(vec2 p, float by) {

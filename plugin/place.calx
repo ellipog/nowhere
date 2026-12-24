@@ -120,7 +120,7 @@ pub fn generator(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! Abi
         }
         try ctx.worldgen_section_write(sy, section)
     }
-    // the cars of the lifts, high up
+    // the cars of the lifts, at the bottom
     let cars = cars_in(stage.chunk_x * 16, stage.chunk_z * 16)
     if not cars.is_empty() {
         let sy = (BOTTOM + 1 + UP).floor_div(16)

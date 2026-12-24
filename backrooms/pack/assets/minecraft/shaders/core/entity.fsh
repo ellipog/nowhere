@@ -25,6 +25,7 @@ layout(location = 6) in vec2 area;
 layout(location = 7) flat in vec4 lit;
 layout(location = 8) in vec2 plain;
 layout(location = 9) flat in vec4 glass;
+layout(location = 10) flat in vec3 from;
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
@@ -33,7 +34,7 @@ layout(location = 0) out vec4 fragColor;
 void main() {
     if (glass.x > 0.5) {
         // only what the mirror shows, and none of the flames, which are out of a picture that's a lot bigger than a skin
-        if (textureSize(Sampler0, 0).x > 512 || !in_mirror(eye, glass, float(CameraBlockPos.y - 64) - CameraOffset.y, GameTime * 1200.0)) {
+        if (textureSize(Sampler0, 0).x > 512 || glass.x < 3.0 && !in_mirror(eye, from, glass, float(CameraBlockPos.y - 64) - CameraOffset.y, GameTime * 1200.0)) {
             discard;
         }
     }

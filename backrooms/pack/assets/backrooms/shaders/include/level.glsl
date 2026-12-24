@@ -29,6 +29,15 @@ const vec2 SHINY_TOO = vec2(1648.0, 3584.0);
 
 // A lit lamp is the only thing whose red is all the way up, which is how the camcorder knows it.
 
+// Where what one sees is seen from, which sways as one walks. Places are counted from where it would be without that. It matters for what's
+// seen in something or through it from close by.
+vec3 seen_from = vec3(0.0);
+
+#ifdef THINGS
+// How much further off a place is than what shows it, for the mirror in a car.
+float further_in = 0.0;
+#endif
+
 // `p` is the place, from the block `base` on the carpet; `eye` the same place from the camera. `lit` is how much light a corner
 // of furniture gets, and `sets` which furniture stands around here. `px` and `py` are how `eye` changes a pixel over and a pixel
 // up, `tx` and `ty` how `texcoord` does. They have to be taken before anything branches, or they're nonsense along the edges
@@ -48,8 +57,8 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     vec3 out_ = p + n * 0.012;
     ivec2 cell = ivec2(floor(out_.xz));
     vec2 inside = out_.xz - vec2(cell);
-    float dist = length(eye);
-    vec3 way = eye / max(dist, 1e-4);
+    float dist = length(eye - seen_from);
+    vec3 way = (eye - seen_from) / max(dist, 1e-4);
     // to where this piece is on the sheet; what's just outside a piece is the same there as in the world
     ivec2 to = to_sheet(base + cell) + base;
     ivec2 spot = cell + to;
@@ -295,7 +304,8 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                     seen = GLASS_TINT;
                 } else if (part_ == 0 && in_glass(there.xy) > 0.0 && worn_off(atlas, corner, there.xy) < 0.5) {
 #ifdef THINGS
-                    // nobody is behind it yet
+                    // there's no hole in it, so this goes on behind it
+                    further_in = 4.0;
                     way_.z = -way_.z;
                     vec4 at = car_meets(there - vec3(0.0, 0.0, 0.001), way_);
                     there = at.xyz;

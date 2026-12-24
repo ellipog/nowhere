@@ -42,6 +42,8 @@ layout(location = 7) flat out vec4 lit;
 layout(location = 8) out vec2 plain;
 // Of whoever looks into a lift's mirror from outside: which way that is, how far off, and what its doors do. See glass.glsl
 layout(location = 9) flat out vec4 glass;
+// And where they really see it from, which sways as one walks
+layout(location = 10) flat out vec3 from;
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
@@ -71,10 +73,24 @@ void main() {
 #endif
     vec3 seen;
     vec3 close;
-    if (is_image(Position - CameraOffset, -CameraOffset, float(CameraBlockPos.y), lit.z, seen, close, glass)) {
+    from = vec3(0.0);
+    if (lit.z > 0.99) {
+        vec4 center = inverse(ProjMat * ModelViewMat) * vec4(0.0, 0.0, 1.0, 0.0);
+        from = abs(center.w) > 1e-9 ? center.xyz / center.w : vec3(0.0);
+    }
+    if (is_image(Position - CameraOffset, -CameraOffset, float(CameraBlockPos.y), lit.z, from, seen, close, glass)) {
         gl_Position = ProjMat * ModelViewMat * vec4(close, 1.0);
         eye = seen;
         // it isn't on fire in there
+        lit.z = 0.72;
+    } else if (lit.z > 0.99 && by_a_car(Position.y - CameraOffset.y + float(CameraBlockPos.y))) {
+        // Behind the mirror, for someone in the car. The room one sees in there through the car's front is on that front, so whoever is
+        // still before it is drawn a little closer than they are
+        eye.y += RAISED;
+        gl_Position = ProjMat * ModelViewMat * vec4(eye, 1.0);
+        vec4 nearer = ProjMat * ModelViewMat * vec4(eye * (1.0 - min(1.2 / max(length(eye), 0.01), 0.3)), 1.0);
+        gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+        glass.x = 4.0;
         lit.z = 0.72;
     }
     vec2 place = Position.xz - CameraOffset.xz;

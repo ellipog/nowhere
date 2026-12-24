@@ -173,7 +173,7 @@ pub fn listen(ctx: RegionCtx, p: Player, at: Location, now: i64, ears: mut Ears)
         ears.tape = 440
         try play(ctx, p, "tape", at.x, at.y, at.z, 1.0, 1.0)
     }
-    if at.y > 100.0 {
+    if at.y < 30.0 {
         // in a lift, away from all of it
         return
     }

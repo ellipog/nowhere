@@ -36,6 +36,9 @@ layout(location = 8) in vec2 level_area;
 layout(location = 9) flat in vec2 level_dark;
 layout(location = 10) flat in int level_sets;
 layout(location = 11) in vec3 level_flash;
+#ifdef ALPHA_CUTOUT
+layout(location = 12) flat in vec3 level_from;
+#endif
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
@@ -79,6 +82,9 @@ void main() {
         vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);
         Now now = now_at(level_area, level_dark, ahead, GameTime * 1200.0);
         now.flash = level_flash;
+#ifdef ALPHA_CUTOUT
+        seen_from = level_from;
+#endif
         fragColor = vec4(draw_level(Sampler0, corner, uv, level_place, level_base, camera_place, level_lit, level_sets, px, py, tx, ty, now), 1.0);
         return;
     }

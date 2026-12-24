@@ -6,8 +6,8 @@ import calcite.{AbiError, BlockBox, Entity, Location, Player, REGISTRY_ENTITY_TY
 import calcite.attrs.{nbt}
 import calcite.kit.{from_bytes, to_bytes}
 import figure.{part as part_of}
-import sight.{ADD, DATA, REMOVE, send, varint}
-import std.bytes.{put_f64_be}
+import sight.{ADD, DATA, REMOVE, TELEPORT, send, turned, varint}
+import std.bytes.{put_f32_be, put_f64_be}
 import std.nbt.{Tag, parse_snbt}
 
 /// Someone behind the glass, or nobody while it's 0.
@@ -40,7 +40,7 @@ fn worn(ctx: RegionCtx, p: Player) -> String ! AbiError {
     return "\{{out.join(",")}\}"
 }
 
-/// Puts someone's image at a place behind the glass, turned as `at` has it.
+/// Puts someone's image at a place behind the glass, turned as `at` has it. It's on fire, which entity.vsh knows it by, and never shows.
 pub fn stand(ctx: RegionCtx, p: Player, at: Location, low: bool, slow: bool, image: mut Image) ! AbiError {
     let pose = if low { "crouching" } else { "standing" }
     if image.entity != 0 {
@@ -68,7 +68,7 @@ pub fn stand(ctx: RegionCtx, p: Player, at: Location, low: bool, slow: bool, ima
     let who = try ctx.player_uuid(p)
     let id = "[I;{half(who.most >> 32)},{half(who.most)},{half(who.least >> 32)},{half(who.least)}]"
     let wears = try worn(ctx, p)
-    let spec = try made("\{profile:\{id:{id},name:\"{try ctx.player_name(p)}\"{looks}\},main_hand:\"left\",pose:\"{pose}\",equipment:{wears},Rotation:[{at.yaw}f,{at.pitch}f],immovable:1b,hide_description:1b,NoGravity:1b,Invulnerable:1b,Silent:1b\}")
+    let spec = try made("\{profile:\{id:{id},name:\"{try ctx.player_name(p)}\"{looks}\},main_hand:\"left\",pose:\"{pose}\",equipment:{wears},Rotation:[{at.yaw}f,{at.pitch}f],immovable:1b,hide_description:1b,HasVisualFire:1b,NoGravity:1b,Invulnerable:1b,Silent:1b\}")
     let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:mannequin")
     image.entity = (try ctx.entity_spawn(World { raw: at.world }, kind, Vec3 { x: at.x, y: at.y, z: at.z }, to_bytes(spec))).raw
     image.low = low
@@ -151,7 +151,7 @@ const MANNEQUIN: usize = 86
 const SCALE: usize = 30
 /// Its number, which is far from any the server gives.
 const NUMBER: usize = 2147480011
-const NUMBER_ID: [u8; 16] = [0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, 4]
+const NUMBER_ID: [u8; 15] = [0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0]
 /// How big it is and how high up in the wall. glass.glsl has the same, and puts it where the mirror would show it.
 const SIZE: f64 = 0.2
 const UP_AT: f64 = 65.35
@@ -203,18 +203,31 @@ pub fn look_in(ctx: RegionCtx, p: Player, x: f64, z: f64, now: Looks, was: Looks
         }
         try look_away(ctx, p)
     }
+    try add(ctx, p, p, 0, (x, UP_AT, z), yaw, pitch, now.low)
+    var size: List<u8> = []
+    varint(mut size, NUMBER)
+    size.push(1)
+    varint(mut size, SCALE)
+    put_f64_be(mut size, SIZE)
+    size.push(0)
+    try send(ctx, p, ATTRIBUTES, size)
+}
+
+/// Shows someone a figure that looks like a player, with one of a few numbers, at a place.
+fn add(ctx: RegionCtx, to: Player, p: Player, which: usize, at: (f64, f64, f64), yaw: u8, pitch: u8, low: bool) ! AbiError {
     var out: List<u8> = []
-    varint(mut out, NUMBER)
+    varint(mut out, NUMBER + which)
     out.extend(NUMBER_ID)
+    out.push(if which == 0 { 4 } else { 16 + u8.wrap(which) })
     varint(mut out, MANNEQUIN)
-    for v in [x, UP_AT, z] {
+    for v in [at.0, at.1, at.2] {
         put_f64_be(mut out, v)
     }
     out.extend([0u8, pitch, yaw, yaw, 0])
-    try send(ctx, p, ADD, out)
+    try send(ctx, to, ADD, out)
     var data: List<u8> = []
-    varint(mut data, NUMBER)
-    put_pose(mut data, now.low)
+    varint(mut data, NUMBER + which)
+    put_pose(mut data, low)
     // its right hand is on the left, and all of the skin's outer parts show
     data.extend([15u8, 42, 0, 16, 0, 127, 17, 41, 1])
     let who = try ctx.player_uuid(p)
@@ -237,14 +250,44 @@ pub fn look_in(ctx: RegionCtx, p: Player, x: f64, z: f64, now: Looks, was: Looks
     }
     // nothing of its own in place of the skin, the cape and the wings, nor how wide its arms are, and nothing written over it
     data.extend([0u8, 0, 0, 0, 19, 6, 0, 255])
-    try send(ctx, p, DATA, data)
-    var size: List<u8> = []
-    varint(mut size, NUMBER)
-    size.push(1)
-    varint(mut size, SCALE)
-    put_f64_be(mut size, SIZE)
-    size.push(0)
-    try send(ctx, p, ATTRIBUTES, size)
+    try send(ctx, to, DATA, data)
+}
+
+/// How many can be in a car's mirror while their lift is another one.
+const AHEAD: usize = 6
+
+/// Shows someone a player's image out of sight, for go_ahead to have it in the car they're about to be in, as the server takes a moment for
+/// its own, and the game one for its skin. `which` counts them.
+pub fn stand_ahead(ctx: RegionCtx, to: Player, p: Player, which: usize, at: Location, low: bool) ! AbiError {
+    if which < AHEAD {
+        try add(ctx, to, p, 1 + which, (at.x, at.y, at.z), turned(f64(at.yaw)), turned(f64(at.pitch)), low)
+    }
+}
+
+/// Moves one of those to its place.
+pub fn go_ahead(ctx: RegionCtx, to: Player, which: usize, at: Location) ! AbiError {
+    if which >= AHEAD {
+        return
+    }
+    var out: List<u8> = []
+    varint(mut out, NUMBER + 1 + which)
+    for v in [at.x, at.y, at.z, 0.0, 0.0, 0.0] {
+        put_f64_be(mut out, v)
+    }
+    put_f32_be(mut out, at.yaw)
+    put_f32_be(mut out, at.pitch)
+    // none of it is by how much, and it isn't on the ground
+    out.extend([0u8, 0, 0, 0, 0])
+    try send(ctx, to, TELEPORT, out)
+}
+
+/// And takes all of those away.
+pub fn none_ahead(ctx: RegionCtx, p: Player) ! AbiError {
+    var out: List<u8> = [u8.wrap(AHEAD)]
+    for i in 0..AHEAD {
+        varint(mut out, NUMBER + 1 + i)
+    }
+    try send(ctx, p, REMOVE, out)
 }
 
 /// And not any more.

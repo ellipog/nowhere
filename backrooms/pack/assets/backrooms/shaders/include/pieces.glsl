@@ -12,6 +12,16 @@ ivec2 part_of(ivec2 at, int by) {
     return (at + by * 200000) / by - 200000;
 }
 
+// How far up a lift's car is from its place in the level: it's at the bottom of the world. Whoever is in its mirror is RAISED too low, so they're
+// out of the world, where the game draws what there is at once.
+const float CAR_UP = -63.0;
+const float RAISED = 1.01;
+
+// Whether a height is one down there.
+bool by_a_car(float y) {
+    return y < 64.0 + 0.5 * CAR_UP;
+}
+
 // The same number for the same place.
 uint pick(ivec2 at, uint salt) {
     uint h = (uint(at.x) * 374761393u) ^ (uint(at.y) * 668265263u) ^ (salt * 2246822519u);

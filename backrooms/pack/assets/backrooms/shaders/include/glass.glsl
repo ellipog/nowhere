@@ -28,8 +28,9 @@ const float IMAGE_UP = 65.35;
 
 // Whether a corner of something that's `lit` is part of such an image. `at` is where it is and `eye` where the camera is, both from the
 // same whole block, and `up` how high that block is. It gives the place the mirror shows it at, from the camera, and `flat_` where to
-// draw that: right before the wall. `glass` is what in_mirror needs.
-bool is_image(vec3 at, vec3 eye, float up, float lit, out vec3 seen, out vec3 flat_, out vec4 glass) {
+// draw that: right before the wall. `from` is where it's really seen from, from the camera, which sways as one walks. `glass` is what
+// in_mirror needs.
+bool is_image(vec3 at, vec3 eye, float up, float lit, vec3 from, out vec3 seen, out vec3 flat_, out vec4 glass) {
     seen = vec3(0.0);
     flat_ = vec3(0.0);
     glass = vec4(0.0);
@@ -59,7 +60,8 @@ bool is_image(vec3 at, vec3 eye, float up, float lit, out vec3 seen, out vec3 fl
     float feet = max(64.0 - up - eye.y, -1.62);
     vec3 there = vec3(own.x, feet + own.y, -way * far + own.z);
     float d = max(abs(there.z), 0.1);
-    vec3 close = there * ((to_front - 0.03 + 0.02 * clamp(d - far, -0.8, 0.8)) / d);
+    vec3 start = along_x ? from : from.zyx;
+    vec3 close = start + (there - start) * ((-way * (to_front - 0.03 + 0.02 * clamp(d - far, -0.8, 0.8)) - start.z) / (-way * d - start.z));
     seen = along_x ? there : there.zyx;
     flat_ = along_x ? close : close.zyx;
     glass = vec4(along_x ? 1.0 : 2.0, to_front, middle - eye_l, abs(block + into - front));
@@ -67,10 +69,13 @@ bool is_image(vec3 at, vec3 eye, float up, float lit, out vec3 seen, out vec3 fl
 }
 
 // Whether one sees that in the mirror, past the doors. `up` is how high the camera is over the carpet.
-bool in_mirror(vec3 seen, vec4 glass, float up, float time) {
-    vec2 way = vec2(glass.x < 1.5 ? seen.x : seen.z, seen.y) / max(abs(glass.x < 1.5 ? seen.z : seen.x), 0.01);
-    vec2 door = vec2(way.x * glass.y - glass.z, up + way.y * glass.y);
-    vec2 on = vec2(way.x * (glass.y + CAR.z) - glass.z, up + way.y * (glass.y + CAR.z));
+bool in_mirror(vec3 seen, vec3 from, vec4 glass, float up, float time) {
+    vec3 start = glass.x < 1.5 ? from : from.zyx;
+    vec3 way = (glass.x < 1.5 ? seen : seen.zyx) - start;
+    float side = sign(way.z);
+    vec2 to = start.xy + vec2(-glass.z, up);
+    vec2 door = to + way.xy * ((glass.y - side * start.z) / max(abs(way.z), 0.01));
+    vec2 on = to + way.xy * ((glass.y + CAR.z - side * start.z) / max(abs(way.z), 0.01));
     float gap = LIFT_DOOR.x * (glass.w < 0.35 ? opening(time) : glass.w > 0.65 ? 1.0 - opening(time) : 1.0);
     return abs(door.x) < gap && door.y < LIFT_DOOR.y && all(lessThan(abs(on - GLASS.xy), GLASS.zw - 0.012));
 }

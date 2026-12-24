@@ -16,8 +16,6 @@ const int CAR_WAITS = 1;
 const int CAR_LEAVES = 2;
 const int CAR_ARRIVES = 3;
 
-// How far down the car's place in the level is under it.
-const float CAR_UP = 136.0;
 
 const vec3 STEEL = vec3(0.285, 0.29, 0.285);
 const vec3 BRONZE = vec3(0.36, 0.235, 0.095);

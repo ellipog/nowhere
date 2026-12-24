@@ -249,14 +249,14 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try mend(ctx, world, at, now)
         try tidy(ctx, world, at, now)
         if not (try ride_on(ctx, world, p, at, now)) {
-            // up where only the lifts' cars are, and theirs is gone
+            // down where only the lifts' cars are, and theirs is gone
             try move_in(ctx, p, inside.slip)
         }
         if trip.pack == LOADED {
             var ears = try Ears.of(ctx, p)
             try see(ctx, p, at, now, mut ears)
             try listen(ctx, p, at, now, mut ears)
-            if at.y < 100.0 {
+            if at.y > 30.0 {
                 try watch(ctx, p, at, cfg.figure_minutes, ears)
             }
             try ears.put(ctx, p)
