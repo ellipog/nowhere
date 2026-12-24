@@ -1,4 +1,4 @@
-{"parent": "minecraft:block/block", "textures": {"all": "backrooms:block/level", "particle": "backrooms:block/level"}, "elements": [
+{"parent": "minecraft:block/block", "textures": {"all": "backrooms:block/level", "particle": "backrooms:block/dust"}, "elements": [
 {"from": [10.153, 5.627, 3.648], "to": [13.887, 7.503, 3.648], "rotation": {"origin": [12.02, 6.565, 3.648], "x": 0.0, "y": -3.67, "z": 0.0}, "faces": {"north": {"uv": [0.0228271, 15.3142787, 0.2843831, 15.458252], "texture": "#all"}}},
 {"from": [6.428, 5.627, 3.409], "to": [10.161, 7.503, 3.409], "rotation": {"origin": [8.294, 6.565, 3.409], "x": 0.0, "y": -3.67, "z": 0.0}, "faces": {"north": {"uv": [0.2830811, 15.3142439, 0.5447998, 15.4582171], "texture": "#all"}}},
 {"from": [2.702, 5.627, 3.17], "to": [6.435, 7.503, 3.17], "rotation": {"origin": [4.569, 6.565, 3.17], "x": 0.0, "y": -3.67, "z": 0.0}, "faces": {"north": {"uv": [0.5434977, 15.3143834, 0.8053792, 15.4584961], "texture": "#all"}}},

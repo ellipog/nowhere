@@ -44,6 +44,10 @@ public final class Film {
         Thread.ofPlatform().name("film").start(() -> write(out));
     }
 
+    public static int asked() {
+        return asked;
+    }
+
     public static void stop() {
         on = false;
         FRAMES.add(END);
@@ -97,6 +101,19 @@ public final class Film {
         long now = System.nanoTime();
         double dt = Math.min(0.05, (now - last) / 1e9);
         last = now;
+        if (Act.on()) {
+            Act.frame(mc, now / 1e9 % 10000.0, dt);
+        } else {
+            look(mc, now, dt);
+        }
+        if (now < next) return;
+        next += 1_000_000_000L / RATE;
+        asked++;
+        Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), (NativeImage image) -> FRAMES.add(image));
+    }
+
+    /** Where it's told to turn, or along its path. */
+    private static void look(Minecraft mc, long now, double dt) {
         if (seconds > 0) {
             double t = Math.min(1.0, (now - from) / 1e9 / seconds);
             double s = t * t * t * (t * (6.0 * t - 15.0) + 10.0);
@@ -128,10 +145,6 @@ public final class Film {
         double t = now / 1e9 % 10000.0;
         mc.player.setYRot((float) (yaw + 0.8 * wobble(t, 1.9, 3.7, 7.3)));
         mc.player.setXRot((float) (pitch + 0.6 * wobble(t + 50.0, 2.3, 4.6, 8.9)));
-        if (now < next) return;
-        next += 1_000_000_000L / RATE;
-        asked++;
-        Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), (NativeImage image) -> FRAMES.add(image));
     }
 
     private static void write(String out) {

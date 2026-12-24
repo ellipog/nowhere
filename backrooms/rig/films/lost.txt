@@ -1,0 +1,170 @@
+# Someone wakes up in the level, gets scared and falls out of it. Drop it in the rig folder's `in/` once the player is in there with the pack on.
+fear 0.3
+crouch off
+attribute @s minecraft:movement_speed base set 0.05
+tp @s 146.5 64 -157.6 58 44
+wait 25
+chunks
+film film/take.mp4
+act
+# just come to, looking at the carpet
+wait 24
+eyes 74 8 0.5
+wait 16
+eyes 88 -34 0.6
+wait 24
+eyes 30 3 0.9
+wait 13
+fear 0.45
+eyes 128 6 0.9
+wait 15
+# where did I come in? only a wall
+eyes 183 4 0.8
+wait 14
+go 146.9 -158.9
+wait 14
+eyes 188 -16 0.6
+wait 14
+eyes 174 26 0.7
+wait 15
+# off, then
+say leaves the room
+eyes 12 5 0.8
+wait 8
+eyes
+glance on
+go 146.6 -155.2 144.9 -152.3 144.3 -151.4
+arrive
+glance off
+wait 4
+eyes 118 2 0.9
+wait 15
+eyes 58 1 1.0
+wait 14
+say into the hall
+eyes
+glance on
+go 141.0 -151.0 137.0 -151.9
+wait 26
+stare 133.8 64.9 -153.8 0.8
+arrive
+wait 20
+eyes
+go 133.0 -150.9 127.0 -150.8 123.4 -150.6
+wait 44
+glance off
+stare 121.4 64.7 -150.5 0.7
+arrive
+wait 12
+# leans in
+go 122.7 -150.6
+stare 121.4 65.0 -150.2 0.6
+wait 16
+say first noise
+playsound nowhere:far ambient @s 143 65 -151 3
+playsound nowhere:far ambient @s 141 65 -152 3
+wait 5
+fear 0.85
+jolt -260 -90
+stare 143.0 65.3 -151.0 1.5
+wait 34
+eyes 40 0 1.4
+wait 9
+stare 143.0 65.2 -151.0 1.4
+wait 14
+say backs off
+go 124.6 -148.0 126.6 -146.2
+arrive
+wait 10
+attribute @s minecraft:movement_speed base set 0.085
+eyes
+go 127.5 -145.0 127.5 -141.0 128.0 -137.0 128.6 -131.5
+wait 17
+stare 127.5 65.4 -145.0 1.3
+wait 9
+eyes
+wait 11
+glance on
+arrive
+attribute @s minecraft:movement_speed base set 0.05
+say the machine
+glance off
+fear 0.55
+go 129.2 -128.4 130.4 -126.9 131.9 -126.3
+wait 24
+stare 132.5 65.2 -123.9 0.8
+arrive
+wait 16
+eyes -4 22 0.7
+wait 10
+stare 132.5 65.4 -123.9 0.7
+wait 8
+say second noise
+playsound nowhere:far ambient @s 128 65 -141 3
+playsound nowhere:far ambient @s 128 65 -139 3
+playsound nowhere:far ambient @s 127 65 -138 3
+wait 4
+fear 0.95
+jolt 320 -80
+stare 127.5 65.4 -142.0 1.6
+wait 12
+# hides beside it
+attribute @s minecraft:movement_speed base set 0.1
+crouch on
+go 134.2 -126.0 134.2 -124.4 133.7 -123.6
+arrive
+# down behind it, looking at the carpet
+eyes 112 34 1.1
+wait 13
+playsound minecraft:block.wood.step player @s 128 64 -139 2 0.8
+wait 9
+playsound minecraft:block.wood.step player @s 128 64 -137 2 0.8
+eyes 128 8 0.8
+wait 9
+playsound minecraft:block.wood.step player @s 128 64 -135 2 0.8
+# a look round the side of it
+go 134.2 -124.5
+eyes 146 1 0.8
+wait 9
+playsound minecraft:block.wood.step player @s 128 64 -133 2 0.8
+wait 24
+eyes 166 1 1.0
+wait 12
+say behind
+playsound nowhere:far ambient @s 135 65 -117 3
+playsound nowhere:far ambient @s 135 65 -116 3
+wait 3
+fear 1.0
+crouch off
+jolt -420 -120
+eyes -6 -2 1.9
+wait 11
+say runs
+eyes
+run 134.4 -126.8 132.6 -129.6 127.6 -129.7 124.6 -129.8
+wait 15
+stare 134 65.2 -124 1.8
+wait 8
+eyes
+arrive
+run 123.6 -130.6
+eyes 182 -4 1.8
+wait 5
+playsound minecraft:block.wood.step player @s 134 64 -124 2 0.7
+wait 4
+playsound minecraft:block.wood.step player @s 132 64 -127 2 0.7
+eyes 262 2 1.7
+wait 4
+playsound minecraft:block.wood.step player @s 130 64 -129 2 0.7
+wait 4
+playsound minecraft:block.wood.step player @s 128 64 -130 2 0.7
+eyes -52 1 1.6
+wait 4
+playsound minecraft:block.wood.step player @s 127 64 -130 2 0.7
+say against the wall
+attribute @s minecraft:movement_speed base set 0.07
+go 123.5 -131.4 123.5 -133
+wait 60
+say out
+cut
+halt

@@ -31,12 +31,15 @@ public final class Rig {
     private static boolean busy;
     private static boolean chunks;
     private static int quiet;
+    /** Whether the script waits for `Act` to get where it's going. */
+    private static boolean arriving;
 
     private Rig() {}
 
     public static void tick(Minecraft mc) {
         mc.options.pauseOnLostFocus = false;
-        if (busy || Film.walking()) return;
+        if (busy || Film.walking() || (arriving && Act.going())) return;
+        arriving = false;
         if (waiting > 0) {
             waiting--;
             return;
@@ -49,7 +52,7 @@ public final class Rig {
         try {
             if (LINES.isEmpty()) next();
             // Several lines a tick, until one has something to wait for
-            while (!LINES.isEmpty() && waiting == 0 && !busy && !chunks && !Film.walking()) run(mc, LINES.poll().strip());
+            while (!LINES.isEmpty() && waiting == 0 && !busy && !chunks && !Film.walking() && !arriving) run(mc, LINES.poll().strip());
         } catch (Exception e) {
             System.out.println("[rig] " + e);
             LINES.clear();
@@ -73,7 +76,10 @@ public final class Rig {
         int space = line.indexOf(' ');
         String word = space < 0 ? line : line.substring(0, space);
         String rest = space < 0 ? "" : line.substring(space + 1);
+        if (Act.run(mc, word, rest)) return;
         switch (word) {
+            case "arrive" -> arriving = true;
+            case "say" -> System.out.println("[rig] frame " + Film.asked() + ": " + rest);
             case "wait" -> waiting = Integer.parseInt(rest);
             case "world" -> {
                 if (mc.player == null) {

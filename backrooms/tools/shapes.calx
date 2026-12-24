@@ -18,7 +18,7 @@ pub fn part(from: (f64, f64, f64), to: (f64, f64, f64), faces: List<String>) -> 
 }
 
 pub fn model(parts: List<String>) -> String {
-    return "\{\"parent\": \"minecraft:block/block\", \"textures\": \{\"all\": \"backrooms:block/level\", \"particle\": \"backrooms:block/level\"\}, \"elements\": [\n{parts.join(",\n")}\n]\}\n"
+    return "\{\"parent\": \"minecraft:block/block\", \"textures\": \{\"all\": \"backrooms:block/level\", \"particle\": \"backrooms:block/dust\"\}, \"elements\": [\n{parts.join(",\n")}\n]\}\n"
 }
 
 pub const SIDES: [str; 6] = ["north", "south", "west", "east", "up", "down"]

@@ -178,7 +178,7 @@ pub fn when_of(state: String) -> String {
 }
 
 /// A model with nothing in it.
-const EMPTY: str = "\{\"textures\": \{\"particle\": \"backrooms:block/level\"\}\}\n"
+const EMPTY: str = "\{\"textures\": \{\"particle\": \"backrooms:block/dust\"\}\}\n"
 
 /// A blockstates file with parts.
 pub fn parted(rows: List<String>) -> String {

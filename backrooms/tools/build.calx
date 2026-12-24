@@ -12,7 +12,7 @@ import art.{Atlas, TALL, WIDE, atlas}
 import bake.{bake}
 import place.{enter}
 import furnish.{Furniture, furnish}
-import level.{D, FLICKER, FLOOR_Y, Level, W, draw, make}
+import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
 import pieces.{ACROSS, DOWN, SIDE}
 import sheet.{LAYERS, WITH_CHAIR, WITH_HOLE, lay}
@@ -92,4 +92,6 @@ fn main() ! Error {
     }
     let im = Image.from_pixels(WIDE, TALL, Kind.Rgba, a.pixels.copy())
     try im.save("{dir}/level.png")
+    // what flies off when someone runs, which the game cuts from the picture a model names for it: nothing
+    try Image.from_pixels(16, 16, Kind.Rgba, filled(1024, 0u8)).save("{dir}/dust.png")
 }

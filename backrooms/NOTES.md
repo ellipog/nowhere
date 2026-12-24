@@ -20,6 +20,7 @@
 - The level is drawn only where neither `OIT` nor `OIT_ALPHA_ONLY` is defined, as it has nothing see-through.
 - `own` is a reserved word in Calx.
 - A model can only reach from -16 to 32. The game drops the whole model if anything in it is further out, so `tools/parts.calx` stops the build. What's on a cupboard is in the upper block's model for that reason.
+- The game cuts the dust of someone running, and of a broken block, out of the picture a model names as its `particle`. That has to be `dust.png`, which is empty. Out of `level.png` it's bits of everything.
 - Chunks that were generated keep the level they were made with. Delete the dimension's folder in a test world after changing it.
 - A mod that draws terrain with its own shaders, such as Sodium, probably won't use the ones in the pack. Not tested.
 - The dimension uses the Nether's dimension type and the void's biome, as Calcite can't make a world with a plugin's own yet.
@@ -27,8 +28,12 @@
 
 ## Tested
 
-The pack before the furniture: NVIDIA on Windows and Linux, with Vulkan and OpenGL. The furniture, its light and its variations have only been in `tools/view.calx`, and the game's own code reads all of the models and block states. Not tested: AMD or Intel graphics, macOS.
+In the game, with the furniture: NVIDIA on Windows. The pack before the furniture was also on Linux, with Vulkan and OpenGL. The game's own code reads all of the models and block states. Not tested: AMD or Intel graphics, macOS.
+
+`tools/bot.calx` in the repo's folder is a player without a window. With it on a test server: slipping by command, by hidden spots and through other people's walls, the ways out, dying with `"stay"` and `"normal"`, turning the pack down, logging out in there, and `items` with full pockets and across a restart.
 
 ## The test client
 
-`rig/` is a Fabric client that runs the scripts dropped in `in/` in its game folder: `shot`, `film`, `path`, `turn`, `tp` and others, all in `Rig.java`. Start it on the test server with `gradlew runClient -Phidden "-Pjoin=127.0.0.1:25996"`. `-Phidden` keeps its window off the screen and leaves the mouse alone. `-Pplayer=<name>`, `-Prig=<folder>` and `-Pfolder=<folder>` run a second one, with its own name, script folder and game folder. `tools/look.sh` takes the views in `tools/views.txt`. On Linux, `rig/display.sh` and `rig/client.sh` run it on a hidden display with sway.
+`rig/` is a Fabric client that runs the scripts dropped in `in/` in its game folder: `shot`, `film`, `path`, `turn`, `tp` and others, all in `Rig.java`. Start it on the test server with `gradlew runClient -Phidden "-Pjoin=127.0.0.1:25996"`. `-Phidden` keeps its window off the screen. On Windows, start it through `rig/desk.calx`, which puts it on a desktop of its own, so it can't get at the mouse. `-Pplayer=<name>`, `-Prig=<folder>` and `-Pfolder=<folder>` run a second one, with its own name, script folder and game folder. `tools/look.sh` takes the views in `tools/views.txt`. On Linux, `rig/display.sh` and `rig/client.sh` run it on a hidden display with sway.
+
+A script can also play someone: `act` starts it, and then `go`, `run`, `eyes`, `stare`, `fear`, `jolt`, `crouch` and `glance` say where they go, what they look at and how much they shake, all in `Act.java`. `films/lost.txt` is one. The sound goes to a file with OpenAL Soft's `wave` driver, set in a file that `ALSOFT_CONF` names. It starts over whenever the pack goes on or off.

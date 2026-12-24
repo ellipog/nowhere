@@ -1,0 +1,66 @@
+// Runs a program on a Windows desktop of its own, with no window anyone sees. From there it can't move the mouse or take
+// the keyboard, so the test client can run while someone uses the computer.
+//
+//   calx run --release desk.calx -- COMMAND ARGUMENTS
+//
+// It waits for the program. Give it something that reads no input and writes to a file, as it has no console.
+
+import std.bytes.{u32_le}
+import std.env.{args}
+
+@link("user32", os: "windows")
+extern "C" {
+    @link_name("CreateDesktopW") fn create_desktop(name: *const u8, device: usize, mode: usize, flags: u32, access: u32, attributes: usize) -> usize
+    @link_name("CreateProcessW") fn create_process(app: usize, line: *u8, a: usize, b: usize, inherit: i32, flags: u32, env: usize, dir: usize, startup: *const u8, info: *u8) -> i32
+    @link_name("WaitForSingleObject") fn wait_for(handle: usize, ms: u32) -> u32
+    @link_name("GetExitCodeProcess") fn exit_code(handle: usize, code: *u8) -> i32
+    @link_name("GetLastError") fn last_error() -> u32
+}
+
+const ALL: u32 = 0x10000000
+const NO_WINDOW: u32 = 0x08000000
+const FOREVER: u32 = 0xFFFFFFFF
+
+fn wide(s: String) -> List<u8> {
+    var out: List<u8> = []
+    for b in s.to_bytes() {
+        out.push(b)
+        out.push(0)
+    }
+    out.extend([0u8; 2])
+    return out
+}
+
+fn main() ! Error {
+    let given = args().map(|a| if a.contains(" ") { "\"{a}\"" } else { a.copy() })
+    if given.is_empty() {
+        fail "say what to run"
+    }
+    unsafe {
+        let name = wide("nowhere")
+        if create_desktop(name.as_ptr(), 0, 0, 0, ALL, 0) == 0 {
+            fail "there's no desktop to be had: error {last_error()}"
+        }
+        // a STARTUPINFOW: its size, and the desktop's name at 16
+        var startup: List<u8> = []
+        startup.extend([0u8; 104])
+        startup[0] = 104
+        let at = u64.wrap(i64.wrap(name.as_ptr().addr()))
+        for i in 0usize..8usize {
+            startup[16 + i] = u8.wrap(at >> u32.wrap(8 * i))
+        }
+        var info: List<u8> = []
+        info.extend([0u8; 24])
+        var line = wide(given.join(" "))
+        if create_process(0, line.as_mut_ptr(), 0, 0, 0, NO_WINDOW, 0, 0, startup.as_ptr(), info.as_mut_ptr()) == 0 {
+            fail "it doesn't start: error {last_error()}"
+        }
+        let process = usize.wrap(i64.wrap(u64(u32_le(info, 0)) | (u64(u32_le(info, 4)) << 32)))
+        _ = wait_for(process, FOREVER)
+        var code: List<u8> = [0, 0, 0, 0]
+        _ = exit_code(process, code.as_mut_ptr())
+        if u32_le(code, 0) != 0 {
+            fail "it ended with {u32_le(code, 0)}"
+        }
+    }
+}
