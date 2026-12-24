@@ -10,6 +10,8 @@
 //
 //   cam       through the camcorder, into shots/cam-NAME.png
 //   time=60   so many seconds after the camcorder went on
+//   dark=1    with the lamps this far out, from 0 to 1
+//   area=2    as if the place were of this kind: 1 dead lamps, 2 water, 3 tiles, 4 a ward
 //   timing    says how long the graphics card takes, with what's behind the walls drawn too
 //   count     says how many faces each kind of block has around there
 
@@ -429,6 +431,8 @@ fn main() ! Error {
     var given: List<String> = []
     var (cam, count_them, timing) = (false, false, false)
     var seconds = 24.0
+    var dark = 0.0
+    var area = String()
     for a in args() {
         if a == "cam" {
             cam = true
@@ -438,6 +442,10 @@ fn main() ! Error {
             count_them = true
         } else if let ("time", s) = a.split_once("=") {
             seconds = f64.parse(s) ?? seconds
+        } else if let ("dark", s) = a.split_once("=") {
+            dark = f64.parse(s) ?? dark
+        } else if let ("area", s) = a.split_once("=") {
+            area = s.copy()
         } else {
             given.push(a.copy())
         }
@@ -492,7 +500,11 @@ fn main() ! Error {
 
     let jar = try game()
     let g = try Gl.open(ACROSS, DOWN)
-    let program = try g.program(try terrain("vsh", jar), try terrain("fsh", jar))
+    var places = try terrain("vsh", jar)
+    if area.len() > 0 {
+        places = places.replace("AREAS[int(pick(nearest, 79u) % 16u)]", area)
+    }
+    let program = try g.program(places, try terrain("fsh", jar))
     let camera = if cam { some(try Camcorder.open(g, jar)) } else { none }
     g.use_again(program)
     let level = (try Image.open("pack/assets/backrooms/textures/block/level.png")).to(Kind.Rgba)
@@ -507,7 +519,10 @@ fn main() ! Error {
         }
     }
     g.picture(program, "Sampler0", 0, ATLAS, ATLAS, atlas)
-    g.picture(program, "Sampler2", 1, 1, 1, [255, 255, 255, 255])
+    // as lightmap.fsh makes it
+    var lit = filled(16 * 16 * 4, 255u8)
+    lit[8 * 16 * 4] = u8.wrap(i32.saturate(dark * 255.0))
+    g.picture(program, "Sampler2", 1, 16, 16, lit)
 
     let by_name = given.len() > 0 and given[0] == "near"
     var sheet_: List<List<u8>> = []

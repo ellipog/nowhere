@@ -1,0 +1,77 @@
+// The lamps, and what's left to see by when they go out. The level uses this, and so do the players and things in it.
+
+float hash(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+// What it's like in the level at the moment.
+struct Now {
+    // How much of the area here is dead lamps, standing water, tiles, and a ward. At most one of them isn't 0.
+    vec4 area;
+    // How far the lamps are out, from 0 to 1. The plugin says so.
+    float dark;
+    // How far on the camcorder's lamp is, and where it points.
+    float lamp;
+    vec3 ahead;
+    // In seconds.
+    float time;
+    // How much of the light of the lamps that work is there, and of those that flicker.
+    vec2 on;
+};
+
+// How far on the bad lamps are, from 0 to 1.
+float flicker(float time) {
+    float slot = floor(time * 11.0);
+    float spell = hash(vec2(floor(time * 0.37), 7.0));
+    float on = hash(vec2(slot, 3.0));
+    float buzz = 0.93 + 0.07 * sin(time * 47.0);
+    if (spell < 0.42) {
+        return buzz;
+    }
+    return on < 0.42 ? 0.05 : on < 0.60 ? 0.45 * buzz : buzz;
+}
+
+// As the lights go out each lamp goes at a moment of its own, and stutters before it does. They come back the same way.
+float still_on(ivec2 lamp, float dark, float time) {
+    float left = (0.14 + 0.60 * hash(vec2(lamp) + 0.5) - dark) / 0.16;
+    if (left <= 0.0 || left >= 1.0) {
+        return clamp(left, 0.0, 1.0);
+    }
+    return hash(vec2(floor(time * 24.0), float(lamp.x * 7 + lamp.y))) < left ? 1.0 : 0.06;
+}
+
+// How bright a lamp is. `kind` is 1 for one that works, 2 for a bad one and 3 for a dead one, and `lamp` is where it is.
+float lamp_on(int kind, ivec2 lamp, Now now) {
+    float on = kind == 1 ? step(now.area.x * 1.04, hash(vec2(lamp) + 9.0)) : kind == 2 ? flicker(now.time) : 0.0;
+    return on * still_on(lamp, now.dark, now.time);
+}
+
+Now now_at(vec4 area, float camera_dark, float dark, vec3 ahead, float time) {
+    Now now;
+    now.area = area;
+    now.dark = dark;
+    now.lamp = max(smoothstep(0.62, 0.92, dark), smoothstep(0.45, 0.85, camera_dark));
+    now.ahead = ahead;
+    now.time = time;
+    // all of the lamps together, a little unsteady while they go
+    float left = 1.0 - smoothstep(0.14, 0.86, dark);
+    left *= mix(1.0, 0.72 + 0.28 * hash(vec2(floor(time * 24.0), 5.0)), smoothstep(0.0, 0.2, dark));
+    now.on = left * vec2(1.0 - 0.99 * area.x, flicker(time));
+    return now;
+}
+
+// The camcorder's own lamp, on a surface that faces `n`. `eye` is where that is from the camera.
+vec3 camera_lamp(vec3 eye, vec3 n, Now now) {
+    if (now.lamp <= 0.0) {
+        return vec3(0.0);
+    }
+    float far = dot(eye, eye);
+    vec3 way = eye / sqrt(max(far, 1e-4));
+    float c = dot(way, now.ahead);
+    // a small lamp with a small mirror behind it: bright in the middle, a ring, and a little all around
+    float beam = 0.70 * smoothstep(0.900, 0.995, c) + 0.30 * smoothstep(0.780, 0.905, c) + 0.035 * smoothstep(0.2, 0.9, c);
+    beam *= 1.0 + 0.10 * sin(sqrt(max(1.0 - c, 0.0)) * 60.0);
+    return now.lamp * vec3(1.0, 0.84, 0.56) * 11.0 * beam * (0.12 + 0.88 * max(-dot(n, way), 0.0)) / (1.4 + far);
+}

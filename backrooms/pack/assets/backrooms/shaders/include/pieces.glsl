@@ -40,6 +40,36 @@ bool hole_at(ivec2 cell) {
     return pick(cell, 59u) % 2u == 0u;
 }
 
+// Areas that are different from the rest are about this many blocks apart.
+const int AREA = 176;
+// What's in them, by one of 16 numbers: 0 for nothing else, 1 for dead lamps, 2 for standing water, 3 for tiles, 4 for a ward.
+const int AREAS[16] = int[16](0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 4, 4);
+
+// How much of each it is at a place, `inside` blocks past the corner of a block. They fade out towards each other.
+vec4 area_at(ivec2 cell, vec2 inside) {
+    ivec2 square = (cell + AREA * 200000) / AREA - 200000;
+    float first = 1e9;
+    float second = 1e9;
+    ivec2 nearest = square;
+    for (int k = -1; k <= 1; k++) {
+        for (int i = -1; i <= 1; i++) {
+            ivec2 s = square + ivec2(i, k);
+            ivec2 middle = s * AREA + AREA / 4 + ivec2(pick(s, 71u) % uint(AREA / 2), pick(s, 73u) % uint(AREA / 2));
+            float far = length(vec2(middle - cell) - inside);
+            if (far < first) {
+                second = first;
+                first = far;
+                nearest = s;
+            } else {
+                second = min(second, far);
+            }
+        }
+    }
+    int what = AREAS[int(pick(nearest, 79u) % 16u)];
+    float much = smoothstep(8.0, 34.0, second - first);
+    return vec4(what == 1 ? much : 0.0, what == 2 ? much : 0.0, what == 3 ? much : 0.0, what == 4 ? much : 0.0);
+}
+
 const int FURNISHED[8] = int[8](0, 0, 0, 1, 1, 2, 2, 3);
 
 // Which set of furniture is in the piece a block is in, or 0 for none.

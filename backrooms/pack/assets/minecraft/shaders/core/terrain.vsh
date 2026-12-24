@@ -11,6 +11,7 @@
 #include <minecraft:terrainglobals.glsl>
 #include <minecraft:fog.glsl>
 #include <minecraft:sample_lightmap.glsl>
+#include <backrooms:pieces.glsl>
 
 #ifdef MULTIDRAW_TERRAIN
 layout(location = 0) in ivec3 ChunkPosition;
@@ -33,6 +34,9 @@ layout(location = 4) out vec3 level_place;
 layout(location = 5) out vec3 camera_place;
 layout(location = 6) flat out ivec2 level_base;
 layout(location = 7) out float level_lit;
+layout(location = 8) out vec4 level_area;
+layout(location = 9) flat out vec2 level_dark;
+layout(location = 10) flat out int level_set;
 
 // Stains and such repeat after this many blocks, a whole number of pieces and of sections. The carpet is at GROUND.
 const int REPEAT = 240;
@@ -83,4 +87,13 @@ void main() {
     level_place = place + vec3(ChunkPosition - ivec3(level_base.x, GROUND, level_base.y));
     camera_place = eye;
     level_lit = hidden_light(uv * vec2(TextureSize));
+
+    ivec3 block = ChunkPosition + ivec3(byte_of(face.x, 0), byte_of(face.x, 1), byte_of(face.x, 2)) / 15;
+    level_area = area_at(block.xz, place.xz + vec2(ChunkPosition.xz - block.xz));
+    level_set = set_at(block.xz);
+    level_dark = vec2(area_at(CameraBlockPos.xz, -CameraOffset.xz).x, 0.0);
+#ifndef OIT_ALPHA_ONLY
+    // how far the lamps are out, which lightmap.fsh left there
+    level_dark.y = texelFetch(Sampler2, ivec2(0, 8), 0).r;
+#endif
 }
