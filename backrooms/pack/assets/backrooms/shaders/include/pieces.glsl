@@ -42,11 +42,13 @@ bool hole_at(ivec2 cell) {
 
 // Areas that are different from the rest are about this many blocks apart.
 const int AREA = 176;
-// What's in them, by one of 16 numbers: 0 for nothing else, 1 for dead lamps, 2 for standing water, 3 for tiles, 4 for a ward.
-const int AREAS[16] = int[16](0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 4, 4);
+// What's in them, by one of 16 numbers: 0 for nothing else, 1 for dead lamps, 2 for standing water, 3 for tiles, 4 for a ward, 5 for
+// a hotel and 6 for a cellar.
+const int AREAS[16] = int[16](0, 0, 0, 0, 5, 5, 6, 1, 1, 6, 2, 2, 3, 3, 4, 4);
 
-// How much of each it is at a place, `inside` blocks past the corner of a block. They fade out towards each other.
-vec4 area_at(ivec2 cell, vec2 inside) {
+// Which of those it is at a place, `inside` blocks past the corner of a block, and how much of it. They fade out towards each
+// other, so where the first changes the second is 0.
+vec2 area_at(ivec2 cell, vec2 inside) {
     ivec2 square = (cell + AREA * 200000) / AREA - 200000;
     float first = 1e9;
     float second = 1e9;
@@ -66,8 +68,7 @@ vec4 area_at(ivec2 cell, vec2 inside) {
         }
     }
     int what = AREAS[int(pick(nearest, 79u) % 16u)];
-    float much = smoothstep(8.0, 34.0, second - first);
-    return vec4(what == 1 ? much : 0.0, what == 2 ? much : 0.0, what == 3 ? much : 0.0, what == 4 ? much : 0.0);
+    return vec2(float(what), what == 0 ? 0.0 : smoothstep(8.0, 34.0, second - first));
 }
 
 // What kind of area a block is in, by the same numbers. Whole numbers only, as the plugin has to come to the same.
@@ -91,7 +92,7 @@ int kind_at(ivec2 cell) {
 
 const int FURNISHED[8] = int[8](0, 0, 0, 1, 1, 2, 2, 3);
 
-// Which set of furniture is in the piece a block is in, or 0 for none. A ward has its own, and so have the tiles.
+// Which set of furniture is in the piece a block is in, or 0 for none. Most kinds of area have their own.
 int set_at(ivec2 cell) {
     ivec2 piece = (cell + SIDE * 2000000) / SIDE - 2000000;
     int set = FURNISHED[int(pick(piece, 61u) % 8u)];
@@ -99,18 +100,21 @@ int set_at(ivec2 cell) {
         return 0;
     }
     int area = kind_at(piece * SIDE + SIDE / 2);
-    return area == 3 ? (set < 3 ? 6 : 0) : area == 4 && set < 3 ? set + 3 : set;
+    if (set == 3) {
+        return area == 3 || area == 5 ? 0 : set;
+    }
+    return area == 3 ? 6 : area == 4 ? set + 3 : area == 5 ? 7 : area == 6 ? 8 : set;
 }
 
-// The sets of the piece a block is in and of any others that are up to 3 blocks from it. Each has the three bits that its
-// place out of three across and three down says, so what's in any of them finds its own.
+// The sets of the piece a block is in and of any others that are up to 3 blocks from it. Those are two each way at most, so each
+// has the four bits that its being odd or even across and down says, and what's in any of them finds its own.
 int sets_around(ivec2 cell) {
     ivec2 first = (cell - 3 + SIDE * 2000000) / SIDE;
     ivec2 last = (cell + 3 + SIDE * 2000000) / SIDE;
     int all = 0;
     for (int z = first.y; z <= last.y; z++) {
         for (int x = first.x; x <= last.x; x++) {
-            all |= set_at((ivec2(x, z) - 2000000) * SIDE) << (x % 3 + z % 3 * 3) * 3;
+            all |= set_at((ivec2(x, z) - 2000000) * SIDE) << ((x & 1) + (z & 1) * 2) * 4;
         }
     }
     return all;
@@ -118,5 +122,5 @@ int sets_around(ivec2 cell) {
 
 int set_of(int sets, ivec2 cell) {
     ivec2 piece = (cell + SIDE * 2000000) / SIDE;
-    return sets >> (piece.x % 3 + piece.y % 3 * 3) * 3 & 7;
+    return sets >> ((piece.x & 1) + (piece.y & 1) * 2) * 4 & 15;
 }

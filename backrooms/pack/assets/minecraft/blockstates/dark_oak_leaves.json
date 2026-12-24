@@ -1,5 +1,4 @@
 {"multipart": [
-{"when": {"persistent": "true"}, "apply": {"model": "minecraft:block/dark_oak_leaves"}},
 {"when": {"persistent": "false", "distance": "1"}, "apply": {"model": "backrooms:block/vending", "y": 90}},
 {"when": {"persistent": "false", "distance": "1"}, "apply": [{"model": "backrooms:block/vending_1_0", "y": 90}, {"model": "backrooms:block/vending_1_1", "y": 90}, {"model": "backrooms:block/vending_1_2", "y": 90}]},
 {"when": {"persistent": "false", "distance": "2"}, "apply": {"model": "backrooms:block/vending_top", "y": 180}},
@@ -9,5 +8,12 @@
 {"when": {"persistent": "false", "distance": "6"}, "apply": {"model": "backrooms:block/bedside", "y": 180}},
 {"when": {"persistent": "false", "distance": "6"}, "apply": [{"model": "backrooms:block/bedside_1_0", "y": 180}, {"model": "backrooms:block/bedside_1_1", "y": 180}, {"model": "backrooms:block/bedside_1_2", "y": 180}, {"model": "backrooms:block/bedside_1_3", "y": 180}, {"model": "backrooms:block/bedside_1_4", "y": 180}, {"model": "backrooms:block/bedside_1_5", "y": 180}]},
 {"when": {"persistent": "false", "distance": "7"}, "apply": {"model": "backrooms:block/bedside", "y": 270}},
-{"when": {"persistent": "false", "distance": "7"}, "apply": [{"model": "backrooms:block/bedside_1_0", "y": 270}, {"model": "backrooms:block/bedside_1_1", "y": 270}, {"model": "backrooms:block/bedside_1_2", "y": 270}, {"model": "backrooms:block/bedside_1_3", "y": 270}, {"model": "backrooms:block/bedside_1_4", "y": 270}, {"model": "backrooms:block/bedside_1_5", "y": 270}]}
+{"when": {"persistent": "false", "distance": "7"}, "apply": [{"model": "backrooms:block/bedside_1_0", "y": 270}, {"model": "backrooms:block/bedside_1_1", "y": 270}, {"model": "backrooms:block/bedside_1_2", "y": 270}, {"model": "backrooms:block/bedside_1_3", "y": 270}, {"model": "backrooms:block/bedside_1_4", "y": 270}, {"model": "backrooms:block/bedside_1_5", "y": 270}]},
+{"when": {"persistent": "true", "distance": "1"}, "apply": {"model": "backrooms:block/boiler", "y": 90}},
+{"when": {"persistent": "true", "distance": "2"}, "apply": {"model": "backrooms:block/boiler_top", "y": 180}},
+{"when": {"persistent": "true", "distance": "3"}, "apply": {"model": "backrooms:block/boiler_top", "y": 270}},
+{"when": {"persistent": "true", "distance": "4"}, "apply": {"model": "backrooms:block/boiler_top"}},
+{"when": {"persistent": "true", "distance": "5"}, "apply": {"model": "backrooms:block/boiler_top", "y": 90}},
+{"when": {"persistent": "true", "distance": "6"}, "apply": {"model": "minecraft:block/dark_oak_leaves"}},
+{"when": {"persistent": "true", "distance": "7"}, "apply": {"model": "minecraft:block/dark_oak_leaves"}}
 ]}

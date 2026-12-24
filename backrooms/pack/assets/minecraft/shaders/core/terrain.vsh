@@ -34,7 +34,7 @@ layout(location = 4) out vec3 level_place;
 layout(location = 5) out vec3 camera_place;
 layout(location = 6) flat out ivec2 level_base;
 layout(location = 7) out float level_lit;
-layout(location = 8) out vec4 level_area;
+layout(location = 8) out vec2 level_area;
 // How far the lamps are out, and how much of where the camera is has dead ones
 layout(location = 9) flat out vec2 level_dark;
 layout(location = 10) flat out int level_sets;

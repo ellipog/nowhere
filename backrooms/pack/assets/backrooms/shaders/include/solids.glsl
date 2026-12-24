@@ -1,12 +1,19 @@
 // The furniture as boxes, and the shade it makes. tools/solids.calx works out the boxes, up to 15 for what stands in a block.
 
-// What stands in each block, with each set of furniture beside the other, the boxes, and the lamps that light each block.
-const ivec2 THINGS_AT = ivec2(0, 3584);
-const ivec2 BOXES_AT = ivec2(2560, 3112);
-const int BOXES_WIDE = 512;
+// The boxes, and the lamps that light each block.
+const ivec2 BOXES_AT = ivec2(0, 3800);
 const ivec2 LAMPS_AT = ivec2(2864, 1776);
-// Which of the blocks around each have anything near enough, with each set below the other.
-const ivec2 AROUND_AT = ivec2(2856, 0);
+
+// What stands in each block with a set of furniture, and which of the blocks around each have anything near enough. The last sets
+// are somewhere else, where there was room.
+ivec2 things_at(int set) {
+    return set < 7 ? ivec2(set * 96, 3584) : ivec2(2560 + (set - 7) * 96, 3112);
+}
+
+ivec2 around_at(int set) {
+    return set < 8 ? ivec2(2856, set * 216) : ivec2(2752, 3112);
+}
+
 // How far shade goes, in blocks, from what's tall.
 const float REACH = 1.6;
 // How bright a lamp is, next to the light in the texture, and how big: half its width and half its length.
@@ -21,7 +28,7 @@ ivec3 whole_texel(sampler2D atlas, ivec2 at) {
 // in steps of 0.6 blocks after the first.
 ivec3 thing_at(sampler2D atlas, ivec2 corner, ivec2 cell, int set, ivec2 world) {
     ivec2 c = (cell + SHEET * 4) % SHEET;
-    ivec3 t = whole_texel(atlas, corner + THINGS_AT + ivec2(c.x + set * SHEET.x, c.y));
+    ivec3 t = whole_texel(atlas, corner + things_at(set) + c);
     int count = t.b & 15;
     int when = t.b >> 4 & 3;
     if (when == 1 && !chair_at(world) || when == 2 && !hole_at(world)) {
@@ -30,16 +37,21 @@ ivec3 thing_at(sampler2D atlas, ivec2 corner, ivec2 cell, int set, ivec2 world) 
     return ivec3(t.r + t.g * 256, count, t.b >> 6);
 }
 
+// Where a number of the boxes is. There are 1024 in a row, and each box has three.
+ivec2 number_at(int n) {
+    return BOXES_AT + ivec2(n & 1023, n >> 10);
+}
+
 // A box, from the corner of its block.
 void box_of(sampler2D atlas, ivec2 corner, int n, out vec3 low, out vec3 high) {
-    const vec3 PART = vec3(1.0 / 127.5, 1.0 / 85.0, 1.0 / 127.5);
+    const vec3 PART = vec3(255.0 / 127.5, 255.0 / 85.0, 255.0 / 127.5);
     const vec3 LESS = vec3(0.5, 0.0, 0.5);
-    low = vec3(whole_texel(atlas, corner + BOXES_AT + ivec2(n * 3 % BOXES_WIDE, n * 3 / BOXES_WIDE))) * PART - LESS;
-    high = vec3(whole_texel(atlas, corner + BOXES_AT + ivec2((n * 3 + 1) % BOXES_WIDE, (n * 3 + 1) / BOXES_WIDE))) * PART - LESS;
+    low = texelFetch(atlas, corner + number_at(n * 3), 0).rgb * PART - LESS;
+    high = texelFetch(atlas, corner + number_at(n * 3 + 1), 0).rgb * PART - LESS;
 }
 
 vec3 color_of(sampler2D atlas, ivec2 corner, int n) {
-    return to_linear(vec3(whole_texel(atlas, corner + BOXES_AT + ivec2((n * 3 + 2) % BOXES_WIDE, (n * 3 + 2) / BOXES_WIDE))) / 255.0);
+    return to_linear(texelFetch(atlas, corner + number_at(n * 3 + 2), 0).rgb);
 }
 
 // How much of four lamps a box hides, from 0 to 1. The box is as seen from the place that's lit, and so are the lamps: how far
@@ -107,7 +119,7 @@ vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cel
     ivec2 to = to_sheet(base + cell) + base;
     int set = set_of(sets, base + cell);
     ivec2 on_sheet = (cell + to + SHEET * 4) % SHEET;
-    ivec3 bits = whole_texel(atlas, corner + AROUND_AT + ivec2(on_sheet.x, on_sheet.y + set * SHEET.y));
+    ivec3 bits = whole_texel(atlas, corner + around_at(set) + on_sheet);
     int around = bits.r | bits.g << 8 | bits.b << 16;
     ivec3 here = thing_at(atlas, corner, cell + to, set, base + cell);
     if (around == 0 && here.y == 0) {
@@ -134,29 +146,35 @@ vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cel
     // a column or a row of blocks two away is too far for most of this one
     vec2 inside = p.xz - vec2(cell);
     around &= (inside.x > REACH - 1.0 ? ~0x84421 : ~0) & (inside.x < 2.0 - REACH ? ~0x842210 : ~0) & (inside.y > REACH - 1.0 ? ~0x1F : ~0) & (inside.y < 2.0 - REACH ? ~0xF80000 : ~0);
-    around |= 1 << 24;
-    while (around != 0) {
-        // the number of the lowest bit, from how a float has it
-        int k = (floatBitsToInt(float(around & -around)) >> 23) - 127;
-        around &= around - 1;
-        ivec3 thing = here;
-        ivec2 there = cell;
-        if (k < 24) {
+    // One box at a time, with the next thing found when the last one's boxes are done: a graphics card works on many places
+    // together, and loops in loops leave most of them waiting
+    ivec3 thing = here;
+    ivec2 there = cell;
+    for (;;) {
+        if (thing.y == 0) {
+            if (around == 0) {
+                break;
+            }
+            // the number of the lowest bit, from how a float has it
+            int k = (floatBitsToInt(float(around & -around)) >> 23) - 127;
+            around &= around - 1;
             k += k < 12 ? 0 : 1;
-            there += ivec2(k % 5, k / 5) - 2;
+            there = cell + ivec2(k % 5, k / 5) - 2;
             if ((base + there + SIDE * 2000000) / SIDE == piece) {
                 thing = thing_at(atlas, corner, there + to, set, base + there);
             } else {
                 thing = thing_at(atlas, corner, base + there + to_sheet(base + there), set_of(sets, base + there), base + there);
             }
+            if (n.y > 0.5 && p.y > 0.62 + 0.6 * float(thing.z) && thing.z < 3) {
+                thing.y = 0;
+            }
         }
-        if (n.y > 0.5 && p.y > 0.62 + 0.6 * float(thing.z) && thing.z < 3) {
-            continue;
-        }
-        for (int b = 0; b < thing.y; b++) {
+        if (thing.y > 0) {
             vec3 low;
             vec3 high;
-            box_of(atlas, corner, thing.x + b, low, high);
+            box_of(atlas, corner, thing.x, low, high);
+            thing.x++;
+            thing.y--;
             vec3 from = vec3(float(there.x) - p.x, -p.y, float(there.y) - p.z);
             low += from;
             high += from;

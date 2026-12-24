@@ -1,0 +1,46 @@
+// Draws some of the furniture's pictures next to each other, three times as big, without building anything.
+//
+//   calx run --release swatches.calx -- rust drum marble
+
+import std.env.{args}
+import std.image.{Image, Kind}
+
+import patches.{Patch, ROUND, develop, patches}
+import place.{enter}
+
+fn main() ! Error {
+    let names = args()
+    _ = try enter()
+    var those: List<Patch> = []
+    var (wide, high) = (0, 0)
+    for p in patches() {
+        if names.contains(String(p.name)) {
+            wide += p.w + 8
+            high = high.max(p.h + 8)
+            those.push(p)
+        }
+    }
+    let (w, h) = (usize.wrap(wide * 3), usize.wrap(high * 3))
+    var px: List<u8> = []
+    for _ in 0..w * h {
+        for v in [128u8, 128, 128, 255] {
+            px.push(v)
+        }
+    }
+    var left = 0
+    for p in those {
+        for (i, c) in (try develop(p)).enumerate() {
+            let at = i32.wrap(u32.wrap(i))
+            let (x, y) = (left + at % (p.w + 2 * ROUND), at / (p.w + 2 * ROUND))
+            for k in 0..9 {
+                let to = usize.wrap((y * 3 + k / 3) * i32.wrap(u32.wrap(w)) + x * 3 + k % 3) * 4
+                for n in 0usize..3 {
+                    px[to + n] = u8.wrap(i32.saturate(c[n] * 255.0 + 0.5).max(0).min(255))
+                }
+            }
+        }
+        left += p.w + 8
+    }
+    let im = Image.from_pixels(w, h, Kind.Rgba, px)
+    try im.save("shots/swatches.png")
+}

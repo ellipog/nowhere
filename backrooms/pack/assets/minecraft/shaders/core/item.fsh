@@ -16,7 +16,7 @@ layout(location = 2) in vec2 uv;
 layout(location = 3) in vec2 glint_uv;
 layout(location = 4) in vec3 eye;
 layout(location = 5) in vec3 normal;
-layout(location = 6) in vec4 area;
+layout(location = 6) in vec2 area;
 layout(location = 7) flat in vec4 lit;
 layout(location = 8) in float plain;
 

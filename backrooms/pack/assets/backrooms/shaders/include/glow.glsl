@@ -45,13 +45,14 @@ float gets_there(sampler2D atlas, ivec2 corner, vec3 p, vec3 g, vec2 wide, ivec2
 struct Shine {
     float much;
     vec3 g;
+    int kind;
     int bits;
     ivec2 cell;
 };
 
 // `bits` says what it is and where, from the block `there`. The surface at `p` faces `n`.
-Shine shine_of(int bits, ivec2 there, vec3 p, vec3 n) {
-    int kind = glow_kind(bits);
+Shine shine_of(int bits, int set, ivec2 there, vec3 p, vec3 n) {
+    int kind = glow_kind(bits, set);
     vec2 ahead = AHEAD[bits >> 8 & 3];
     ivec2 cell = there + ivec2(bits >> 4 & 15, bits & 15) - 8;
     vec4 shape = GLOW_SHAPE[kind];
@@ -59,9 +60,10 @@ Shine shine_of(int bits, ivec2 there, vec3 p, vec3 n) {
     float far = dot(g, g);
     float reach = GLOW_REACH[kind];
     vec3 way = g / sqrt(max(far, 1e-4));
-    float leaves = max(-dot(way.xz, ahead), 0.0);
+    // what has a shade or stands free throws it all around, and a chandelier most of it down
+    float leaves = kind == CHANDELIER ? 0.55 + 0.45 * way.y : kind >= SCONCE && kind != OVEN ? 1.0 : max(-dot(way.xz, ahead), 0.0);
     float much = leaves * (0.12 + 0.88 * max(dot(n, way), 0.0)) * smoothstep(-0.12, 0.0, dot(n, way)) / (far + 0.20) * smoothstep(reach * reach, reach * reach * 0.3, far);
-    return Shine(kind == 0 ? 0.0 : much * GLOW_POWER[kind], g, bits, cell);
+    return Shine(kind == 0 ? 0.0 : much * GLOW_POWER[kind], g, kind, bits, cell);
 }
 
 // All that shines on a place by itself: the light of what gives the most, and that of the next. `p` is from `base` and in the
@@ -77,7 +79,7 @@ Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell,
     // the light of the next piece goes a little way into this one
     ivec2 edge = ivec2(in_piece.x < 3 ? -in_piece.x - 1 : in_piece.x > SIDE - 4 ? SIDE - in_piece.x : 0, in_piece.y < 3 ? -in_piece.y - 1 : in_piece.y > SIDE - 4 ? SIDE - in_piece.y : 0);
     // the two that give the most
-    Shine first = Shine(0.0, vec3(0.0), 0, ivec2(0));
+    Shine first = Shine(0.0, vec3(0.0), 0, 0, ivec2(0));
     Shine second = first;
     for (int k = 0; k < 3; k++) {
         ivec2 off = k == 0 ? ivec2(0) : k == 1 ? ivec2(edge.x, 0) : ivec2(0, edge.y);
@@ -87,12 +89,11 @@ Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell,
             continue;
         }
         ivec2 on_sheet = (there + to_sheet(base + there) + base + SHEET * 4) % SHEET;
-        ivec2 at = corner + GLOWS_AT + ivec2(on_sheet.x, on_sheet.y + (set - 1) * SHEET.y);
-        ivec3 t = whole_texel(atlas, at);
+        ivec3 t = whole_texel(atlas, corner + glows_at(set) + on_sheet);
         if (t == ivec3(0)) {
             continue;
         }
-        ivec3 u = whole_texel(atlas, corner + MORE_GLOWS_AT + ivec2(on_sheet.x + (set - 1) * SHEET.x, on_sheet.y));
+        ivec3 u = whole_texel(atlas, corner + more_glows_at(set) + on_sheet);
         ivec4 four = ivec4(t.r << 4 | t.g >> 4, (t.g & 15) << 8 | t.b, u.r << 4 | u.g >> 4, (u.g & 15) << 8 | u.b);
         float fade = 1.0;
         if (k > 0) {
@@ -100,7 +101,7 @@ Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell,
             fade = smoothstep(3.0, 1.0, over);
         }
         for (int j = 0; j < 4 && four[j] != 0; j++) {
-            Shine s = shine_of(four[j], there, p, n);
+            Shine s = shine_of(four[j], set, there, p, n);
             s.much *= fade;
             if (s.much > first.much) {
                 second = first;
@@ -115,12 +116,14 @@ Beam glow(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cell,
         if (s.much < 0.004 + 0.012 * lit) {
             break;
         }
-        int kind = glow_kind(s.bits);
-        vec3 light = kind == MONITOR ? screen_light(s.cell, now) : kind == SIGN ? vec3(1.0, 0.33, 0.25) : vec3(0.95, 1.0, 1.05) * still_on(lamp_of(s.cell), now.dark, now.time);
+        int kind = s.kind;
+        vec3 light = kind >= SCONCE ? lamp_light(kind, s.cell, now) : kind == MONITOR ? screen_light(s.cell, now) : kind == SIGN ? vec3(1.0, 0.33, 0.25) : vec3(0.95, 1.0, 1.05) * still_on(lamp_of(s.cell), now.dark, now.time);
         vec4 shape = GLOW_SHAPE[kind];
-        vec2 wide = vec2(shape.z * max(abs(dot(normalize(s.g.xz + 1e-4), AHEAD[s.bits >> 8 & 3])), 0.15), shape.w);
+        vec2 wide = vec2(shape.z * (kind == CHANDELIER || kind == TABLE_LAMP ? 1.0 : max(abs(dot(normalize(s.g.xz + 1e-4), AHEAD[s.bits >> 8 & 3])), 0.15)), shape.w);
         // it comes in gradually from where it's too little to see
-        light *= (s.much - 0.004 - 0.012 * lit) * gets_there(atlas, corner, p, s.g, wide, base, s.cell);
+        // what hangs right by a wall also shines along it
+        float off = kind == SCONCE || kind == CAGE_LAMP ? 0.14 : 0.0;
+        light *= (s.much - 0.004 - 0.012 * lit) * gets_there(atlas, corner, p + n * off, s.g - n * off, off > 0.0 ? min(wide, 0.10) : wide, base, s.cell);
         if (k == 0) {
             most = Beam(light, s.g, wide, s.cell, kind == MONITOR ? 0.95 : 0.0);
         } else {

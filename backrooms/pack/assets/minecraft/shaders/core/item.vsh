@@ -30,7 +30,7 @@ layout(location = 2) out vec2 uv;
 layout(location = 3) out vec2 glint_uv;
 layout(location = 4) out vec3 eye;
 layout(location = 5) out vec3 normal;
-layout(location = 6) out vec4 area;
+layout(location = 6) out vec2 area;
 layout(location = 7) flat out vec4 lit;
 layout(location = 8) out float plain;
 

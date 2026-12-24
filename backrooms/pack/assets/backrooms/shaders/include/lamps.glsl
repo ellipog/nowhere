@@ -23,8 +23,15 @@ vec3 expose(vec3 c) {
 
 // What it's like in the level at the moment.
 struct Now {
-    // How much of the area here is dead lamps, standing water, tiles, and a ward. At most one of them isn't 0.
+    // How much of the area here is dead lamps, standing water, tiles, and a ward, and then a hotel and a cellar. At most one of
+    // them isn't 0.
     vec4 area;
+    float hotel;
+    float cellar;
+    // How much of it has no paper and no carpet.
+    float other;
+    // The colour of its lamps, next to the usual ones.
+    vec3 tint;
     // How far the lamps are out, from 0 to 1. The plugin says so.
     float dark;
     // How far on the camcorder's lamp is, and where it points.
@@ -63,10 +70,16 @@ float lamp_on(int kind, ivec2 lamp, Now now) {
     return on * still_on(lamp, now.dark, now.time);
 }
 
-// `dark` is how far the lamps are out, and how much of the area the camera is in has dead ones.
-Now now_at(vec4 area, vec2 dark, vec3 ahead, float time) {
+// `area` is what kind it is and how much of it, `dark` how far the lamps are out, and how much of the area the camera is in has
+// dead ones.
+Now now_at(vec2 area, vec2 dark, vec3 ahead, float time) {
     Now now;
-    now.area = area;
+    int kind = int(area.x + 0.5);
+    now.area = area.y * vec4(equal(ivec4(kind), ivec4(1, 2, 3, 4)));
+    now.hotel = kind == 5 ? area.y : 0.0;
+    now.cellar = kind == 6 ? area.y : 0.0;
+    now.other = kind > 2 ? area.y : 0.0;
+    now.tint = mix(vec3(1.0), kind == 5 ? vec3(0.86, 0.68, 0.46) : vec3(0.70, 0.78, 0.80), now.hotel + now.cellar);
     now.dark = dark.x;
     now.lamp = max(smoothstep(0.62, 0.92, dark.x), smoothstep(0.45, 0.85, dark.y));
     now.ahead = ahead;
@@ -74,7 +87,7 @@ Now now_at(vec4 area, vec2 dark, vec3 ahead, float time) {
     // all of the lamps together, a little unsteady while they go
     float left = 1.0 - smoothstep(0.14, 0.86, dark.x);
     left *= mix(1.0, 0.72 + 0.28 * hash(vec2(floor(time * 24.0), 5.0)), smoothstep(0.0, 0.2, dark.x));
-    now.on = left * vec2(1.0 - 0.99 * area.x, flicker(time));
+    now.on = left * vec2(1.0 - 0.99 * now.area.x, flicker(time));
     return now;
 }
 
@@ -98,6 +111,6 @@ vec3 camera_lamp(vec3 eye, vec3 n, Now now) {
 // The air is stale, and hides a little of what's `far` away. `lit` is how much light there is.
 vec3 through_air(vec3 c, float far, float lit, Now now) {
     float haze = 1.0 - exp(-max(far - 2.0, 0.0) * 0.011);
-    vec3 air = mix(vec3(0.42, 0.36, 0.17), vec3(0.36, 0.38, 0.32), max(now.area.z, now.area.w)) * 0.75;
+    vec3 air = mix(vec3(0.42, 0.36, 0.17), now.hotel > 0.0 ? vec3(0.30, 0.17, 0.09) : now.cellar > 0.0 ? vec3(0.27, 0.30, 0.30) : vec3(0.36, 0.38, 0.32), now.other) * 0.75;
     return mix(c, air, haze * clamp(lit * 1.4, 0.05 * now.on.x, 1.0));
 }

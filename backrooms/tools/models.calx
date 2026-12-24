@@ -283,15 +283,16 @@ pub fn models() ! Error {
         let where = "attached={attached},north={n},east={e},south={s},west={w}"
         let looks = wire(attached, n, e, s, w)
         strings.push("\{\"when\": {when_of("disarmed=false,{where}")}, \"apply\": {looks}\}")
-        strings.push("\{\"when\": {when_of("disarmed=true,powered=false,{where}")}, \"apply\": {looks}\}")
-        let mine = ours.find(|o| o.0 == attached and o.1 == usize.wrap(i % 16))
-        let when = when_of("disarmed=true,powered=true,{where}")
-        if attached and i % 16 < 2 {
-            strings.push("\{\"when\": {when}, \"apply\": \{\"model\": \"backrooms:block/{if n { "wall_foot" } else { "wall" }}\"\}\}")
-        } else if let (_, _, name, turn) = mine {
-            strings.extend(rows_of(name, when, turn))
-        } else {
-            strings.push("\{\"when\": {when}, \"apply\": {looks}\}")
+        for (powered, first) in [("true", 0), ("false", 16)] {
+            let mine = ours.find(|o| o.0 == attached and o.1 == usize.wrap(first + i % 16))
+            let when = when_of("disarmed=true,powered={powered},{where}")
+            if attached and first + i % 16 < 2 {
+                strings.push("\{\"when\": {when}, \"apply\": \{\"model\": \"backrooms:block/{if n { "wall_foot" } else { "wall" }}\"\}\}")
+            } else if let (_, _, name, turn) = mine {
+                strings.extend(rows_of(name, when, turn))
+            } else {
+                strings.push("\{\"when\": {when}, \"apply\": {looks}\}")
+            }
         }
     }
     try write_text("{states}/tripwire.json", parted(strings))

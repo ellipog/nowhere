@@ -34,7 +34,7 @@ layout(location = 2) out vec2 uv;
 layout(location = 3) out vec2 glint_uv;
 layout(location = 4) out vec3 eye;
 layout(location = 5) out vec3 normal;
-layout(location = 6) out vec4 area;
+layout(location = 6) out vec2 area;
 // How far the lamps are out, how many are dead by the camera, how lit it is, and whether it's on the screen and not in there
 layout(location = 7) flat out vec4 lit;
 // What the game's own lights add up to, on the front and on the back

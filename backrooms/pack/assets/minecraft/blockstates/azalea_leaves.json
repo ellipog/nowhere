@@ -1,5 +1,4 @@
 {"multipart": [
-{"when": {"persistent": "true"}, "apply": {"model": "minecraft:block/azalea_leaves"}},
 {"when": {"persistent": "false", "distance": "1"}, "apply": {"model": "backrooms:block/cooler", "y": 180}},
 {"when": {"persistent": "false", "distance": "1"}, "apply": [{"model": "backrooms:block/cooler_1_0", "y": 180}, {"model": "backrooms:block/cooler_1_1", "y": 180}, {"model": "backrooms:block/cooler_1_2", "y": 180}]},
 {"when": {"persistent": "false", "distance": "2"}, "apply": {"model": "backrooms:block/cooler", "y": 270}},
@@ -13,5 +12,12 @@
 {"when": {"persistent": "false", "distance": "6"}, "apply": {"model": "backrooms:block/vending", "y": 270}},
 {"when": {"persistent": "false", "distance": "6"}, "apply": [{"model": "backrooms:block/vending_1_0", "y": 270}, {"model": "backrooms:block/vending_1_1", "y": 270}, {"model": "backrooms:block/vending_1_2", "y": 270}]},
 {"when": {"persistent": "false", "distance": "7"}, "apply": {"model": "backrooms:block/vending"}},
-{"when": {"persistent": "false", "distance": "7"}, "apply": [{"model": "backrooms:block/vending_1_0"}, {"model": "backrooms:block/vending_1_1"}, {"model": "backrooms:block/vending_1_2"}]}
+{"when": {"persistent": "false", "distance": "7"}, "apply": [{"model": "backrooms:block/vending_1_0"}, {"model": "backrooms:block/vending_1_1"}, {"model": "backrooms:block/vending_1_2"}]},
+{"when": {"persistent": "true", "distance": "1"}, "apply": [{"model": "backrooms:block/crate_0_0", "y": 180}, {"model": "backrooms:block/crate_0_1", "y": 180}, {"model": "backrooms:block/crate_0_2", "y": 180}, {"model": "backrooms:block/crate_0_3", "y": 180}, {"model": "backrooms:block/crate_0_4", "y": 180}]},
+{"when": {"persistent": "true", "distance": "2"}, "apply": [{"model": "backrooms:block/crate_0_0", "y": 270}, {"model": "backrooms:block/crate_0_1", "y": 270}, {"model": "backrooms:block/crate_0_2", "y": 270}, {"model": "backrooms:block/crate_0_3", "y": 270}, {"model": "backrooms:block/crate_0_4", "y": 270}]},
+{"when": {"persistent": "true", "distance": "3"}, "apply": [{"model": "backrooms:block/crate_0_0"}, {"model": "backrooms:block/crate_0_1"}, {"model": "backrooms:block/crate_0_2"}, {"model": "backrooms:block/crate_0_3"}, {"model": "backrooms:block/crate_0_4"}]},
+{"when": {"persistent": "true", "distance": "4"}, "apply": [{"model": "backrooms:block/crate_0_0", "y": 90}, {"model": "backrooms:block/crate_0_1", "y": 90}, {"model": "backrooms:block/crate_0_2", "y": 90}, {"model": "backrooms:block/crate_0_3", "y": 90}, {"model": "backrooms:block/crate_0_4", "y": 90}]},
+{"when": {"persistent": "true", "distance": "5"}, "apply": {"model": "backrooms:block/boiler", "y": 180}},
+{"when": {"persistent": "true", "distance": "6"}, "apply": {"model": "backrooms:block/boiler", "y": 270}},
+{"when": {"persistent": "true", "distance": "7"}, "apply": {"model": "backrooms:block/boiler"}}
 ]}

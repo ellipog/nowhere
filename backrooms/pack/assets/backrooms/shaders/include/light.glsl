@@ -93,8 +93,8 @@ vec3 unpack_light(vec3 t, Now now) {
     // a little more between light and shade than there'd be
     much *= pow(clamp(much / 0.60, 0.48, 1.8), 0.42);
     // eyes, and cameras, get used to yellow light in part. Among white tiles there's less of it
-    float blue = mix(0.92 - 0.56 * t.g, 0.96, 0.75 * now.area.z + 0.55 * now.area.w);
-    return much * vec3(1.0, 0.965 - (0.92 - blue) * 0.26, blue);
+    float blue = mix(0.92 - 0.56 * t.g, 0.96, (now.area.w > 0.0 ? 0.55 : 0.75) * now.other);
+    return much * vec3(1.0, 0.965 - (0.92 - blue) * 0.26, blue) * now.tint;
 }
 
 // What's in a block of the sheet: the light tile of the wall to one side of it in red and green, and in blue its lamp, whether

@@ -7,6 +7,22 @@ const vec3 PAINT = vec3(0.13, 0.22, 0.16);
 const vec3 PLASTER = vec3(0.56, 0.54, 0.44);
 const vec3 CEILING = vec3(0.60, 0.55, 0.38);
 const vec3 CARPET = vec3(0.22, 0.17, 0.07);
+const vec3 WOOD = vec3(0.055, 0.022, 0.012);
+const vec3 DAMASK = vec3(0.16, 0.035, 0.028);
+const vec3 CONCRETE = vec3(0.30, 0.30, 0.28);
+
+// What a wall is made of `y` blocks up, as seen in something, and the floor.
+vec3 wall_seen(float y, Now now) {
+    if (now.other <= 0.0) {
+        return PAPER;
+    }
+    vec3 c = now.area.z > 0.0 ? TILES : now.cellar > 0.0 ? CONCRETE : now.hotel > 0.0 ? mix(WOOD, DAMASK, smoothstep(-0.02, 0.02, y - 1.0)) : mix(PAINT, PLASTER, smoothstep(-0.02, 0.02, y - 1.25));
+    return mix(PAPER, c, smoothstep(0.4, 0.6, now.other));
+}
+
+vec3 floor_seen(Now now) {
+    return mix(CARPET, now.area.z > 0.0 ? TILES * 0.8 : now.cellar > 0.0 ? CONCRETE * 0.8 : now.hotel > 0.0 ? DAMASK * 0.6 : PAINT * 1.6, now.other);
+}
 
 // How far along a ray a box is that it goes into, or a lot. The ray starts `at` in the block.
 float to_box(vec3 at, vec3 inv, vec3 low, vec3 high) {
@@ -103,8 +119,7 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
             } else {
                 lit = unpack_light(textureLod(atlas, (vec2(corner) + FLOOR_LIGHT + mod(at.xz + n.xz * 0.1 + vec2(to), vec2(SHEET)) * 8.0) / size, 0.0).rgb, now);
             }
-            vec3 paint = mix(PAINT, PLASTER, smoothstep(-0.02, 0.02, at.y - 1.25));
-            vec3 color = mix(mix(PAPER, TILES, smoothstep(0.4, 0.6, now.area.z)), paint, smoothstep(0.4, 0.6, now.area.w));
+            vec3 color = wall_seen(at.y, now);
             float foot = smoothstep(0.02 + 0.3 * rough, 0.0, at.y - 0.10);
             seen = lit * color * (1.0 - 0.35 * foot) * (1.0 - 0.3 * exp(-at.y * 3.4));
             met = true;
@@ -116,7 +131,7 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
         bool up = r.y > 0.0;
         vec2 there = at.xz + vec2(to);
         vec3 lit = unpack_light(textureLod(atlas, (vec2(corner) + (up ? CEILING_LIGHT + mod(there, vec2(SHEET)) * 4.0 : FLOOR_LIGHT + mod(there, vec2(SHEET)) * 8.0)) / size, 0.0).rgb, now);
-        seen = lit * (up ? CEILING : mix(mix(CARPET, TILES * 0.8, now.area.z), PAINT * 1.6, now.area.w));
+        seen = lit * (up ? mix(CEILING, CONCRETE, now.cellar) : floor_seen(now));
         if (up) {
             int lamp = plan(atlas, corner, cell + to, 0).b & 15;
             if (lamp > 0) {
@@ -130,9 +145,9 @@ vec4 traced(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r,
     seen += camera_lamp(eye + r * t, n, now) * (met ? 0.3 : 0.2);
     if (met && its > 0) {
         ivec2 on_sheet = (before + to_sheet(base + before) + base + SHEET * 4) % SHEET;
-        ivec3 near = whole_texel(atlas, corner + GLOWS_AT + ivec2(on_sheet.x, on_sheet.y + (its - 1) * SHEET.y));
+        ivec3 near = whole_texel(atlas, corner + glows_at(its) + on_sheet);
         if (near != ivec3(0)) {
-            seen += shines_at(atlas, corner, near, before, cell, at, n, now);
+            seen += shines_at(atlas, corner, near, before, cell, at, n, its, now);
         }
     }
     // it's a long way, with the same stale air

@@ -9,9 +9,12 @@
 #include <backrooms:signs.glsl>
 #include <backrooms:rays.glsl>
 #include <backrooms:stuff.glsl>
+#include <backrooms:hotel.glsl>
+#include <backrooms:cellar.glsl>
 #include <backrooms:clocks.glsl>
 #include <backrooms:terminal.glsl>
 #include <backrooms:glow.glsl>
+#include <backrooms:drawn.glsl>
 
 // Where the furniture's pictures are, the same as in tools/patches.calx: all below the last, what's below the third in the
 // left two thirds, and to the right first what's glossy and then what gives light. Some more that's glossy is at the bottom.
@@ -61,6 +64,8 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     bool over = n.y > 0.5;
     vec2 lean = vec2(0.0);
     float corner_dark = 1.0;
+    // how far the nearest wall is from the floor or the ceiling, up to a block
+    float away = 1.0;
     // the furniture takes its shade with it where it gets too small to see
     float shade = smoothstep(26.0, 18.0, dist);
     if (furniture) {
@@ -80,7 +85,6 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         if (is_wall(atlas, corner, spot - ivec2(0, 1))) nearz = min(nearz, inside.y);
         corner_dark = (1.0 - 0.34 * exp(-near * 15.0)) * (1.0 - 0.34 * exp(-nearz * 15.0));
         // and the softer shade further out, around their corners too
-        float away = 1.0;
         for (int k = -1; k <= 1; k++) {
             for (int i = -1; i <= 1; i++) {
                 if ((i != 0 || k != 0) && is_wall(atlas, corner, spot + ivec2(i, k))) {
@@ -127,7 +131,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     float plane = floor((abs(n.x) > 0.5 ? p.x + n.x * 3.0 : p.z + 31.0 + n.z * 3.0) + 0.5);
     // Where an area begins, what it's made of comes out from under the paper and the carpet, which are torn there. `past` is how
     // far beyond that edge it is, and under 0 on this side of it
-    float other = max(now.area.z, now.area.w);
+    float other = now.other;
     float when = under ? 0.45 + 0.1 * hash(vec2(lamp_of(cell)) + 77.0) : 0.30 + 0.4 * hash(vec2(strip, plane) + 77.0);
     if (other > 0.0 && other < 1.0 && (over || part == ivec2(0, 0))) {
         vec2 at = over ? p.xz : vec2(u + plane * 3.7, p.y * 0.6);
@@ -139,6 +143,8 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     float past = other - when;
     bool tiled = now.area.z > when;
     bool ward = now.area.w > when;
+    bool hotel = now.hotel > when;
+    bool cellar = now.cellar > when;
 
     // ---- what it's made of
 
@@ -159,6 +165,10 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
             look = glazed(atlas, corner, vec2(u, -p.y), wide, tone, left, n, right, vec3(0.0, -1.0, 0.0));
         } else if (ward) {
             look = painted(atlas, corner, u, p.y, gx, gy, plane, left, n, right);
+        } else if (hotel) {
+            look = papered_red(atlas, corner, u, p.y, gx, gy, plane, left, n, right);
+        } else if (cellar) {
+            look = formed(atlas, corner, u, p.y, gx, gy, plane, int(hash(floor(p.xz / 40.0) + 3.0) * 4.0), left, n, right);
         } else {
             look = papered(atlas, corner, u, p.y, gx, gy, plane, strip, left, now.area.y, n);
             shine = 0.02;
@@ -193,6 +203,10 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
             }
         } else if (ward) {
             look = vinyl(atlas, corner, p.xz, fx, fy, left);
+        } else if (hotel) {
+            look = patterned(atlas, corner, p.xz, fx, fy, away, lean, left);
+        } else if (cellar) {
+            look = poured(atlas, corner, p.xz, fx, fy, away, now.cellar, now.time, left);
         } else {
             float wet = max(now.area.y, 0.80 * now.area.z);
             float deep = wet > 0.0 ? depth_at(atlas, corner, p.xz, wet) : -1.0;
@@ -246,6 +260,10 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
                 Glass glass = Glass((texel - SCREEN_ON.xy) / SCREEN_ON.zw, wide / SCREEN_ON.z, p, base, p - eye, facing, one);
                 gleam = screen(atlas, corner, glass, now);
                 gleam += mirrored(atlas, corner, p, base, reflect(way, facing), now) * (0.030 + 0.6 * edge) * min(lit * 1.6 + 0.1, 1.0);
+            } else if (within(texel, FIRE)) {
+                look.color = burning(atlas, corner, (texel - FIRE.xy) / FIRE.zw, one, now.time);
+            } else if (within(texel, SHADE) || within(texel, BULB)) {
+                light = vec3(1.30, 1.22, 1.10) * mix(0.10 + 0.4 * lit, 1.0, still_on(lamp_of(cell), now.dark, now.time));
             } else if (!within(texel, EXIT)) {
                 // the machines are on the same wires as the lamps. The signs have batteries
                 light *= mix(1.0, 0.94 + 0.06 * sin(now.time * 40.0 + one * 60.0), step(0.6, one)) * still_on(lamp_of(cell), now.dark, now.time);
@@ -259,9 +277,31 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
             gleam = traced(atlas, corner, p + facing * 0.004, base, eye, reflect(way, facing), 0.004 + 0.02 * film, now).rgb * vec3(0.84, 0.91, 0.87) * (1.0 - 0.88 * gone) * (0.72 + 0.28 * film);
             look.color = mix(vec3(0.030, 0.034, 0.030), vec3(0.050, 0.042, 0.028), gone);
         } else if (texel.x > SHINY.x && texel.y < LIT || texel.y > SHINY_TOO.y && texel.x < SHINY_TOO.x) {
-            gleam = mirrored(atlas, corner, p, base, reflect(way, facing), now) * (0.045 + 0.7 * edge) * min(lit * 1.6 + 0.1, 1.0);
+            gleam = mirrored(atlas, corner, p, base, reflect(way, facing), now) * min(lit * 1.6 + 0.1, 1.0);
+            bool plate = within(texel, NUMBER);
+            if (plate || within(texel, BRASS) || within(texel, CHROME)) {
+                // metal is what it shows, in its own colour
+                bool gold = plate || within(texel, BRASS);
+                vec3 tint = look.color / max(max(look.color.r, look.color.g), 0.05);
+                gleam *= mix(tint * tint, vec3(1.0), 0.3 * edge) * (plate ? 0.6 : 0.85) * (0.70 + 0.6 * max(look.color.r, look.color.g));
+                // it's darker around where one never wipes it
+                float dull = stain(atlas, corner, texel / 90.0 + p.xz * 0.13 + p.y * 0.21).g;
+                look.color *= gold ? 0.20 + 0.30 * dull : 0.55;
+                gleam *= gold ? 1.25 - 0.7 * dull : 1.0;
+                if (plate) {
+                    vec3 was = look.color;
+                    look.color = room_number(atlas, corner, was, (texel - NUMBER.xy) / NUMBER.zw, one, wide / NUMBER.z);
+                    gleam *= clamp(look.color.r / max(was.r, 0.001), 0.1, 1.0);
+                }
+            } else {
+                gleam *= 0.045 + 0.7 * edge;
+            }
             if (within(texel, TUBE)) {
                 gleam += television((texel - TUBE.xy) / TUBE.zw, wide / TUBE.z, one, now);
+            } else if (within(texel, PAINTING)) {
+                look.color = painting(atlas, corner, (texel - PAINTING.xy) / PAINTING.zw, one, wide / PAINTING.z, now.time);
+            } else if (within(texel, PENDULUM)) {
+                look.color = pendulum((texel - PENDULUM.xy) / PENDULUM.zw, one, wide / PENDULUM.z, now.time);
             }
         } else {
             gleam = light * edge * 0.10;
@@ -276,6 +316,11 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         // a tile that came down
         look.color = to_linear(textureGrad(atlas, texcoord, tx, ty).rgb) * (over ? 0.58 : 0.36);
         look.color = mostly(look.color, vec3(0.80, 0.70, 0.52), smoothstep(0.4, 0.7, stain(atlas, corner, texel / 512.0 * 0.7).g));
+    } else if (part == ivec2(0, 1) && (hotel || cellar)) {
+        float wide = max(length(px.xz), length(py.xz));
+        vec4 made = hotel ? pressed(atlas, corner, p.xz, wide, lean, left) : slab(atlas, corner, p.xz, wide, lean, left);
+        look.color = made.rgb;
+        look.bump = made.a;
     } else if (part == ivec2(0, 1)) {
         // Ceiling tiles, some of them turned around
         vec2 tile = vec2(floor(p.x * 2.0), floor(p.z));
@@ -322,7 +367,35 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         // Lamps, vents, sockets and skirting have their own places in the texture
         look.color = to_linear(textureGrad(atlas, texcoord, tx, ty).rgb);
         vec2 in_part = texel - vec2(1024.0, 512.0);
-        if (in_part.x < 240.0 && in_part.y < 480.0) {
+        if (in_part.x < 240.0 && in_part.y < 480.0 && (hotel || cellar)) {
+            float much = lamp_on(plan(atlas, corner, ivec2(floor(on)), 0).b & 15, lamp_of(ivec2(floor(p.xz))), now);
+            float age = hash(floor(p.xz) + 3.0);
+            float wide = max(length(tx), length(ty)) * float(textureSize(atlas, 0).x);
+            vec2 q = in_part - vec2(120.0, 240.0);
+            float glass;
+            if (hotel) {
+                // a long dome of frosted glass in a ring of brass
+                float out_of = (length(q / vec2(84.0, 204.0)) - 1.0) * 100.0;
+                glass = cover(-out_of, wide * 1.4);
+                look.color = mix(pressed(atlas, corner, p.xz, wide / 480.0, lean, left).rgb, vec3(0.42, 0.25, 0.07) * (0.7 + 0.5 * sin(out_of * 0.7)), cover(14.0 - out_of, wide * 1.4));
+                lamp_color = vec3(1.0, 0.86 - 0.05 * age, 0.60 - 0.10 * age) * vec3(1.0, vec2(1.0 - 0.16 * smoothstep(-55.0, 0.0, out_of)));
+                light = light * 0.8 + much * vec3(1.6, 1.05, 0.55) * exp(-max(out_of, 0.0) * 0.03);
+            } else {
+                // two tubes under a tray of white tin
+                float off = min(abs(q.x - 48.0), abs(q.x + 48.0));
+                glass = cover(12.0 - off, wide) * cover(198.0 - abs(q.y), wide);
+                glass = max(glass, step(14.0, wide));
+                float cap = cover(15.0 - off, wide) * cover(214.0 - abs(q.y), wide) * (1.0 - cover(198.0 - abs(q.y), wide));
+                look.color = mix(vec3(0.62, 0.64, 0.60) * (0.75 + 0.25 * cover(104.0 - abs(q.x), wide)), vec3(0.10), cap);
+                lamp_color = vec3(1.0, 1.0, 0.97) * vec3(1.0, vec2(1.0 - 0.20 * smoothstep(120.0, 198.0, abs(q.y)) * age));
+                light = light + much * vec3(1.5, 1.7, 1.7) * (0.5 + 1.4 * exp(-max(off - 12.0, 0.0) * 0.045));
+            }
+            glows = step(0.5, glass) * step(0.6, much);
+            if (glows < 0.5) {
+                look.color = mix(look.color, vec3(0.60, 0.56, 0.47) * (0.4 + much), glass);
+            }
+            corner_dark = 1.0;
+        } else if (in_part.x < 240.0 && in_part.y < 480.0) {
             float much = lamp_on(plan(atlas, corner, ivec2(floor(on)), 0).b & 15, lamp_of(ivec2(floor(p.xz))), now);
             float edge = min(min(in_part.x, 240.0 - in_part.x), min(in_part.y, 480.0 - in_part.y));
             // from far off the frame can't be told from the glass
@@ -352,6 +425,12 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
             } else if (ward) {
                 look.color = vec3(0.045, 0.060, 0.050);
                 look.gloss = 0.3;
+            } else if (hotel) {
+                look.color = wood(atlas, corner, vec2(p.y, u), plane);
+                look.gloss = 0.4;
+                look.rough = 0.06;
+            } else if (cellar) {
+                look.color = bare(atlas, corner, vec2(u, -p.y), plane * 0.1) * vec3(0.50, 0.48, 0.44);
             } else {
                 vec3 mid = stain(atlas, corner, vec2(p.x + p.z, p.y) / 5.0);
                 look.color = mostly(look.color, vec3(0.66, 0.58, 0.44), smoothstep(0.35, 0.75, mid.g));

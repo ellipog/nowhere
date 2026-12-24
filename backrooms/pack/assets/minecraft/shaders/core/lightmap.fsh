@@ -30,7 +30,8 @@ layout(location = 0) out vec4 fragColor;
 void main() {
     ivec2 level = ivec2(texCoord * 16.0);
     if (level == ivec2(0, 8)) {
-        fragColor = vec4(BossOverlayWorldDarkeningFactor, area_at(CameraBlockPos.xz, -CameraOffset.xz).x, 0.0, 1.0);
+        vec2 area = area_at(CameraBlockPos.xz, -CameraOffset.xz);
+        fragColor = vec4(BossOverlayWorldDarkeningFactor, area.x == 1.0 ? area.y : 0.0, 0.0, 1.0);
         return;
     }
     if (level.y > 0) {

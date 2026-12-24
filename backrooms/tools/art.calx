@@ -1,4 +1,4 @@
-// Everything the shader reads, in one texture of 3072 by 3584. The first eight squares of 512 are:
+// Everything the shader reads, in one texture of 3072 by 3840. The first eight squares of 512 are:
 //
 //   wallpaper      its bumps      carpet        its bumps
 //   ceiling tiles  their bumps    small parts   noise
@@ -29,19 +29,40 @@ const CEILING: (i32, i32) = (2064, 1776)
 const PLAN: (i32, i32) = (2480, 1776)
 /// The lamps that light each block, beside the plan.
 const LAMPS: (i32, i32) = (2864, 1776)
-/// What stands in each block, first without furniture and then with each set of it, and the boxes that's made of.
-const THINGS: (i32, i32) = (0, 3584)
-const AROUND: (i32, i32) = (2856, 0)
+
 /// How far shade goes, in blocks. solids.glsl has the same.
 const REACH: f64 = 1.6
-const BOXES: (i32, i32) = (2560, 3112)
-const BOXES_WIDE: i32 = 512
-/// What shines near each block, with each set of furniture below the other, and two more of them with each set beside the other.
-const GLOWS: (i32, i32) = (2960, 0)
-const MORE_GLOWS: (i32, i32) = (672, 3584)
-/// What shines by itself, as glow.glsl counts it: how far that goes, how strong it is, and how far in front of the middle of its
-/// block it's from.
-const GLOWING: [(str, f64, f64, f64); 5] = [("", 0.0, 0.0, 0.0), ("vending", 6.5, 1.4, 0.47), ("exit", 5.5, 0.5, 0.63), ("computer_on", 3.6, 0.35, 0.10), ("films", 5.5, 0.9, 0.58)]
+/// The boxes the furniture is made of.
+const BOXES: (i32, i32) = (0, 3800)
+const BOXES_WIDE: i32 = 1024
+const BOXES_DOWN: i32 = 40
+/// What shines by itself: its number, how far that goes, how strong it is, and how far in front of the middle of its block it's
+/// from. There are only four numbers, so what's in a hotel and in a cellar shares them with the rest, which signs.glsl knows.
+const GLOWING: [(str, i32, f64, f64, f64); 9] = [
+    ("vending", 1, 6.5, 1.4, 0.47), ("exit", 2, 5.5, 0.5, 0.63), ("computer_on", 3, 3.6, 0.35, 0.10), ("films", 0, 5.5, 0.9, 0.58),
+    ("sconce", 0, 4.5, 0.30, 0.69), ("chandelier", 1, 6.0, 0.62, 0.0), ("side_table", 3, 4.5, 0.40, 0.0),
+    ("cage_lamp", 0, 5.0, 0.42, 0.66), ("boiler", 1, 5.0, 0.95, 0.47),
+]
+
+/// What stands in each block with a set of furniture, where 0 is without. solids.glsl and signs.glsl have the same four.
+fn things_at(set: i32) -> (i32, i32) {
+    return if set < 7 { (set * W, 3584) } else { (2560 + (set - 7) * W, 3112) }
+}
+
+/// Which of the blocks around each have anything near enough to shade it.
+fn around_at(set: i32) -> (i32, i32) {
+    return if set < 8 { (2856, set * D) } else { (2752, 3112) }
+}
+
+/// What shines near each block, and two more of them.
+fn glows_at(set: i32) -> (i32, i32) {
+    return (2960, (set - 1) * D)
+}
+
+fn more_glows_at(set: i32) -> (i32, i32) {
+    return if set < 7 { (576 + set * W, 3584) } else { (2848 + (set - 7) * W, 3112) }
+}
+
 const WALLS: i32 = 1024
 /// What the computers show: their letters, then what's there when, then all that's written.
 pub const SCREENS: (i32, i32) = (2560, 3328)
@@ -466,7 +487,7 @@ impl Atlas {
         for (i, s) in all.solids.enumerate() {
             for (k, v) in [[side_byte(s.low[0]), up_byte(s.low[1]), side_byte(s.low[2])], [side_byte(s.high[0]), up_byte(s.high[1]), side_byte(s.high[2])], s.color].enumerate() {
                 let at = i32.wrap(u32.wrap(i * 3 + k))
-                assert(at < BOXES_WIDE * D)
+                assert(at < BOXES_WIDE * BOXES_DOWN)
                 self.raw(BOXES.0 + at % BOXES_WIDE, BOXES.1 + at / BOXES_WIDE, v[0], v[1], v[2])
             }
         }
@@ -482,6 +503,7 @@ impl Atlas {
         }
         var bits_set = 0
         for set in 0..i32.wrap(u32.wrap(sets.len())) + 1 {
+            let (here, beside) = (things_at(set), around_at(set))
             for z in 0..D {
                 for x in 0..W {
                     let (first, count, when) = all.cells[usize.wrap((set * D + z) * W + x)]
@@ -490,7 +512,7 @@ impl Atlas {
                         tall = tall.max(all.solids[usize.wrap(b)].high[1])
                     }
                     let class = if tall <= 0.6 { 0 } else if tall <= 1.2 { 1 } else if tall <= 1.8 { 2 } else { 3 }
-                    self.raw(THINGS.0 + set * W + x, THINGS.1 + z, u8.wrap(first), u8.wrap(first >> 8), u8.wrap(count + i32(when) * 16 + class * 64))
+                    self.raw(here.0 + x, here.1 + z, u8.wrap(first), u8.wrap(first >> 8), u8.wrap(count + i32(when) * 16 + class * 64))
                     // which of the 24 blocks around it have anything, where the next piece can be any of them
                     var bits = 0
                     for n in 0..25 {
@@ -504,7 +526,7 @@ impl Atlas {
                             bits |= 1 << (if n < 12 { n } else { n - 1 })
                         }
                     }
-                    self.raw(AROUND.0 + x, AROUND.1 + set * D + z, u8.wrap(bits), u8.wrap(bits >> 8), u8.wrap(bits >> 16))
+                    self.raw(beside.0 + x, beside.1 + z, u8.wrap(bits), u8.wrap(bits >> 8), u8.wrap(bits >> 16))
                     bits_set += u32.wrap(bits).count_ones()
                 }
             }
@@ -558,12 +580,14 @@ impl Atlas {
             near.push([])
         }
         for t in all.things {
-            for (kind, (name, reach, strong, ahead)) in GLOWING.enumerate() {
-                if kind == 0 or not t.state.starts_with("nowhere:{name}[") {
+            for (name, kind, reach, strong, ahead) in GLOWING {
+                if not t.state.starts_with("nowhere:{name}[") and t.state != "nowhere:{name}" {
                     continue
                 }
                 for (face, (way, dx, dz)) in [("north", 0.0, -1.0), ("east", 1.0, 0.0), ("south", 0.0, 1.0), ("west", -1.0, 0.0)].enumerate() {
-                    if not t.state.contains("facing={way}") {
+                    // what shines all around is only there once
+                    let around = ahead == 0.0
+                    if not t.state.contains("facing={way}") and (t.state.contains("facing=") or face > 0) {
                         continue
                     }
                     let (gx, gz) = (f64(t.x) + 0.5 + dx * ahead, f64(t.z) + 0.5 + dz * ahead)
@@ -572,11 +596,10 @@ impl Atlas {
                             let (off_x, off_z) = (f64(x) + 0.5 - gx, f64(z) + 0.5 - gz)
                             let far = (off_x * off_x + off_z * off_z).sqrt()
                             // none that's behind it, or where the walls are in between
-                            if far > reach + 0.7 or off_x * dx + off_z * dz < -0.75 or l.is_wall(x, z) or not sees(l, gx, gz, x, z) {
+                            if far > reach + 0.7 or (not around and off_x * dx + off_z * dz < -0.75) or l.is_wall(x, z) or not sees(l, gx, gz, x, z) {
                                 continue
                             }
-                            // the fourth kind is what's left of two bits, and signs.glsl knows that
-                            near[usize.wrap(z * W + x)].push((strong / (far * far + 0.3), (i32.wrap(u32.wrap(kind % 4)) << 10) | (i32.wrap(u32.wrap(face)) << 8) | ((t.x - x + 8) << 4) | (t.z - z + 8)))
+                            near[usize.wrap(z * W + x)].push((strong / (far * far + 0.3), (kind << 10) | (i32.wrap(u32.wrap(face)) << 8) | ((t.x - x + 8) << 4) | (t.z - z + 8)))
                         }
                     }
                 }
@@ -592,8 +615,8 @@ impl Atlas {
             for i in 0usize..best.len().min(4) {
                 bits[i] = best[i].1
             }
-            let n = i32.wrap(u32.wrap(set))
-            for ((a, b), (px, py)) in [((bits[0], bits[1]), (GLOWS.0, GLOWS.1 + n * D)), ((bits[2], bits[3]), (MORE_GLOWS.0 + n * W, MORE_GLOWS.1))] {
+            let n = i32.wrap(u32.wrap(set)) + 1
+            for ((a, b), (px, py)) in [((bits[0], bits[1]), glows_at(n)), ((bits[2], bits[3]), more_glows_at(n))] {
                 self.raw(px + x, py + z, u8.wrap(a >> 4), u8.wrap(a << 4 | b >> 8), u8.wrap(b))
             }
         }

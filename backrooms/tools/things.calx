@@ -10,6 +10,8 @@ import std.math.{PI, cos, sin}
 import dice.{Dice, dice}
 import noise.{hash, mix}
 import parts.{ALL, Layer, Look, Part, Thing, V, thing}
+import cellar.{cellar_things}
+import hotel.{hotel_things}
 import ward.{ward_things}
 
 /// The top of a desk, seen from the block over it.
@@ -1356,6 +1358,8 @@ pub fn things() -> List<(str, List<Layer>)> {
         ("chair_tipped", [(5, chair_over)]),
     ]
     out.extend(ward_things())
+    out.extend(hotel_things())
+    out.extend(cellar_things())
     return out
 }
 

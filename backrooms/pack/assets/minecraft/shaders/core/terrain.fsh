@@ -30,7 +30,7 @@ layout(location = 4) in vec3 level_place;
 layout(location = 5) in vec3 camera_place;
 layout(location = 6) flat in ivec2 level_base;
 layout(location = 7) in float level_lit;
-layout(location = 8) in vec4 level_area;
+layout(location = 8) in vec2 level_area;
 layout(location = 9) flat in vec2 level_dark;
 layout(location = 10) flat in int level_sets;
 

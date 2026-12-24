@@ -771,6 +771,13 @@ impl Thing {
         let each = PI / f64(sides)
         let (deep, half) = (r * cos(each), r * sin(each))
         let lean = atan2((r - r2) * cos(each), y1 - y0) * 180.0 / PI
+        // On something big the picture goes on from one side to the next, there and back again as often as it has to
+        let p = self.picture(stuff)
+        let scale = FINE.min(0.96 * f64(p.h) / (y1 - y0))
+        let share = 2.0 * half * scale / f64(p.w)
+        let fits = i32.saturate(0.96 / share.max(0.0001))
+        let tall = (y1 - y0) * scale / f64(p.h)
+        let from_top = 0.02 + (0.96 - tall).max(0.0) * hash(i32.wrap(u32.wrap(self.faces.len())), 3, 7)
         for k in 0..sides {
             let degrees = 360.0 * f64(k) / f64(sides)
             self.frame = base.turned("y", degrees, at)
@@ -784,6 +791,12 @@ impl Thing {
                 self.bare("down", (at.0 - half, y0 - off, at.2 - deep), (at.0 + half, y0 - off, at.2 + deep), stuff, 2.0 * half, 2.0 * deep)
             }
             var uv = self.plain(stuff, 2.0 * half, y1 - y0)
+            if sides >= 16 and fits >= 2 {
+                let n = k % (2 * fits)
+                let there = if n < fits { n } else { 2 * fits - 1 - n }
+                let (a, b) = (0.02 + share * f64(there), 0.02 + share * f64(there + 1))
+                uv = self.of(stuff, if n < fits { (a, from_top, b, from_top + tall) } else { (b, from_top, a, from_top + tall) })
+            }
             if picture != "" {
                 let a = degrees * PI / 180.0
                 let (from, to) = (0.5 + 0.5 * sin(a - each), 0.5 + 0.5 * sin(a + each))
