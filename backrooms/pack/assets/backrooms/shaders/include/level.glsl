@@ -12,6 +12,7 @@
 #include <backrooms:stuff.glsl>
 #include <backrooms:hotel.glsl>
 #include <backrooms:cellar.glsl>
+#include <backrooms:fine.glsl>
 #include <backrooms:overhead.glsl>
 #include <backrooms:clocks.glsl>
 #include <backrooms:terminal.glsl>

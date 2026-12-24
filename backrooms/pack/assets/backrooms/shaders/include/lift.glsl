@@ -146,7 +146,53 @@ vec3 car_light(vec3 q, vec3 n, int state, Now now) {
     return vec3(1.0, 0.80, 0.52) * much * near.x * near.y * near.z * on;
 }
 
-// A place on the inside of the car, but for what its mirror and its doorway show. `side` is 0 for the back, 1 for the front, 2 and 3 for
+// What's around the doors on the inside: a moulding of brass, and past that the wood the rest of the car has.
+vec3 car_frame(sampler2D atlas, ivec2 corner, vec3 q, float w) {
+    // how far out from the opening, square at its corners, and whether that's to the side or up
+    vec2 off = vec2(abs(q.x) - LIFT_DOOR.x, q.y - LIFT_DOOR.y);
+    float out_ = max(off.x, off.y);
+    bool jamb = off.x > off.y;
+    vec3 brushed = stain(atlas, corner, jamb ? vec2(q.x * 2.3, q.y * 0.045) : vec2(q.y * 2.3, q.x * 0.045));
+    if (out_ < 0.062) {
+        // a step at the opening, a round part, and a thin one to the wood. Light comes from above, so what turns down is dark
+        float lit = jamb ? 0.92 : 1.0;
+        float round_ = (out_ - 0.034) / 0.018;
+        float up = jamb ? 0.55 : 0.85;
+        float shape = out_ < 0.014 ? 0.62 : abs(round_) < 1.0 ? 0.70 + up * exp(-(round_ - 0.35) * (round_ - 0.35) * 7.0) : 0.80;
+        shape *= 1.0 - 0.65 * max(line_cover(out_ - 0.014, 0.0035, w), line_cover(out_ - 0.054, 0.003, w));
+        // where the two meet at a corner
+        shape *= off.x > 0.0 && off.y > 0.0 ? 1.0 - 0.5 * line_cover(off.x - off.y, 0.003, w) : 1.0;
+        return BRONZE * shape * lit * (0.80 + 0.40 * brushed.b);
+    }
+    vec3 c = wood(atlas, corner, jamb ? vec2(q.x, q.y) : vec2(q.y, q.x), jamb ? 1.7 + step(0.0, q.x) : 2.9) * 1.65;
+    // the shade of the moulding on it
+    c *= 1.0 - 0.55 * exp(-(out_ - 0.062) * 70.0);
+    if (jamb) {
+        // a plate where feet go, as on the other walls
+        c = mix(c, BRONZE * (0.45 + 0.4 * stain(atlas, corner, vec2(q.x * 0.1, q.y * 2.0)).b), clamp((0.15 - q.y) / w + 0.5, 0.0, 1.0));
+    }
+    return c;
+}
+
+// The edge of the wall one sees past the doors from the inside, where they run, and the sill they run in. `at` is where the way out meets
+// the front of the wall, and `edge` how far past the opening that is.
+vec3 car_reveal(sampler2D atlas, ivec2 corner, vec3 q, vec3 way, vec2 at, float w, vec3 light) {
+    if (at.y < 0.0) {
+        // steel with two grooves
+        float in_ = CAR_DOOR + way.z * (q.y / max(-way.y, 1e-3));
+        vec3 c = STEEL * (0.65 + 0.5 * stain(atlas, corner, vec2(q.x * 0.2, in_ * 6.0)).b);
+        c *= 1.0 - 0.8 * max(line_cover(in_ - 0.022, 0.010, w), line_cover(in_ - 0.056, 0.010, w));
+        return c * light;
+    }
+    // to the side or above: dark inside of where a door goes, between two edges of metal
+    float t = abs(at.x) > LIFT_DOOR.x ? (LIFT_DOOR.x - abs(q.x)) / max(abs(way.x), 1e-3) : (LIFT_DOOR.y - q.y) / max(way.y, 1e-3);
+    float in_ = clamp(1.0 + way.z * t / CAR_DOOR, 0.0, 1.0);
+    float slot = smoothstep(0.22, 0.30, in_) * smoothstep(0.78, 0.70, in_);
+    return BRONZE * mix(0.55, 0.05, slot) * light;
+}
+
+// A place on the inside of the car, but for what its mirror and its doorway show.
+// `side` is 0 for the back, 1 for the front, 2 and 3 for
 // its left and right, 4 for the floor and 5 for the ceiling, as one comes in.
 vec3 car_wall(sampler2D atlas, ivec2 corner, vec3 q, int side, float w, int state, Now now) {
     vec3 n = side == 0 ? vec3(0.0, 0.0, -1.0) : side == 1 ? vec3(0.0, 0.0, 1.0) : side == 2 ? vec3(1.0, 0.0, 0.0) : side == 3 ? vec3(-1.0, 0.0, 0.0) : side == 4 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, -1.0, 0.0);
@@ -173,7 +219,7 @@ vec3 car_wall(sampler2D atlas, ivec2 corner, vec3 q, int side, float w, int stat
         return c * light * 1.4;
     }
     if (side == 1) {
-        return abs(q.x) > LIFT_DOOR.x || q.y > LIFT_DOOR.y ? BRONZE * light * (0.7 + 0.5 * stain(atlas, corner, vec2(q.x * 0.1, q.y * 2.0)).b) : lift_door(atlas, corner, vec2(abs(q.x), q.y), w, BRONZE, light, 1.0);
+        return abs(q.x) > LIFT_DOOR.x || q.y > LIFT_DOOR.y ? car_frame(atlas, corner, q, w) * light : lift_door(atlas, corner, vec2(abs(q.x), q.y), w, BRONZE, light, 1.0);
     }
     float along = side == 0 ? q.x : side == 2 ? q.z - 0.99 : 0.99 - q.z;
     if (side == 3) {
@@ -330,6 +376,10 @@ vec3 in_the_car(sampler2D atlas, ivec2 corner, int state, int side, vec3 q, vec3
     if (abs(q.x) > gap || open <= 0.0) {
         vec3 light = car_light(q, vec3(0.0, 0.0, 1.0), state, now);
         return lift_door(atlas, corner, vec2(abs(q.x) - gap, q.y), w, BRONZE, light, -way.z) * 1.25;
+    }
+    vec2 at = q.xy + way.xy * (CAR_DOOR / max(-way.z, 0.02));
+    if (abs(at.x) > LIFT_DOOR.x || at.y > LIFT_DOOR.y || at.y < 0.0) {
+        return car_reveal(atlas, corner, q, way, at, w, car_light(q, vec3(0.0, 0.0, 1.0), state, now)) * 1.25;
     }
     if (state <= CAR_LEAVES) {
         through = true;
