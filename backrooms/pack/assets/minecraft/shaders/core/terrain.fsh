@@ -1,4 +1,4 @@
-#version 330
+#version 420
 #extension GL_ARB_separate_shader_objects : require
 
 // Colours the faces of the world's blocks. The Backrooms' own are drawn by level.glsl, and the rest as the game would.
@@ -10,6 +10,7 @@
 #include <minecraft:oit.glsl>
 #include <backrooms:pieces.glsl>
 #include <backrooms:lamps.glsl>
+#include <backrooms:water.glsl>
 #include <backrooms:level.glsl>
 
 uniform sampler2D Sampler0;
@@ -70,7 +71,15 @@ vec3 in_fog(vec3 color) {
 }
 #endif
 
+#ifndef ALPHA_CUTOUT
+// It's only ever further off than it is, so the game still leaves out what's behind something else before any of this is worked out
+layout(depth_less) out float gl_FragDepth;
+#endif
+
 void main() {
+#ifndef ALPHA_CUTOUT
+    gl_FragDepth = gl_FragCoord.z;
+#endif
 #if !defined(OIT) && !defined(OIT_ALPHA_ONLY)
     // Taken before anything branches, or they're nonsense along the edges of blocks
     vec3 px = dFdx(camera_place);
@@ -86,6 +95,11 @@ void main() {
         seen_from = level_from;
 #endif
         fragColor = vec4(draw_level(Sampler0, corner, uv, level_place, level_base, camera_place, level_lit, level_sets, px, py, tx, ty, now), 1.0);
+#ifndef ALPHA_CUTOUT
+        // Water and polished floors are as deep as what they show, so somebody's image stands before that and only there. See puddles.calx
+        float dist = length(camera_place);
+        gl_FragDepth = gl_FragCoord.z * dist / (dist + in_floor);
+#endif
         return;
     }
 #endif

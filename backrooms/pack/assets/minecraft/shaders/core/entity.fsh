@@ -6,6 +6,7 @@
 #include <backrooms:lamps.glsl>
 #include <backrooms:alive.glsl>
 #include <backrooms:glass.glsl>
+#include <backrooms:water.glsl>
 
 uniform sampler2D Sampler0;
 #ifdef DISSOLVE
@@ -60,6 +61,24 @@ void main() {
 #ifdef GLINT
     c.a = max(c.a, GlintAlpha);
 #endif
+    if (glass.x > 2.5 && glass.x < 3.5) {
+        // as much as the floor there shows
+        float much = shown_of(int(area.x + 0.5), normalize(eye - from));
+        if (dot(eye.xz, eye.xz) < 0.36) {
+            // Right under whoever looks that's themself. They don't see their own body, which would be before most of this, so it's only
+            // their face
+            float up = float(CameraBlockPos.y - 64) - CameraOffset.y;
+            much *= 1.7 * smoothstep(up - 0.68, up - 0.60, -eye.y - up);
+        }
+#ifdef NO_OVERLAY
+        // what one wears isn't see-through, so only some of its pixels are there
+        if (hash(gl_FragCoord.xy + fract(GameTime * 1200.0) * 61.0) > much) {
+            discard;
+        }
+#else
+        c.a *= much;
+#endif
+    }
 
 #ifdef OIT_ALPHA_ONLY
     executeAlphaOnlyPhase(gl_FragCoord.z, c.a);

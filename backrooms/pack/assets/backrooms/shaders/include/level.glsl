@@ -33,6 +33,9 @@ const vec2 SHINY_TOO = vec2(1648.0, 3584.0);
 // seen in something or through it from close by.
 vec3 seen_from = vec3(0.0);
 
+// How far it is from a floor to what it shows, or 0 if it shows nothing.
+float in_floor = 0.0;
+
 #ifdef THINGS
 // How much further off a place is than what shows it, for the mirror in a car.
 float further_in = 0.0;
@@ -513,12 +516,14 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     if (look.gloss > 0.0) {
         // what's in front of it, in it: most at a slant
         float straight = clamp(-dot(way, look.n), 0.0, 1.0);
-        float much = look.gloss * (0.035 + 0.80 * pow(1.0 - straight, 5.0) / (1.0 + 6.0 * look.rough));
+        float much = shown_in(straight, look.gloss, look.rough);
         vec3 r = reflect(way, look.n);
         // never into the wall it comes from
         r += n * max(0.004 - dot(r, n), 0.0) * 2.0;
         vec3 faces;
-        c = mix(c, traced(atlas, corner, out_, base, eye, r, look.rough, now, faces).rgb * mix(1.0, corner_dark, 0.6), much);
+        vec4 shows = traced(atlas, corner, out_, base, eye, r, look.rough, now, faces);
+        c = mix(c, shows.rgb * mix(1.0, corner_dark, 0.6), much);
+        in_floor = over && look.gloss > 0.25 ? shows.a : 0.0;
         c += torch * look.gloss * 6.0 * pow(straight, 1.0 / (look.rough * look.rough * 4.0 + 0.0008));
     }
     // light off damp carpet, and a little off everything seen from low down

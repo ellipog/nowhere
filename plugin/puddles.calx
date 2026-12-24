@@ -1,0 +1,133 @@
+/// Whoever one sees in what's wet or polished on the floor, upside down. Someone who looks like them stands under the carpet and does as they
+/// do. entity.vsh turns that over, and terrain.fsh lets it be seen where the floor shows anything at all.
+module puddles
+
+import calcite.{AbiError, BlockBox, Entity, Location, Player, REGISTRY_ENTITY_TYPE, RegionCtx, Task, Uuid, World}
+import calcite.attrs.{Owner, session, task}
+import calcite.kit.{TaskOn, from_bytes, to_bytes}
+import mirror.{Image, leave, stand}
+import noises.{floor}
+import pieces.{CELLAR, TILES, WARD, WATER, kind_at}
+import place.{WORLD}
+import std.nbt.{parse_snbt}
+
+/// How high up their feet are, so all of them is right under the carpet, where a game looks for them as they're to be seen there. pieces.glsl
+/// has the same.
+const UNDER: f64 = 62.2
+/// Ticks without anything looking after somebody's image, until it gets something new for that.
+const LOST: i64 = 20
+
+/// Someone's image in the floor, and what has it go along with them.
+@session(per: Owner.Player)
+pub struct Wades {
+    pub image: Image = Image {}
+    pub task: u64 = 0
+    pub seen: i64 = 0
+}
+
+/// When this run of the server had the first of them. They all have it on them, as one that's from another run is nobody's any more.
+@session(per: Owner.Global)
+pub struct Run {
+    pub began: i64 = 0
+}
+
+fn run(ctx: RegionCtx, now: i64) -> String ! AbiError {
+    var r = try Run.of(ctx)
+    if r.began == 0 {
+        r.began = now
+        try r.put(ctx)
+    }
+    return "nowhere_{r.began}"
+}
+
+/// Whether the floor shows anything around a place.
+fn shows(at: Location) -> bool {
+    if at.y < 63.5 or at.y > 67.0 {
+        return false
+    }
+    for (x, z) in [(0.0, 0.0), (4.0, 4.0), (-4.0, 4.0), (4.0, -4.0), (-4.0, -4.0)] {
+        if [WATER, TILES, WARD, CELLAR].contains(kind_at(floor(at.x + x), floor(at.z + z))) {
+            return true
+        }
+    }
+    return false
+}
+
+/// Sees every beat whether someone has to have one.
+pub fn wade(ctx: RegionCtx, p: Player, at: Location, now: i64) ! AbiError {
+    var w = try Wades.of(ctx, p)
+    if shows(at) and (w.task == 0 or now - w.seen > LOST) {
+        stop(ctx, w.task)
+        w.task = (try WadeOn.after(ctx, TaskOn.Player(p), 1, 1, to_bytes((try ctx.player_uuid(p)).to_nbt()))).raw
+        w.seen = now
+        try w.put(ctx, p)
+        try tidy(ctx, World { raw: at.world }, at, try run(ctx, now))
+    }
+}
+
+fn stop(ctx: RegionCtx, raw: u64) {
+    if raw != 0 {
+        match ctx.task_cancel(Task { raw: raw }) {
+            ok => {},
+            // it's gone already
+            err(_) => {},
+        }
+    }
+}
+
+@task
+pub fn wade_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    let ok(uuid) = Uuid.from_nbt(try from_bytes(captures)) else return
+    let ok(p) = ctx.player_by_uuid(uuid) else return
+    var w = try Wades.of(ctx, p)
+    let at = try ctx.player_location(p)
+    let now = try ctx.server_tick()
+    let s = try ctx.entity_snapshot(try ctx.player_entity(p))
+    if (try ctx.world_name(World { raw: at.world })) != WORLD or not shows(at) {
+        try dry(ctx, p)
+        return
+    }
+    if s.flags & 16 != 0 {
+        // nobody sees them, so nothing shows them either
+        try leave(ctx, w.image)
+        w.image = Image {}
+    } else {
+        let had = w.image.entity
+        try stand(ctx, p, Location { world: at.world, x: at.x, y: UNDER, z: at.z, yaw: at.yaw, pitch: at.pitch }, s.flags & 2 != 0, now % 10 == 0, "right", mut w.image)
+        if w.image.entity != had {
+            if let ok(tag) = parse_snbt("\{Tags:[\"{try run(ctx, now)}\"]\}") {
+                try ctx.entity_nbt_merge(Entity { raw: w.image.entity }, to_bytes(tag))
+            }
+        }
+    }
+    w.seen = now
+    try w.put(ctx, p)
+}
+
+/// Takes someone's image away.
+pub fn dry(ctx: RegionCtx, p: Player) ! AbiError {
+    let w = try Wades.of(ctx, p)
+    if w.task != 0 or w.image.entity != 0 {
+        try leave(ctx, w.image)
+        stop(ctx, w.task)
+        try Wades.clear(ctx, p)
+    }
+}
+
+/// Takes those away around a place that a server left there as it went down.
+fn tidy(ctx: RegionCtx, world: World, at: Location, mark: String) ! AbiError {
+    let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:mannequin")
+    let (x, z) = (floor(at.x), floor(at.z))
+    let ok(all) = ctx.entities_in_box(world, BlockBox { min_x: x - 32, min_y: 61, min_z: z - 32, max_x: x + 32, max_y: 66, max_z: z + 32 }) else return
+    for e in all {
+        if e.kind == kind.raw and e.y < 63.0 and not marked(ctx, e.entity, mark) {
+            try leave(ctx, Image { entity: e.entity })
+        }
+    }
+}
+
+fn marked(ctx: RegionCtx, entity: u64, mark: String) -> bool {
+    let ok(bytes) = ctx.entity_nbt_read(Entity { raw: entity }) else return false
+    let ok(all) = from_bytes(bytes) else return false
+    return "{all}".contains(mark)
+}

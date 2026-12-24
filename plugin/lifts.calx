@@ -657,7 +657,7 @@ fn mirrored(ctx: RegionCtx, world: World, spot: Spot, s: Someone, up: i32, now: 
         return Image {}
     }
     var image = was.copy()
-    try stand(ctx, try ctx.player_by_uuid(s.who), behind_glass(world, spot, s, up), s.low, now % 10 == 0, mut image)
+    try stand(ctx, try ctx.player_by_uuid(s.who), behind_glass(world, spot, s, up), s.low, now % 10 == 0, "left", mut image)
     return image
 }
 

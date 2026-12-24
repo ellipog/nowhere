@@ -13,6 +13,7 @@
 #endif
 #include <backrooms:lamps.glsl>
 #include <backrooms:alive.glsl>
+#include <backrooms:water.glsl>
 #ifdef LEVEL
 #include <backrooms:pieces.glsl>
 #include <backrooms:level.glsl>
@@ -175,7 +176,11 @@ void main() {
         return;
     }
 #endif
-    if (lit.w > 3.5) {
+    if (lit.w > 3.5 && lit.w != 6.0) {
+        discard;
+    }
+    if (lit.w == 6.0 && hash(gl_FragCoord.xy + fract(GameTime * 1200.0) * 61.0) > shown_of(int(area.x + 0.5), normalize(eye - origin))) {
+        // in the hands of somebody in the floor, which shows only some of its pixels as it can't be see-through
         discard;
     }
     if (lit.w > 1.5 && lit.w < 2.5) {
@@ -221,7 +226,7 @@ void main() {
     executeAlphaOnlyPhase(gl_FragCoord.z, c.a);
 #else
     c.rgb = mix(over.rgb, c.rgb, over.a);
-    if (lit.w > 0.5) {
+    if (lit.w > 0.5 && lit.w < 5.5) {
         c.rgb *= plain;
     } else {
         vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);

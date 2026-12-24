@@ -192,44 +192,6 @@ float web(vec2 xz, float time, float far) {
     return mix(1.65 * sum, 1.0, clamp(far * 14.0, 0.0, 1.0));
 }
 
-// How the surface of the water leans: slow waves, rings where drops come down, and those around whoever wades through it. `me`
-// is where it is from the camera.
-vec2 waves(vec2 xz, vec2 me, float time) {
-    const float ROUND = 6.2831853 / 240.0;
-    vec2 a = vec2(37.0, 61.0) * ROUND;
-    vec2 b = vec2(-73.0, 41.0) * ROUND;
-    vec2 c = vec2(118.0, -87.0) * ROUND;
-    vec2 lean = a * 0.0030 * cos(dot(xz, a) + time * 0.9) + b * 0.0022 * cos(dot(xz, b) - time * 1.1) + c * 0.0016 * cos(dot(xz, c) + time * 1.7);
-    vec2 d = vec2(-191.0, -223.0) * ROUND;
-    lean += d * 0.0008 * cos(dot(xz, d) + time * 2.6);
-    vec2 e = vec2(313.0, -152.0) * ROUND;
-    lean += e * 0.0005 * cos(dot(xz, e) - time * 3.3);
-    // nobody stands quite still
-    float off = length(me);
-    lean += me / max(off, 0.05) * 0.050 * exp(-off * 0.9) * smoothstep(0.10, 0.35, off) * cos(off * 15.0 - time * 5.5) * (0.65 + 0.35 * sin(time * 0.8));
-    vec2 q = xz / 2.0;
-    vec2 cell = floor(q);
-    for (int k = -1; k <= 1; k++) {
-        for (int i = -1; i <= 1; i++) {
-            vec2 s = cell + vec2(float(i), float(k));
-            vec2 name = mod(s, 120.0);
-            float each = 2.6 + 5.0 * hash(name + 41.0);
-            float beat = time / each + hash(name + 47.0);
-            // only some places drip
-            if (hash(name + 53.0) > 0.45) {
-                continue;
-            }
-            float age = fract(beat) * each;
-            vec2 from = (q - s - 0.2 - 0.6 * vec2(hash(name + 59.0), hash(name + 61.0))) * 2.0;
-            float far = length(from);
-            float ring = far - age * 0.55;
-            float much = exp(-age * 1.1) * exp(-ring * ring * 60.0) * smoothstep(2.0, 1.2, far);
-            lean += from / max(far, 0.02) * 0.16 * much * cos(ring * 48.0);
-        }
-    }
-    return lean;
-}
-
 // A floor of glazed tiles with clear water on some of it, and light playing on the bottom. `me` is where it is from the camera.
 Look flooded(sampler2D atlas, ivec2 corner, vec2 xz, vec2 me, float wide, float left, vec3 n, Now now) {
     float deep = depth_at(atlas, corner, xz, 0.80 * now.area.z);

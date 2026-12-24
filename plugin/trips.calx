@@ -18,6 +18,7 @@ import marks.{touches}
 import noises.{Ears, floor, listen}
 import pack.{ID, darken, pop, push, show_mode}
 import place.{WORLD}
+import puddles.{dry, wade}
 import sounds.{BEAT}
 import slips.{Landing, hidden_spot, named, slip_at}
 import spots.{comes_out}
@@ -246,6 +247,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try still_there(ctx, p, at, now)
         try uncover(ctx, p, now, false)
         try clear_away(ctx, p, now, false)
+        try wade(ctx, p, at, now)
         try mend(ctx, world, at, now)
         try tidy(ctx, world, at, now)
         if not (try ride_on(ctx, world, p, at, now)) {
@@ -294,6 +296,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try forget(ctx, p)
         try drop(ctx, p)
         try stand_up(ctx, p)
+        try dry(ctx, p)
         try uncover(ctx, p, 0, true)
         try clear_away(ctx, p, 0, true)
     }

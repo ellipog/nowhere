@@ -8,6 +8,8 @@
 #include <minecraft:projection.glsl>
 #include <minecraft:light.glsl>
 #include <backrooms:pieces.glsl>
+#include <backrooms:lamps.glsl>
+#include <backrooms:water.glsl>
 #if defined(GLINT) && !defined(GLINT_SPECIAL) && !defined(OIT_ALPHA_ONLY)
 // Furniture that's shown as items goes with what shines, so there's a program for just that
 #define THINGS
@@ -159,6 +161,17 @@ void main() {
     mat4 back = inverse(all_);
     vec4 center = back * vec4(0.0, 0.0, 1.0, 0.0);
     origin = abs(center.w) > 1e-9 ? center.xyz / center.w : vec3(0.0);
+    if (lit.w == 0.0 && lit.z > 0.99 && in_the_floor(Position.y - CameraOffset.y + float(CameraBlockPos.y))) {
+        // what someone's image in the floor holds, as entity.vsh has those
+        float up = float(CameraBlockPos.y - 64) - CameraOffset.y;
+        eye = turned_over(eye, origin, up, vec2(CameraBlockPos.xz - part_of(CameraBlockPos.xz, 240) * 240) - CameraOffset.xz, GameTime * 1200.0);
+        gl_Position = all_ * vec4(eye, 1.0);
+        normal.y = -normal.y;
+        vec3 way = eye - origin;
+        vec2 on = (origin + way * min((-up - origin.y) / min(way.y, -0.01), 1.0)).xz - CameraOffset.xz;
+        area = area_at(CameraBlockPos.xz + ivec2(floor(on)), fract(on));
+        lit.zw = vec2(0.72, 6.0);
+    }
 #ifndef OIT_ALPHA_ONLY
     if (thing) {
         lit.w = 3.0;

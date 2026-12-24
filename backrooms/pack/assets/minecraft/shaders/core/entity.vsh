@@ -11,7 +11,9 @@
 #include <minecraft:light.glsl>
 #endif
 #include <backrooms:pieces.glsl>
+#include <backrooms:lamps.glsl>
 #include <backrooms:glass.glsl>
+#include <backrooms:water.glsl>
 
 layout(location = 0) in vec3 Position;
 layout(location = 1) in vec4 Color;
@@ -92,8 +94,23 @@ void main() {
         gl_Position.z = nearer.z / nearer.w * gl_Position.w;
         glass.x = 4.0;
         lit.z = 0.72;
+    } else if (lit.z > 0.99 && in_the_floor(Position.y - CameraOffset.y + float(CameraBlockPos.y))) {
+        // in the floor
+        vec2 at = vec2(CameraBlockPos.xz - part_of(CameraBlockPos.xz, 240) * 240) - CameraOffset.xz;
+        eye = turned_over(eye, from, float(CameraBlockPos.y - 64) - CameraOffset.y, at, GameTime * 1200.0);
+        gl_Position = ProjMat * ModelViewMat * vec4(eye, 1.0);
+        normal.y = -normal.y;
+        glass.x = 3.0;
+        lit.z = 0.72;
+    } else if (lit.z > 0.99 && flames_in_the_floor(Position.y - CameraOffset.y + float(CameraBlockPos.y))) {
+        glass.x = 5.0;
     }
     vec2 place = Position.xz - CameraOffset.xz;
+    if (glass.x == 3.0) {
+        // where on the floor one sees it
+        vec3 way = eye - from;
+        place = (from + way * min((64.0 - float(CameraBlockPos.y) + CameraOffset.y - from.y) / min(way.y, -0.01), 1.0)).xz - CameraOffset.xz;
+    }
     area = area_at(CameraBlockPos.xz + ivec2(floor(place)), fract(place));
 
     plain = vec2(1.0);

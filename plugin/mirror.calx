@@ -40,8 +40,9 @@ fn worn(ctx: RegionCtx, p: Player) -> String ! AbiError {
     return "\{{out.join(",")}\}"
 }
 
-/// Puts someone's image at a place behind the glass, turned as `at` has it. It's on fire, which entity.vsh knows it by, and never shows.
-pub fn stand(ctx: RegionCtx, p: Player, at: Location, low: bool, slow: bool, image: mut Image) ! AbiError {
+/// Puts someone's image at a place, turned as `at` has it, with one of its hands as the one it has things in. It's on fire, which entity.vsh
+/// knows it by, and never shows.
+pub fn stand(ctx: RegionCtx, p: Player, at: Location, low: bool, slow: bool, hand: str, image: mut Image) ! AbiError {
     let pose = if low { "crouching" } else { "standing" }
     if image.entity != 0 {
         let entity = Entity { raw: image.entity }
@@ -54,6 +55,16 @@ pub fn stand(ctx: RegionCtx, p: Player, at: Location, low: bool, slow: bool, ima
             if slow {
                 let now = try worn(ctx, p)
                 if now != image.wears {
+                    // what isn't said stays as it is, so there's air where there's nothing any more
+                    var gone: List<String> = []
+                    for name in ["mainhand", "offhand", "head", "chest", "legs", "feet"] {
+                        if image.wears.contains("{name}:\{") and not now.contains("{name}:\{") {
+                            gone.push("{name}:\{id:\"minecraft:air\",count:1\}")
+                        }
+                    }
+                    if not gone.is_empty() {
+                        try ctx.entity_nbt_merge(entity, to_bytes(try made("\{equipment:\{{gone.join(",")}\}\}")))
+                    }
                     try ctx.entity_nbt_merge(entity, to_bytes(try made("\{equipment:{now}\}")))
                     image.wears = now
                 }
@@ -68,7 +79,7 @@ pub fn stand(ctx: RegionCtx, p: Player, at: Location, low: bool, slow: bool, ima
     let who = try ctx.player_uuid(p)
     let id = "[I;{half(who.most >> 32)},{half(who.most)},{half(who.least >> 32)},{half(who.least)}]"
     let wears = try worn(ctx, p)
-    let spec = try made("\{profile:\{id:{id},name:\"{try ctx.player_name(p)}\"{looks}\},main_hand:\"left\",pose:\"{pose}\",equipment:{wears},Rotation:[{at.yaw}f,{at.pitch}f],immovable:1b,hide_description:1b,HasVisualFire:1b,NoGravity:1b,Invulnerable:1b,Silent:1b\}")
+    let spec = try made("\{profile:\{id:{id},name:\"{try ctx.player_name(p)}\"{looks}\},main_hand:\"{hand}\",pose:\"{pose}\",equipment:{wears},Rotation:[{at.yaw}f,{at.pitch}f],immovable:1b,hide_description:1b,HasVisualFire:1b,NoGravity:1b,Invulnerable:1b,Silent:1b\}")
     let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:mannequin")
     image.entity = (try ctx.entity_spawn(World { raw: at.world }, kind, Vec3 { x: at.x, y: at.y, z: at.z }, to_bytes(spec))).raw
     image.low = low
