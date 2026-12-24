@@ -8,6 +8,7 @@
 uniform sampler2D InSampler;
 uniform sampler2D MeterSampler;
 uniform sampler2D FontSampler;
+uniform sampler2D MainSampler;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -28,6 +29,18 @@ void letter(vec2 pen, vec2 at, int code) {
 void number(vec2 pen, vec2 at, int n) {
     letter(pen, at, 48 + (n / 10) % 10);
     letter(pen, at + vec2(CELL.x - 2.0, 0.0), 48 + n % 10);
+}
+
+// Whether someone holds a sheet of paper before the lens, for which item.vsh puts a few pixels in the corner, or is right at a
+// computer's screen. What the camera writes would be in the way then.
+bool reads() {
+    ivec2 size = textureSize(MainSampler, 0);
+    vec3 a = texelFetch(MainSampler, ivec2(2, 2), 0).rgb * 255.0;
+    vec3 b = texelFetch(MainSampler, ivec2(2, size.y - 3), 0).rgb * 255.0;
+    const vec3 SIGN = vec3(17.0, 91.0, 203.0);
+    float y = float(CameraBlockPos.y) - CameraOffset.y;
+    // the same as at_a_screen in pieces.glsl
+    return distance(a, SIGN) < 3.0 || distance(b, SIGN) < 3.0 || y > 65.21 && y < 65.262;
 }
 
 void main() {
@@ -97,6 +110,10 @@ void main() {
         letter(pen, at + vec2(step_ * float(i), 0.0), day[i]);
     }
 
+    if (reads()) {
+        fragColor = vec4(c, 1.0);
+        return;
+    }
     c = mix(c, vec3(0.05, 0.5, 0.5), max(ink.g, round_) * 0.66);
     c = mix(c, vec3(0.93, 0.5, 0.5), ink.r);
     c = mix(c, vec3(0.40, 0.40, 0.86), red);

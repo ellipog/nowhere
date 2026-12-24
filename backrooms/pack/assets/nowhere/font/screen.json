@@ -1,6 +1,6 @@
 {"providers":[
 {"type":"space","advances":{" ":6,"":1,"":-1,"":2,"":-2,"":4,"":-4,"":8,"":-8,"":16,"":-16,"":32,"":-32,"":64,"":-64,"":128,"":-128,"":256,"":-256}},
 {"type":"bitmap","file":"nowhere:font/screen.png","height":10,"ascent":8,"chars":["!\"#$%&'()*+,-./0","123456789:;<=>?@","ABCDEFGHIJKLMNOP","QRSTUVWXYZ[\\]^_`","abcdefghijklmnop","qrstuvwxyz{|}~█▀","▄─┼\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"]},
-{"type":"bitmap","file":"nowhere:font/bar.png","height":10,"ascent":8,"chars":[""]},
+{"type":"bitmap","file":"nowhere:font/picked.png","height":10,"ascent":9,"chars":["","","","","",""]},
 {"type":"reference","id":"minecraft:default"}
 ]}

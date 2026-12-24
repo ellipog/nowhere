@@ -40,6 +40,13 @@ void main() {
         // out of sight
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     }
+    bool sign_ = all(lessThan(abs(Color.rgb * 255.0 - vec3(1.0, 2.0, 3.0)), vec3(0.4)));
+    if (sign_) {
+        // someone holds a sheet of paper, which the camcorder has to know: a few pixels in a corner, right before the camera
+        vec4 close = ProjMat * vec4(0.0, 0.0, -0.06, 1.0);
+        int c = gl_VertexIndex & 3;
+        gl_Position = vec4((c == 1 || c == 2) ? -0.99 : -1.0, c > 1 ? -0.99 : -1.0, close.z / close.w, 1.0);
+    }
     color = Color;
     eye = Position;
     normal = Normal;
@@ -56,6 +63,7 @@ void main() {
     over = texelFetch(Sampler1, UV1, 0);
     lit.xy = texelFetch(Sampler2, ivec2(0, 8), 0).rg;
 #endif
+    lit.w = sign_ ? 2.0 : lit.w;
     vec2 place = Position.xz - CameraOffset.xz;
     area = area_at(CameraBlockPos.xz + ivec2(floor(place)), fract(place));
     plain = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, vec4(1.0)).r;

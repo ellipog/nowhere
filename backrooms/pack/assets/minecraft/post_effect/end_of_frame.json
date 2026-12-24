@@ -95,6 +95,7 @@
             "inputs": [
                 { "sampler_name": "In", "target": "sensor" },
                 { "sampler_name": "Meter", "target": "meter" },
+                { "sampler_name": "Main", "target": "minecraft:main" },
                 { "sampler_name": "Font", "location": "camcorder:font", "width": 256, "height": 96 }
             ],
             "output": "record"

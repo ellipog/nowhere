@@ -1,1 +1,1 @@
-{ "model": { "type": "minecraft:model", "model": "nowhere:item/sheet" } }
+{ "model": { "type": "minecraft:model", "model": "nowhere:item/sheet", "tints": [{ "type": "minecraft:constant", "value": 66051 }] } }

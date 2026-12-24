@@ -25,6 +25,15 @@ layout(location = 0) out vec4 fragColor;
 #endif
 
 void main() {
+    if (lit.w > 1.5) {
+        // what tells the camcorder that someone reads. record.fsh knows this color
+#ifdef OIT_ALPHA_ONLY
+        discard;
+#else
+        fragColor = vec4(17.0, 91.0, 203.0, 255.0) / 255.0;
+#endif
+        return;
+    }
     vec4 c = texture(Sampler0, uv);
 #ifdef ALPHA_CUTOUT
     if (c.a < ALPHA_CUTOUT) {

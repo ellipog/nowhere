@@ -28,12 +28,10 @@ const ROWS: usize = 16
 const UNIT: f64 = 0.00169
 /// Letters left free on both sides, and lines for what a page says.
 const FREE: usize = 2
-/// What's behind a line that's picked, 36 letters wide.
-const BAR: str = "\u{E000}"
 const BODY: usize = 11
 const ROOM: usize = 36
 /// How far from the glass they see it, and ticks it takes to get there.
-const NEAR: f64 = 0.235
+const NEAR: f64 = 0.42
 const FLIGHT: i64 = 9
 /// Ticks it takes to start.
 const STARTS: i64 = 30
@@ -315,9 +313,10 @@ fn floats(all: List<f64>) -> Tag {
     return Tag.List(all.map(|v| Tag.Float(f32.nearest(v))))
 }
 
-/// The phosphor of a machine: what's written, what's less important, and what's behind a letter that's picked.
+/// The phosphor of a machine: what's written, what's less important, and a line that's picked. That one is less bright than what's written,
+/// or its glow would fill the letters in it.
 fn inks(s: Screen) -> (str, str, str) {
-    return [("#5dff96", "#2a8f52", "#052010"), ("#ffb648", "#a06a1c", "#241400"), ("#d3e3ff", "#6f83a8", "#0a1020"), ("#5dff96", "#2a8f52", "#052010")][usize(by_place(s.x, s.z, 97) % 4)]
+    return [("#5dff96", "#2a8f52", "#37b368"), ("#ffb648", "#a06a1c", "#c98a2e"), ("#d3e3ff", "#6f83a8", "#93a6cc"), ("#5dff96", "#2a8f52", "#37b368")][usize(by_place(s.x, s.z, 97) % 4)]
 }
 
 enum How {
@@ -367,6 +366,17 @@ fn shift(by: i32) -> String {
     return out
 }
 
+/// The same letters, dark in a lit line.
+fn turned_out(text: String) -> String {
+    var out = String()
+    for r in text.runes() {
+        let n = u32(r)
+        out.push(rune.try_from(0xE100 + (if n >= 32 and n < 127 { n } else { 32 })) ?? ' ')
+        out.push_str(shift(-1))
+    }
+    return out
+}
+
 /// Blocks and lines touch the next, for which they're one unit wider than a letter's place.
 fn close(text: String) -> String {
     var out = String()
@@ -412,7 +422,7 @@ fn lines_of(s: Screen, since: i64) -> List<Line> {
 
 /// All of it, as the text the game shows.
 fn drawn(s: Screen, since: i64) -> Tag {
-    let (ink, faint, dark) = inks(s)
+    let (ink, faint, bar) = inks(s)
     var runs: List<Tag> = []
     let add = |text: String, color: str| with([("text", Tag.String(text.copy())), ("color", Tag.String(String(color)))])
     let started = s.page != "start"
@@ -436,10 +446,7 @@ fn drawn(s: Screen, since: i64) -> Tag {
         match line.how {
             Plain => runs.push(add(close(text), ink)),
             Faint => runs.push(add(close(text), faint)),
-            Picked => {
-                runs.push(add("{BAR}{shift(-217)}", ink))
-                runs.push(add(text, dark))
-            }
+            Picked => runs.push(add(turned_out(text), bar)),
         }
         // the end of a line isn't a space, or it could be left out
         runs.push(add("{shift(6 * i32.wrap(u32.wrap(FREE)))}{if row < ROWS - 1 { "\n" } else { "" }}", ink))
@@ -455,6 +462,11 @@ fn draw(ctx: RegionCtx, s: Screen) ! AbiError {
 fn wrapped(text: String) -> List<String> {
     var out: List<String> = []
     for line in text.lines() {
+        // what fits stays as it is, with the spaces it begins with, or a map would lean
+        if long(line) <= ROOM {
+            out.push(line.copy())
+            continue
+        }
         var row = String()
         for word in line.split(" ") {
             let longer = if row.is_empty() { word.copy() } else { "{row} {word}" }
@@ -692,11 +704,12 @@ fn map(at: Location) -> String {
     let (rx, rz) = (-az, ax)
     let (x, z) = (floor(at.x), floor(at.z))
     var lines: List<String> = []
-    for row in 0..i32.wrap(u32.wrap(BODY)) {
+    let high = i32.wrap(u32.wrap(BODY)) - 1
+    for row in 0..high {
         var line = String()
         for column in 0..i32.wrap(u32.wrap(ROOM)) {
             let right = column - i32.wrap(u32.wrap(ROOM)) / 2
-            let up = i32.wrap(u32.wrap(BODY)) - 2 * row
+            let up = high - 2 * row
             if (up == 0 or up == 1) and right == 0 {
                 line.push('┼')
                 continue

@@ -7,10 +7,11 @@ import calcite.kit.{Event, to_bytes}
 import config.{Config}
 import held.{clicked}
 import lifts.{call, press}
-import noises.{AHEAD, Ears}
+import noises.{AHEAD, EYES, Ears, floor}
 import notes.{read}
 import pack.{hush}
 import sounds.{chance, play}
+import std.math.{PI, cos, sin}
 import std.nbt.{parse_snbt}
 import terminal.{pressed, sit}
 import inside.{is_inside}
@@ -35,11 +36,44 @@ pub fn touched(ctx: RegionCtx, e: Event) ! AbiError {
     if hand != some(HAND_MAIN) or not (try is_inside(ctx, p)) {
         return
     }
-    let at = pos ?? BlockPos {}
     let now = try ctx.server_tick()
     if (try pressed(ctx, p, now)) or (try clicked(ctx, p, now)) {
         return
     }
+    let clicked_at = pos ?? BlockPos {}
+    try touch(ctx, p, (try monitor(ctx, p)) ?? clicked_at, now)
+}
+
+/// The computer whose monitor a player looks at. What the server has there is a lot lower than that, so a click goes over it.
+fn monitor(ctx: RegionCtx, p: Player) -> BlockPos? ! AbiError {
+    let at = try ctx.player_location(p)
+    let world = World { raw: at.world }
+    let (yaw, pitch) = (f64(at.yaw) * PI / 180.0, f64(at.pitch) * PI / 180.0)
+    let (dx, dy, dz) = (-sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
+    var last = BlockPos { y: -1 }
+    var is_one = false
+    for i in 1..86 {
+        let far = f64(i) * 0.05
+        let (x, y, z) = (at.x + dx * far, at.y + EYES + dy * far, at.z + dz * far)
+        let here = BlockPos { x: floor(x), y: floor(y), z: floor(z) }
+        if here != last {
+            last = here
+            let ok(state) = ctx.block_get(world, here) else return none
+            let name = try ctx.block_state_name(state)
+            is_one = name.starts_with("nowhere:computer")
+            if name.starts_with("nowhere:wall") or name.starts_with("nowhere:panel") {
+                return none
+            }
+        }
+        let (u, v) = (x - f64(here.x) - 0.5, z - f64(here.z) - 0.5)
+        if is_one and y - f64(here.y) < 0.46 and u.abs() < 0.36 and v.abs() < 0.36 {
+            return some(here)
+        }
+    }
+    return none
+}
+
+fn touch(ctx: RegionCtx, p: Player, at: BlockPos, now: i64) ! AbiError {
     var hands = try Hands.of(ctx, p)
     if now < hands.busy {
         return
@@ -208,7 +242,12 @@ fn sell(ctx: RegionCtx, world: World, x: f64, z: f64, dx: f64, dz: f64) ! AbiErr
 pub fn swung(ctx: RegionCtx, e: Event) ! AbiError {
     let p = e.player("player") else return
     let now = try ctx.server_tick()
-    _ = (try pressed(ctx, p, now)) or (try clicked(ctx, p, now))
+    if (try pressed(ctx, p, now)) or (try clicked(ctx, p, now)) or not (try is_inside(ctx, p)) {
+        return
+    }
+    if let at = try monitor(ctx, p) {
+        try touch(ctx, p, at, now)
+    }
 }
 
 /// And one at what's before a machine's glass for whoever uses it.

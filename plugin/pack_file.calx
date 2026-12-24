@@ -1,3 +1,3 @@
 // Made by backrooms/tools/package.calx.
 
-pub const PACK: [u8; 17983581] = embed("pack.zip")
+pub const PACK: [u8; 17976186] = embed("pack.zip")

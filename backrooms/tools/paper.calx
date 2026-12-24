@@ -117,7 +117,7 @@ fn rules(from: f64) -> Image {
 
 
 fn line() -> Image {
-    return drawn(112.0, 4.0, 4.0, |x, y| {
+    return drawn(112.0, 4.0, 2.0, |x, y| {
         // typed as a row of dashes
         let ink = 0.75 + 0.45 * (noise(x * 0.9, y * 3.0, 4096, 4096, 33) - 0.5) - 0.4 * smooth(0.30, 0.42, ((x / 3.6) - (x / 3.6).floor() - 0.5).abs())
         (0.17, 0.16, 0.15, stroke(y - 0.9 + shake(x, 0.0, 0.25, 34), 0.62) * ink)
@@ -279,6 +279,9 @@ const MARKS: [(str, u32, i32, i32); 15] = [("rules", 0xE000, 70, 7), ("rules_bel
 fn picture(file: str, column: usize, row: usize, columns: usize, rows: usize, high: f64) -> i32 ! Error {
     let all = try Image.open("pack/assets/nowhere/textures/font/{file}.png")
     let (w, h) = (all.width() / columns, all.height() / rows)
+    if w > 256 or h > 256 {
+        panic("a letter in {file} is {w} by {h}, and the game shows none that's over 256")
+    }
     let one_ = all.crop(column * w, row * h, w, h)
     var last = 0usize
     for y in 0usize..h {
@@ -329,9 +332,19 @@ fn main() ! Error {
 
     // the sheet, as an item that's one block for 192 of the units writing is in
     let item = "pack/assets/nowhere"
-    try drawn(192.0, 192.0, 4.0, sheet).save("{item}/textures/item/sheet.png")
-    try write_text("{item}/models/item/sheet.json", "\{\n    \"textures\": \{ \"0\": \"nowhere:item/sheet\", \"particle\": \"nowhere:item/sheet\" \},\n    \"elements\": [\{ \"from\": [0, 0, 7.98], \"to\": [16, 16, 8], \"faces\": \{ \"north\": \{ \"uv\": [0, 0, 16, 16], \"texture\": \"#0\" \}, \"south\": \{ \"uv\": [16, 0, 0, 16], \"texture\": \"#0\" \} \} \}]\n\}\n")
-    try write_text("{item}/items/sheet.json", "\{ \"model\": \{ \"type\": \"minecraft:model\", \"model\": \"nowhere:item/sheet\" \} \}\n")
+    var paper = drawn(192.0, 192.0, 4.0, sheet)
+    for y in 0usize..paper.height() {
+        for x in 0usize..paper.width() {
+            // it's there or it isn't: anything in between, and the game would draw it after what's written on it
+            let c = paper.get(x, y)
+            paper.set(x, y, Color.rgba(c.r, c.g, c.b, if c.a > 127 { 255 } else { 0 }))
+        }
+    }
+    try paper.save("{item}/textures/item/sheet.png")
+    // The second box is nothing one sees on it. Its color has item.vsh put it in a corner of the picture, where the camcorder looks for it
+    // and leaves out what it writes over the picture
+    try write_text("{item}/models/item/sheet.json", "\{\n    \"textures\": \{ \"0\": \"nowhere:item/sheet\", \"particle\": \"nowhere:item/sheet\" \},\n    \"elements\": [\n        \{ \"from\": [0, 0, 7.98], \"to\": [16, 16, 8], \"faces\": \{ \"north\": \{ \"uv\": [0, 0, 16, 16], \"texture\": \"#0\" \}, \"south\": \{ \"uv\": [16, 0, 0, 16], \"texture\": \"#0\" \} \} \},\n        \{ \"from\": [7, 7, 7.98], \"to\": [9, 9, 8], \"faces\": \{ \"north\": \{ \"uv\": [7, 7, 9, 9], \"texture\": \"#0\", \"tintindex\": 0 \} \} \}\n    ]\n\}\n")
+    try write_text("{item}/items/sheet.json", "\{ \"model\": \{ \"type\": \"minecraft:model\", \"model\": \"nowhere:item/sheet\", \"tints\": [\{ \"type\": \"minecraft:constant\", \"value\": 66051 \}] \} \}\n")
 
     try rules(0.0).save("{art}/rules.png")
     try rules(70.0).save("{art}/rules_below.png")

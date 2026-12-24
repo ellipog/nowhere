@@ -52,6 +52,12 @@ final class Hands {
             case "type" -> {
                 for (char c : rest.toCharArray()) KEYS.add("" + c);
             }
+            // the wheel, one notch down or up
+            case "wheel" -> {
+                var hands = mc.player.getInventory();
+                hands.setSelectedSlot(Math.floorMod(hands.getSelectedSlot() + Integer.parseInt(rest), 9));
+            }
+            case "chat" -> mc.player.connection.sendChat(rest);
             case "button" -> {
                 for (GuiEventListener one : all(mc)) {
                     if (one instanceof AbstractButton button && button.getMessage().getString().equalsIgnoreCase(rest)) {

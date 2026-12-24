@@ -11,7 +11,7 @@ import std.nbt.{Tag, parse_snbt}
 
 /// How far from their eyes it is, and how big: the sheet is 192 of the units its writing is in, with some room around it.
 const FAR: f64 = 0.30
-const BIG: f64 = 0.44
+const BIG: f64 = 0.30
 /// Where the writing begins on the sheet, from its upper left corner.
 const LEFT: f64 = 36.0
 const TOP: f64 = 28.0

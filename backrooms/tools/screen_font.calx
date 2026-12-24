@@ -50,7 +50,7 @@ fn main() ! Error {
                     '▀' => y < 5,
                     '▄' => y >= 5,
                     '─' => y == 4,
-                    '┼' => (y == 4 or y == 5 or x == 2 or x == 3) and x < 5,
+                    '┼' => x > 0 and x < 5 and y > 2 and y < 7 and (y == 4 or y == 5 or x == 2 or x == 3),
                     _ => x < 5 and y < 9 and is_lit(code, x, y),
                 }
                 if not lit {
@@ -66,14 +66,30 @@ fn main() ! Error {
     }
     let to = "pack/assets/nowhere"
     try out.save("{to}/textures/font/screen.png")
-    // behind a line that's picked, all of it at once
-    var bar = Image.new(216, 40, Kind.Rgba, Color.rgba(255, 255, 255, 255))
-    for y in 0usize..40 {
-        for x in 0usize..216 {
-            bar.set(x, y, Color.rgba(255, 255, 255, u8.wrap(i32.saturate(235.0 * ROW[y % 4]))))
+    // the same letters left out of a lit block, for a line that's picked. They have numbers of their own, from the space on
+    var picked = Image.new(16 * 6 * FINE, 6 * 10 * FINE, Kind.Rgba, Color.rgba(255, 255, 255, 0))
+    var others: List<String> = []
+    for n in 0usize..96 {
+        if n % 16 == 0 {
+            others.push(String())
+        }
+        let last = others.len() - 1
+        others[last].push(rune.try_from(0xE120u32 + u32.wrap(n)) ?? ' ')
+        for y in 0usize..10 {
+            for x in 0usize..6 {
+                // it begins a dot over the letters, so none of them is right at its edge
+                if n > 0 and n < 95 and x < 5 and y > 0 and is_lit(n + 32, x, y - 1) {
+                    continue
+                }
+                for fy in 0..FINE {
+                    for fx in 0..FINE {
+                        picked.set((n % 16 * 6 + x) * FINE + fx, (n / 16 * 10 + y) * FINE + fy, Color.rgba(255, 255, 255, u8.wrap(i32.saturate(255.0 * ROW[fy]))))
+                    }
+                }
+            }
         }
     }
-    try bar.save("{to}/textures/font/bar.png")
+    try picked.save("{to}/textures/font/picked.png")
     var steps: List<String> = ["\" \":6"]
     for k in 0u32..9 {
         for (from, sign) in [(0xF800u32, ""), (0xF810, "-")] {
@@ -82,5 +98,5 @@ fn main() ! Error {
             steps.push("\"{one}\":{sign}{1 << k}")
         }
     }
-    try write_text("{to}/font/screen.json", "\{\"providers\":[\n\{\"type\":\"space\",\"advances\":\{{steps.join(",")}\}\},\n\{\"type\":\"bitmap\",\"file\":\"nowhere:font/screen.png\",\"height\":10,\"ascent\":8,\"chars\":[{lines.map(|l| "\"{l}\"").join(",")}]\},\n\{\"type\":\"bitmap\",\"file\":\"nowhere:font/bar.png\",\"height\":10,\"ascent\":8,\"chars\":[\"\u{E000}\"]\},\n\{\"type\":\"reference\",\"id\":\"minecraft:default\"\}\n]\}\n")
+    try write_text("{to}/font/screen.json", "\{\"providers\":[\n\{\"type\":\"space\",\"advances\":\{{steps.join(",")}\}\},\n\{\"type\":\"bitmap\",\"file\":\"nowhere:font/screen.png\",\"height\":10,\"ascent\":8,\"chars\":[{lines.map(|l| "\"{l}\"").join(",")}]\},\n\{\"type\":\"bitmap\",\"file\":\"nowhere:font/picked.png\",\"height\":10,\"ascent\":9,\"chars\":[{others.map(|l| "\"{l}\"").join(",")}]\},\n\{\"type\":\"reference\",\"id\":\"minecraft:default\"\}\n]\}\n")
 }
