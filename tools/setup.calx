@@ -19,7 +19,7 @@ const MOST: usize = 1 << 30
 
 /// What's at an address, or why it can't be had.
 fn body(url: String) -> List<u8> ! Error {
-    var headers = [Header { name: "User-Agent", value: "nowhere-setup" }]
+    var headers: List<Header> = [Header { name: "User-Agent", value: "nowhere-setup" }]
     // GitHub answers only so many questions an hour from an address without one, and a workflow shares its address with others
     if url.starts_with("https://api.github.com/") {
         if let token = variable("GITHUB_TOKEN") {
