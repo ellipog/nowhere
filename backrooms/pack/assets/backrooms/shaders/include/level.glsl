@@ -10,6 +10,7 @@
 #include <backrooms:stuff.glsl>
 #include <backrooms:hotel.glsl>
 #include <backrooms:cellar.glsl>
+#include <backrooms:wear.glsl>
 #include <backrooms:material.glsl>
 #include <backrooms:fine.glsl>
 #include <backrooms:overhead.glsl>
@@ -209,6 +210,7 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
             look = formed(atlas, corner, u, p.y, gx, gy, plane, int(hash(floor(p.xz / 40.0) + 3.0) * 4.0), left, n, right);
         } else {
             look = papered(atlas, corner, u, p.y, gx, gy, plane, strip, left, now.area.y, n, right);
+            worn(atlas, corner, look, u, p.y, max(max(length(gx), length(gy)), 0.0005), plane, left, now.area.y, spot, inside, n, right);
             shine = 0.02;
             of = Matter(0.50, 0.04, 0.0);
         }
