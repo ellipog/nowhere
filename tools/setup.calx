@@ -4,7 +4,7 @@
 //   calx run --release tools/setup.calx -- nightly-2026-12-24   that one
 
 import std.bytes.{hex}
-import std.env.{args, native_arch, os}
+import std.env.{args, native_arch, os, variable}
 import std.fs.{absolute, exists, is_file, make_dir_all, remove_dir_all, write}
 import std.hash.{sha256}
 import std.http
@@ -19,8 +19,14 @@ const MOST: usize = 1 << 30
 
 /// What's at an address, or why it can't be had.
 fn body(url: String) -> List<u8> ! Error {
-    let me = Header { name: "User-Agent", value: "nowhere-setup" }
-    var request = http.get(url.copy(), [me], 600000, MOST)
+    var headers = [Header { name: "User-Agent", value: "nowhere-setup" }]
+    // GitHub answers only so many questions an hour from an address without one, and a workflow shares its address with others
+    if url.starts_with("https://api.github.com/") {
+        if let token = variable("GITHUB_TOKEN") {
+            headers.push(Header { name: "Authorization", value: "Bearer {token}" })
+        }
+    }
+    var request = http.get(url.copy(), headers, 600000, MOST)
     let r = try request.wait()
     if r.status != 200 {
         fail "{url} answered {r.status}"

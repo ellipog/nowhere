@@ -18,6 +18,8 @@ import std.nbt.{parse_snbt}
 /// Ticks it stays open for, and takes to swing.
 const STAYS: i64 = 260
 const SWING: i64 = 14
+/// Ticks it stays open for after someone walked through.
+const AFTER: i64 = 50
 /// How far it opens, in degrees.
 const WIDE: f64 = 104.0
 /// How high up its two items are.
@@ -247,10 +249,9 @@ pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             changed = true
         }
         if now >= d.since + 5 and now < d.until and (try pass(ctx, world, d)) {
-            // it doesn't stay open behind them for long
-            let soon = d.until.min(now + 24)
-            changed = changed or soon != d.until
-            d.until = soon
+            // it doesn't stay open behind the last of them for long
+            d.until = now + AFTER
+            changed = true
         }
         if not d.shut and now >= d.until {
             try swing(ctx, world, d, 0.0)

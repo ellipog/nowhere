@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Get Calx and wasm-ld
         run: |
@@ -34,6 +34,8 @@ jobs:
           echo "$ld" >> "$GITHUB_PATH"
 
       - name: Get Calcite's plugin SDK
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: calx run --release tools/setup.calx
 
       - name: Build the pack and the plugin

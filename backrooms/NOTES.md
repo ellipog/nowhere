@@ -56,7 +56,7 @@
 
 In the game, on NVIDIA and Windows with Vulkan: slipping in and out through a wall, all the kinds of areas, the computers, papers, a vending machine, the lamps going out, the figure, a ride in a lift, and doors onto the damp offices, the pools, the hotel and a ward. The pack before the furniture was also on Linux, with Vulkan and OpenGL. The game's own code reads all of the models, block states and fonts. Not tested: AMD or Intel graphics, macOS, Sodium.
 
-`tools/bot.calx` in the repo's folder is a player without a window. With it on a test server: two people in one lift, a lift that was open as the server stopped, the same with a door, a door that was open as everyone left, slipping by command, by hidden spots and through other people's walls, the ways out, dying with `"stay"` and `"normal"`, turning the pack down, logging out in there, and `items` with full pockets and across a restart.
+`tools/bot.calx` in the repo's folder is a player without a window. With it on a test server: two people in one lift, a lift that was open as the server stopped, the same with a door, a door that was open as everyone left, three people at one door, two who click it at once, slipping by command, by hidden spots and through other people's walls, the ways out, dying with `"stay"`, `"leave"` and `"normal"`, the time limit, turning the pack down, logging out in there, and `items` with full pockets and across a restart.
 
 ## The test client
 
