@@ -137,7 +137,9 @@ pub fn applied(state: String) -> (List<List<Json>>, bool) ! Error {
     if out.len() == 0 {
         fail "{file} has nothing for {state}"
     }
-    return (out, parted)
+    // but not what it looks like anywhere else, which some have too. That's a whole block
+    let ours = out.filter(|all| not all.any(|m| ((m.get("model") ?? Json.Null).as_str() ?? String()).starts_with("backrooms:block/ever_")))
+    return (ours, parted)
 }
 
 fn number(j: Json, path: String) -> f64 {
