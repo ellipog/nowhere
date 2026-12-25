@@ -7,7 +7,7 @@ module things
 
 import calcite.{AbiError, Player, RegionCtx}
 import calcite.attrs.{Owner, nbt, session}
-import level.{BOTTOM, D, FURNITURE_FIRST, LAYERS as HIGH, LEVEL, W, WHEN, WITH_CHAIR, WITH_HOLE}
+import level.{BOTTOM, D, FURNITURE_FIRST, LAYERS as HIGH, LEVEL, STATES, W, WHEN, WITH_CHAIR, WITH_HOLE}
 import looks.{LAYERS, LAYERS_FIRST, MODELS}
 import mirror.{put_text}
 import picks.{pick as choose, seed_at}
@@ -45,13 +45,17 @@ pub struct Thing {
     pub x: i32
     pub y: i32
     pub z: i32
+    /// How much it lights up, and which part of it does. See glows.calx.
+    pub lit: i32 = 0
+    pub part: i32 = 0
 }
 
 /// What one sees them through: the block of a door, or the left one of a lift.
 pub struct Opening {
     pub x: i32
     pub z: i32
-    /// Which way one goes through, from north around by the east, and 4 more for a lift's car. With 8 it's the car itself.
+    /// Which way one goes through, from north around by the east, and 4 more for a lift's car. With 8 it's the car itself, and with 12
+    /// something that lights up.
     pub way: i32
     /// How far it is from there to where one gets. For a lift it's what its car does.
     pub dx: i32
@@ -209,21 +213,68 @@ pub fn behind(o: Opening) -> List<Thing> {
     var out: List<Thing> = []
     for (_, n) in near {
         let (x, y, z, state) = found[n]
-        for l in LAYERS_FIRST[state]..LAYERS_FIRST[state + 1] {
-            let (first, many, turn, parts) = LAYERS[usize(l)]
-            let which = choose(seed_at(x, y, z), parts, usize(many))
-            if o.way > 3 and MODELS[usize(first) + which] == "lift" and (x - o.x).abs().max((z - o.z).abs()) <= 1 {
-                // the lift one looks out of is open, and here its doors are shut
-                continue
-            }
-            out.push(Thing { model: String(MODELS[usize(first) + which]), turn: i32(turn), x: x, y: y, z: z })
-        }
+        // the lift one looks out of is open, and here its doors are shut
+        let front = o.way > 3 and (x - o.x).abs().max((z - o.z).abs()) <= 1
+        out.extend(models_of(state, x, y, z).filter(|t| not front or t.model != "lift"))
         if out.len() >= MOST {
             break
         }
     }
     out.truncate(MOST)
     return out
+}
+
+/// The models of one of the level's states, by its number, for where it is.
+fn models_of(state: usize, x: i32, y: i32, z: i32) -> List<Thing> {
+    var out: List<Thing> = []
+    for l in LAYERS_FIRST[state]..LAYERS_FIRST[state + 1] {
+        let (first, many, turn, parts) = LAYERS[usize(l)]
+        let which = choose(seed_at(x, y, z), parts, usize(many))
+        out.push(Thing { model: String(MODELS[usize(first) + which]), turn: i32(turn), x: x, y: y, z: z })
+    }
+    return out
+}
+
+/// The same by its name. There are none for a state the level doesn't begin with.
+pub fn looks_of(state: String, x: i32, y: i32, z: i32) -> List<Thing> {
+    for (n, its) in STATES.enumerate() {
+        if its == state {
+            return models_of(n, x, y, z)
+        }
+    }
+    return []
+}
+
+/// What lights up for somebody, of which there's only one at a time. It's as `reveal` has them.
+const LIGHTS: i32 = 12
+
+/// Has something light up for somebody, so much. `anew` is for when it isn't what did until now.
+pub fn light_up(ctx: RegionCtx, p: Player, all: List<Thing>, much: i32, anew: bool) ! AbiError {
+    if anew {
+        try put_out(ctx, p)
+    }
+    var lit = all.copy()
+    for t in mut lit {
+        t.lit = much
+    }
+    // it's taken away when they look elsewhere, not after a while
+    try reveal(ctx, p, Opening { x: all[0].x, z: all[0].z, way: LIGHTS, dx: 0, dz: 0, car: 0 }, lit, true, 0, i64.MAX)
+}
+
+/// Has nothing light up for somebody any more.
+pub fn put_out(ctx: RegionCtx, p: Player) ! AbiError {
+    var t = try Things.of(ctx, p)
+    var had = false
+    for s in t.all {
+        if s.kind == LIGHTS >> 2 {
+            try take(ctx, p, numbers(Opening { x: s.x, z: s.z, way: LIGHTS, dx: 0, dz: 0, car: 0 }, true), s.many)
+            had = true
+        }
+    }
+    if had {
+        t.all.retain(|s| s.kind != LIGHTS >> 2)
+        try t.put(ctx, p)
+    }
 }
 
 /// A lift's car as if it were furniture.
@@ -315,7 +366,7 @@ fn put(ctx: RegionCtx, p: Player, number: usize, o: Opening, t: Thing, there: bo
     // what it is, as item.vsh reads it
     let lift = o.way > 3
     let bits = if there {
-        u32.wrap(t.x & 63) | u32.wrap(t.z & 63) << 6
+        u32.wrap(t.x & 63) | u32.wrap(t.z & 63) << 6 | u32.wrap(t.lit) << 12 | u32.wrap(t.part) << 15
     } else {
         u32.wrap(o.x & 63) | u32.wrap(o.z & 63) << 6 | u32.wrap(o.way) << 12 | u32.wrap(if lift { o.car } else { (o.dx + 146) * 293 + o.dz + 146 }) << 15
     }

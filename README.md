@@ -37,6 +37,7 @@ The settings are in `plugins/nowhere/config.toml`:
 | `papers` | `true` | papers, boards, drawers and beds have something to read |
 | `lifts` | `true` | people can call the lifts and ride them |
 | `doors` | `true` | some doors open, onto a place somewhere else in the level |
+| `highlights` | `true` | what you can use lights up while you look at it |
 | `ask_at_join` | `true` | send the resource pack at join, not at the first slip |
 | `sodium_hint` | `true` | tell players once that there's `/sodium` |
 | `question` | | what the question says |

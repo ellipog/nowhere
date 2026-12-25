@@ -1,0 +1,285 @@
+/// What somebody can use lights up a little while they look at it, and more for a moment as they click it.
+///
+/// It's a copy of the thing that only their own game has, right on top of the level's own, see things.calx. Of a lift it's just the button.
+module glows
+
+import calcite.{AbiError, BlockPos, Location, Player, RegionCtx, Task, Uuid, World}
+import calcite.attrs.{Owner, session, task}
+import calcite.kit.{TaskOn, from_bytes, to_bytes}
+import config.{Config}
+import held.{Held}
+import level.{BLOCKS}
+import lifts.{button_at, front_at}
+import load.{room}
+import noises.{EYES, floor}
+import papers.{Reader, on}
+import place.{is_level}
+import std.math.{PI, cos, sin}
+import terminal.{Screen}
+import things.{Thing, car_of, light_up, looks_of, put_out}
+
+/// How far they reach, and how high their eyes are when they sneak.
+const REACH: f64 = 4.5
+const LOW: f64 = 1.27
+/// Ticks between two looks at what's before them, how long it's bright for, and how long after its last look a task is gone for sure.
+const STEP: i64 = 2
+const BRIGHT: i64 = 5
+const LOST: i64 = 60
+/// What stands on desks, which one sees a monitor over.
+const ON_DESKS: [str; 5] = ["computer", "computer_on", "papers", "phone", "plant"]
+/// Things of two blocks, the lower one of each.
+const TALL: [str; 4] = ["door", "vending", "pool_locker", "boiler"]
+
+/// The numbers level.glsl and lift.glsl have for how a thing lights up, and for which part of it does: all, the button that calls a lift, or
+/// one of those in its car from this on.
+const LOOKED_AT: i32 = 1
+const CLICKED: i32 = 2
+const CALLS: i32 = 1
+const IN_CAR: i32 = 2
+
+@session(per: Owner.Player)
+pub struct Glows {
+    pub task: u64 = 0
+    pub seen: i64 = 0
+    /// The block they look at, if it's one of the level's, and what of it lights up, if anything does, and how much.
+    pub block: String = String()
+    pub what: String = String()
+    pub much: i32 = 0
+    /// Until when it's bright.
+    pub bright: i64 = 0
+}
+
+/// Something that lights up: what tells it from others, and the models it's made of.
+struct Lit {
+    what: String
+    all: List<Thing>
+}
+
+/// Sees every beat whether somebody has to have one.
+pub fn glow(ctx: RegionCtx, p: Player, now: i64) ! AbiError {
+    var g = try Glows.of(ctx, p)
+    if (try Config.get(ctx)).highlights and (g.task == 0 or now - g.seen > LOST) {
+        stop(ctx, g.task)
+        g.task = (try GlowOn.after(ctx, TaskOn.Player(p), 1, u32.wrap(STEP), to_bytes((try ctx.player_uuid(p)).to_nbt()))).raw
+        g.seen = now
+        try g.put(ctx, p)
+    }
+}
+
+fn stop(ctx: RegionCtx, raw: u64) {
+    if raw != 0 {
+        match ctx.task_cancel(Task { raw: raw }) {
+            ok => {},
+            // it's gone already
+            err(_) => {},
+        }
+    }
+}
+
+@task
+pub fn glow_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    let ok(uuid) = Uuid.from_nbt(try from_bytes(captures)) else return
+    let ok(p) = ctx.player_by_uuid(uuid) else return
+    if not (try room(ctx, 60)) {
+        return
+    }
+    var g = try Glows.of(ctx, p)
+    let at = try ctx.player_location(p)
+    let now = try ctx.server_tick()
+    if not is_level(try ctx.world_name(World { raw: at.world })) or not (try Config.get(ctx)).highlights {
+        try put_out(ctx, p)
+        let raw = g.task
+        try Glows.clear(ctx, p)
+        stop(ctx, raw)
+        return
+    }
+    g.seen = now
+    try show(ctx, p, at, now, mut g)
+    try g.put(ctx, p)
+}
+
+/// Has it be bright for a moment, right away.
+pub fn flash(ctx: RegionCtx, p: Player, now: i64) ! AbiError {
+    var g = try Glows.of(ctx, p)
+    if g.what.is_empty() {
+        return
+    }
+    g.bright = now + BRIGHT
+    try show(ctx, p, try ctx.player_location(p), now, mut g)
+    try g.put(ctx, p)
+}
+
+fn show(ctx: RegionCtx, p: Player, at: Location, now: i64, g: mut Glows) ! AbiError {
+    let much = if now < g.bright { CLICKED } else { LOOKED_AT }
+    let world = World { raw: at.world }
+    var it: Lit? = none
+    if (try Held.of(ctx, p)).sheet == 0 and (try Screen.of(ctx, p)).glass == 0 {
+        if let (x, z, faces, row) = try button_at(ctx, p, at) {
+            var car = car_of(x, z, faces, "car")
+            car.part = IN_CAR + row
+            it = some(Lit { what: "{x} {z} {row}", all: [car] })
+            g.block = String()
+        } else if let hit = try aim(ctx, p, at) {
+            let pos = (try monitor(ctx, p, some(hit))) ?? hit
+            let state = try ctx.block_state_name(try ctx.block_get(world, pos))
+            let block = "{pos.x} {pos.y} {pos.z} {state}"
+            if block == g.block and (much == g.much or g.what.is_empty()) {
+                return
+            }
+            g.block = block
+            it = try of_block(ctx, world, pos, state)
+        }
+    }
+    let lit = it else {
+        if not g.what.is_empty() {
+            try put_out(ctx, p)
+            g.what = String()
+        }
+        return
+    }
+    if lit.what != g.what or much != g.much {
+        try light_up(ctx, p, lit.all, much, lit.what != g.what)
+        g.what = lit.what
+        g.much = much
+    }
+}
+
+/// What lights up of a block, if it does anything.
+fn of_block(ctx: RegionCtx, world: World, pos: BlockPos, state: String) -> Lit? ! AbiError {
+    let name = name_of(state)
+    let cfg = try Config.get(ctx)
+    if name == "wall" or name.starts_with("lift") {
+        if not cfg.lifts {
+            return none
+        }
+        let (x, y, z, its) = (try front_at(ctx, world, pos.x, pos.z)) else return none
+        var all = looks_of(its, x, y, z)
+        for t in mut all {
+            t.part = CALLS
+        }
+        return some(Lit { what: "{x} {z} lift", all: all })
+    }
+    if not does(name, cfg, pos) {
+        return none
+    }
+    var all = looks_of(state, pos.x, pos.y, pos.z)
+    // the other half of it
+    let (other, y) = if name.ends_with("_top") { (name.replace("_top", ""), pos.y - 1) } else if TALL.any(|t| t == name) { ("{name}_top", pos.y + 1) } else { (String(), 0) }
+    if not other.is_empty() {
+        let its = try ctx.block_state_name(try ctx.block_get(world, BlockPos { x: pos.x, y: y, z: pos.z }))
+        if name_of(its) == other {
+            all.extend(looks_of(its, pos.x, y, pos.z))
+        }
+    }
+    if all.is_empty() {
+        return none
+    }
+    return some(Lit { what: "{pos.x} {if other.is_empty() { pos.y } else { pos.y.min(y) }} {pos.z} {name.replace("_top", "")}", all: all })
+}
+
+/// Whether something happens when somebody clicks a thing. hands.calx has what.
+fn does(name: String, cfg: Config, at: BlockPos) -> bool {
+    match name {
+        "phone" | "counter" | "vending" | "vending_top" | "tv" | "switch" | "fuse_box" | "copier" | "cooler" | "window" | "radiator" | "sink" | "shower" | "door" | "door_top" | "room_door" | "rungs" | "valve" | "barrel" | "cabinet" | "pool_locker" | "pool_locker_top" | "boiler" | "boiler_top" => {
+            return true
+        }
+        "computer" | "computer_on" => {
+            return cfg.computers
+        }
+        "papers" | "board" | "bedside" | "side_table" | "suitcase" | "bed_foot" => {
+            return cfg.papers and not on(name, at.x, at.z, Reader {}).is_empty()
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
+fn name_of(state: String) -> String {
+    return state[(state.find(":") ?? 0) + 1..state.find("[") ?? state.len()]
+}
+
+/// From where to where a block of the level is there for a click, from its floor up.
+fn outline(name: String) -> (f64, f64) {
+    for (its, definition) in BLOCKS {
+        if its == name {
+            let (_, rest) = definition.split_once("outline:[[") else return (0.0, 1.0)
+            let (box, _) = rest.split_once("]") else return (0.0, 1.0)
+            let all = box.split(",").map(|v| f64.parse(v.trim().replace("d", "")) ?? 0.0)
+            return if all.len() == 6 { (all[1] / 16.0, all[4] / 16.0) } else { (0.0, 1.0) }
+        }
+    }
+    return (0.0, 1.0)
+}
+
+/// The block somebody's game has them look at.
+fn aim(ctx: RegionCtx, p: Player, at: Location) -> BlockPos? ! AbiError {
+    let world = World { raw: at.world }
+    let low = (try ctx.entity_snapshot(try ctx.player_entity(p))).flags & 2 != 0
+    let (yaw, pitch) = (f64(at.yaw) * PI / 180.0, f64(at.pitch) * PI / 180.0)
+    let way = [-sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch)]
+    let from = [at.x, at.y + (if low { LOW } else { EYES }), at.z]
+    var cell = [floor(from[0]), floor(from[1]), floor(from[2])]
+    var far = 0.0
+    while far < REACH {
+        // where the ray gets out of this block
+        var next = 100.0
+        var over = 0usize
+        for i in 0usize..3 {
+            if way[i].abs() > 1.0e-9 {
+                let t = (f64(cell[i]) + (if way[i] > 0.0 { 1.0 } else { 0.0 }) - from[i]) / way[i]
+                if t < next {
+                    next = t
+                    over = i
+                }
+            }
+        }
+        let here = BlockPos { x: cell[0], y: cell[1], z: cell[2] }
+        let ok(raw) = ctx.block_get(world, here) else return none
+        let state = try ctx.block_state_name(raw)
+        if state.starts_with("nowhere:") {
+            let (bottom, top) = outline(name_of(state))
+            let (a, b) = (from[1] + way[1] * far - f64(cell[1]), from[1] + way[1] * next.min(REACH) - f64(cell[1]))
+            if a.min(b) < top and a.max(b) > bottom {
+                return some(here)
+            }
+        }
+        far = next
+        cell[over] += if way[over] > 0.0 { 1 } else { -1 }
+    }
+    return none
+}
+
+/// The computer whose monitor a player looks at, before the block their click went to if it did to one. What the server has there is a lot
+/// lower than that, so a click goes over it.
+pub fn monitor(ctx: RegionCtx, p: Player, until: BlockPos?) -> BlockPos? ! AbiError {
+    let at = try ctx.player_location(p)
+    let world = World { raw: at.world }
+    let (yaw, pitch) = (f64(at.yaw) * PI / 180.0, f64(at.pitch) * PI / 180.0)
+    let (dx, dy, dz) = (-sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
+    var last = BlockPos { y: -1 }
+    var is_one = false
+    for i in 1..86 {
+        let far = f64(i) * 0.05
+        let (x, y, z) = (at.x + dx * far, at.y + EYES + dy * far, at.z + dz * far)
+        let here = BlockPos { x: floor(x), y: floor(y), z: floor(z) }
+        if here != last {
+            if some(last) == until {
+                return none
+            }
+            last = here
+            let ok(state) = ctx.block_get(world, here) else return none
+            let name = try ctx.block_state_name(state)
+            is_one = name.starts_with("nowhere:computer")
+            if name.starts_with("nowhere:") and not ON_DESKS.any(|n| name["nowhere:".len()..name.find("[") ?? name.len()] == n) {
+                // a wall, or a door with another room behind it
+                return none
+            }
+        }
+        let (u, v) = (x - f64(here.x) - 0.5, z - f64(here.z) - 0.5)
+        if is_one and y - f64(here.y) < 0.46 and u.abs() < 0.36 and v.abs() < 0.36 {
+            return some(here)
+        }
+    }
+    return none
+}

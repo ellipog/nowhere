@@ -1,6 +1,16 @@
 // Furniture that's shown as items: what one sees of it through a door that's open or out of a lift, and what stands in for the level's own for
 // a moment after somebody got there. It looks just as the blocks do, as it's drawn by level.glsl too. It comes after that.
 
+// How much something lights up that somebody looks at, or has just clicked with 2. plugin/glows.calx says which.
+float lights_up_by(int how, float time) {
+    return how > 1 ? 1.6 : 0.62 + 0.14 * sin(time * 4.2);
+}
+
+// Whether a place on a lift's front, from the middle of its left block's floor, is of the button beside it.
+bool calls_a_lift(vec3 at) {
+    return abs(at.y - 1.0875) < 0.14 && length(at.xz) > 1.4670;
+}
+
 // How far it is along `way` from `origin` to the opening one sees it through, and to where the wall that's in ends, both from the camera.
 // `far` is how far off the thing is. Under 0 if it can't be seen through that.
 vec2 through_opening(vec3 origin, vec3 way, vec3 door, ivec2 is, float time) {

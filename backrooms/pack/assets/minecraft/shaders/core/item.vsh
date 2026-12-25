@@ -111,6 +111,11 @@ void thing_at_last(vec3 at, bool through) {
         at = there - out_;
     }
     eye = at;
+    if (!through) {
+        // how much it lights up, which part of it does, and its middle
+        door_is = ivec2(bits >> 12 & 7u, bits >> 15 & 7u);
+        door = vec3(vec2(cell - base.xy) + 0.5, 0.0).xzy;
+    }
     base.z = sets_around(cell);
     area = area_at(cell, there.xz - vec2(cell - base.xy));
     lit.w = through ? 8.0 : 9.0;
@@ -223,6 +228,11 @@ void main() {
         over = find_level(Sampler0, UV0, sheet) ? matter_of(UV0 * vec2(textureSize(Sampler0, 0)) - vec2(sheet)) : vec4(0.0);
         thing_at_last(Position - vec3(0.0, Position.y < 1536.0 ? 1024.0 : 2048.0, 0.0), Position.y < 1536.0);
         gl_Position = all_ * vec4(eye, 1.0);
+        if (lit.w == 9.0 && door_is.x > 0) {
+            // right before the one that's always there
+            vec4 nearer = all_ * vec4(eye - normalize(eye) * 0.004, 1.0);
+            gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+        }
         deep = vec4(all_[0][2], all_[1][2], all_[2][2], all_[3][2]);
         wide = vec4(all_[0][3], all_[1][3], all_[2][3], all_[3][3]);
     }

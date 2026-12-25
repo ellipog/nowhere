@@ -72,6 +72,12 @@ const int LABELS[35] = int[35](
     79, 70, 70, 73, 67, 69, 83,
     67, 69, 76, 76, 65, 82, 32);
 
+// Which of them somebody looks at, from the top, for what's drawn over the plate then, and how much it lights up. Then `on_button` says
+// whether a pixel is of that one.
+int lit_button = -1;
+float lit_much = 0.0;
+bool on_button = false;
+
 vec3 lift_plate(sampler2D atlas, ivec2 corner, vec2 at, float w, vec3 light, int state, Now now) {
     vec3 worn = stain(atlas, corner, at * vec2(1.1, 0.7));
     vec3 c = BRONZE * (0.75 + 0.5 * worn.b);
@@ -108,6 +114,12 @@ vec3 lift_plate(sampler2D atlas, ivec2 corner, vec2 at, float w, vec3 light, int
         vec3 face = row == 5 ? vec3(0.42, 0.030, 0.020) : vec3(0.62, 0.58, 0.46);
         c = mix(c, vec3(0.020, 0.014, 0.008), clamp((0.0310 - r) / w + 0.5, 0.0, 1.0));
         c = mix(c, face * light * (1.0 - 0.35 * smoothstep(-0.02, 0.02, b.y)) + (row == 5 ? vec3(0.0) : vec3(0.16, 0.10, 0.03)), clamp((0.0265 - r) / w + 0.5, 0.0, 1.0));
+        if (row == lit_button) {
+            // there's a lamp in it, and that shows most in the gap around it
+            on_button = r < 0.052;
+            vec3 warm = row == 5 ? vec3(1.0, 0.16, 0.08) : vec3(1.0, 0.62, 0.24);
+            c += warm * lit_much * (0.55 * clamp((0.0265 - r) / w + 0.5, 0.0, 1.0) + 1.5 * exp(-pow((r - 0.0290) / 0.0030, 2.0)) + 0.30 * smoothstep(0.052, 0.029, r));
+        }
         vec2 d = (vec2(at.x - 0.102, b.y + 0.021)) / 0.0042;
         int n = int(floor(d.x / 6.0));
         if (row < 5 && n >= 0 && n < 7 && d.y > 0.0 && d.y < 10.0) {

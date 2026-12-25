@@ -267,28 +267,43 @@ pub fn call(ctx: RegionCtx, world: World, p: Player, x: i32, z: i32, now: i64) -
     return true
 }
 
-/// A button in the car, if someone looks at one.
-pub fn press(ctx: RegionCtx, world: World, p: Player, now: i64) -> bool ! AbiError {
+/// The lift a block of wall belongs to, as its button is there to call it: where its left block is, and that block's state. There's none once
+/// somebody has.
+pub fn front_at(ctx: RegionCtx, world: World, x: i32, z: i32) -> (i32, i32, i32, String)? ! AbiError {
+    let s = lift_at(x, z) else return none
+    let y = Landing.y() + 1
+    let state = try ctx.block_state_name(try ctx.block_get(world, BlockPos { x: s.x, y: y, z: s.z }))
+    return if state.starts_with("nowhere:lift[") { some((s.x, y, s.z, state)) } else { none }
+}
+
+/// The button in a car that someone looks at: the lift's left block, which way it faces, and which button from the top.
+pub fn button_at(ctx: RegionCtx, p: Player, at: Location) -> (i32, i32, i32, i32)? ! AbiError {
     let ride = try Ride.of(ctx, p)
     if not ride.rides {
-        return false
+        return none
     }
-    let at = try ctx.player_location(p)
     let (yaw, pitch) = (f64(at.yaw) * PI / 180.0, f64(at.pitch) * PI / 180.0)
     let (right, deep) = ride.spot.within(at.x, at.z)
     let (tx, tz) = (-sin(yaw) * cos(pitch), cos(yaw) * cos(pitch))
     let (ahead_right, ahead_deep) = ride.spot.within(at.x + tx, at.z + tz)
     let toward = ahead_right - right
     if toward < 0.05 {
-        return false
+        return none
     }
     // where on the wall at their right hand as they came in. lift.glsl has the same numbers for the plate
     let far = (WIDE - right) / toward
     let (across, down) = (0.55 - deep - (ahead_deep - deep) * far, 1.78 - (at.y + EYES - f64(Landing.y() + UP) - sin(pitch) * far))
     if across < -0.05 or across > 0.35 or down < 0.15 or down > 0.80 {
-        return false
+        return none
     }
-    let row = floor((down - 0.175) / 0.096).max(0).min(5)
+    return some((ride.spot.x, ride.spot.z, ride.spot.faces, floor((down - 0.175) / 0.096).max(0).min(5)))
+}
+
+/// Has one of those do something, if someone looks at one.
+pub fn press(ctx: RegionCtx, world: World, p: Player, now: i64) -> bool ! AbiError {
+    let at = try ctx.player_location(p)
+    let (_, _, _, row) = (try button_at(ctx, p, at)) else return false
+    let ride = try Ride.of(ctx, p)
     let (bx, bz) = ride.spot.outside(WIDE - 0.05, 0.4)
     try play(ctx, p, "click", bx, at.y + 1.2, bz, 0.9, 1.0)
     let chunk = try ctx.chunk_at(world, ride.spot.x >> 4, ride.spot.z >> 4)

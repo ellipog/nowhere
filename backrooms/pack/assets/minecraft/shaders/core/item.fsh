@@ -159,7 +159,24 @@ vec3 furniture_there() {
     ivec2 from = part_of(base.xy + ivec2(floor(there.xz)), 240) * 240;
     seen_from = origin;
     matter = over;
+    bool lights_up = lit.w == 9.0 && door_is.x > 0;
+    float much = lights_up ? lights_up_by(door_is.x, time) : 0.0;
+    if (lights_up && door_is.y > 1) {
+        lit_button = door_is.y - 2;
+        lit_much = much;
+    }
     vec3 c = draw_level(Sampler0, corner, uv, there + vec3(base.xy - from, 0.0).xzy, from, eye, plain, base.z, px, py, tx, ty, now);
+    if (lights_up) {
+        if (door_is.y > 1 ? !on_button : door_is.y == 1 && !calls_a_lift(there - door)) {
+            discard;
+        }
+        if (door_is.y < 2) {
+            // less where it's bright already, or white things burn out
+            vec3 left = max(0.92 - c, 0.0);
+            c += much * left * (0.75 * c + vec3(0.150, 0.120, 0.065) * (door_is.y == 1 ? 2.0 : 1.0));
+        }
+        return c;
+    }
     if (further_in > 0.0) {
         vec4 at = vec4(eye + normalize(eye - origin) * further_in, 1.0);
         gl_FragDepth = dot(deep, at) / dot(wide, at);

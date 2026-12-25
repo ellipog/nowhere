@@ -10,6 +10,7 @@ import doors.{Creak, Doors, Hinges}
 import figure.{Figure, Left}
 import hands.{Hands, Poked, Swung, Touched}
 import glasses.{Glass, Reflects}
+import glows.{GlowOn, Glows}
 import held.{Gone, Held, QuitReading, Raise}
 import lamps.{Lamps, Watch}
 import lifts.{Lifts, Ride, Turn}
@@ -93,6 +94,8 @@ pub struct NowherePlugin {
     with_sodium: WithSodium
     glass: Glass
     reflects: Reflects
+    glows: Glows
+    glow_on: GlowOn
     wades: Wades
     wade_on: WadeOn
     dry_out: DryOut
