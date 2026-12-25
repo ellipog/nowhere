@@ -105,6 +105,17 @@ pub fn kind_at(x: i32, z: i32) -> i32 {
     return AREAS[usize(pick(nearest.0, nearest.1, 79) % 16)]
 }
 
+/// The square of the areas a block is in.
+pub fn square_of(x: i32, z: i32) -> (i32, i32) {
+    return (x.floor_div(AREA), z.floor_div(AREA))
+}
+
+/// The middle of the area that belongs to one of those, and its kind.
+pub fn area_of(sx: i32, sz: i32) -> (i32, i32, i32) {
+    let half = u32.wrap(AREA / 2)
+    return (sx * AREA + AREA / 4 + i32.wrap(pick(sx, sz, 71) % half), sz * AREA + AREA / 4 + i32.wrap(pick(sx, sz, 73) % half), AREAS[usize(pick(sx, sz, 79) % 16)])
+}
+
 /// The kind of area the middle of a piece is in.
 pub fn kind_of(x: i32, z: i32) -> i32 {
     return kind_at(x * SIDE + SIDE / 2, z * SIDE + SIDE / 2)

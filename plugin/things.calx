@@ -7,15 +7,12 @@ module things
 
 import calcite.{AbiError, Player, RegionCtx}
 import calcite.attrs.{Owner, nbt, session}
-import level.{BOTTOM, D, FURNITURE_FIRST, LAYERS as HIGH, LEVEL, STATES, W, WHEN, WITH_CHAIR, WITH_HOLE}
-import looks.{LAYERS, LAYERS_FIRST, MODELS}
 import mirror.{put_text}
-import picks.{pick as choose, seed_at}
-import pieces.{ACROSS, DOWN, SIDE, chair_at, hole_at, piece_at, set_at}
-import plan.{UP, is_wall}
+import plan.{UP}
 import sight.{ADD, DATA, REMOVE, send, varint}
 import std.bytes.{put_f32_be, put_f64_be, put_i32_be}
 import std.math.{PI, cos, sin}
+import views.{MOST, Opening, Thing, begins}
 
 /// What the packets have in protocol 779: an item display, then its values with their kinds: where it's moved to, how it's turned, its light,
 /// how far off one sees it, and its item. That's a sheet of paper with a model, a color and a shine of its own.
@@ -31,37 +28,8 @@ const COLORS: u8 = 17
 const SHINES: u8 = 21
 /// The first of their numbers, far from any the server gives, and how many each door has for one of its two sets.
 const NUMBERS: usize = 2147400000
-const MOST: usize = 128
-/// How far off things are shown.
-const REACH: i32 = 40
 /// Below the world, where the game draws everything there is, whether it has the blocks there or not.
 const UNDER: f64 = -72.0
-
-/// A model somewhere in the level.
-pub struct Thing {
-    pub model: String
-    /// How often it's turned by 90 degrees.
-    pub turn: i32
-    pub x: i32
-    pub y: i32
-    pub z: i32
-    /// How much it lights up, and which part of it does. See glows.calx.
-    pub lit: i32 = 0
-    pub part: i32 = 0
-}
-
-/// What one sees them through: the block of a door, or the left one of a lift.
-pub struct Opening {
-    pub x: i32
-    pub z: i32
-    /// Which way one goes through, from north around by the east, and 4 more for a lift's car. With 8 it's the car itself, and with 12
-    /// something that lights up.
-    pub way: i32
-    /// How far it is from there to where one gets. For a lift it's what its car does.
-    pub dx: i32
-    pub dz: i32
-    pub car: i32
-}
 
 /// Which sets of them someone has, by what they see them through, and until when.
 @nbt
@@ -86,163 +54,6 @@ impl Shown {
     fn is(self, o: Opening, there: bool) -> bool {
         return self.x == o.x and self.z == o.z and self.kind == o.way >> 2 and self.there == there
     }
-}
-
-fn way(faces: i32) -> (i32, i32) {
-    return [(0, -1), (1, 0), (0, 1), (-1, 0)][usize.wrap(faces & 3)]
-}
-
-/// The floor right behind an opening, in the level.
-fn begins(o: Opening) -> (i32, i32) {
-    let (ax, az) = way(o.way)
-    return if o.way > 3 { (o.x + ax, o.z + az) } else { (o.x + o.dx, o.z + o.dz) }
-}
-
-/// The states of the level in a piece that have some furniture to them: where each is, and its number.
-fn states_in(px: i32, pz: i32, found: mut List<(i32, i32, i32, usize)>) {
-    let (column, row) = piece_at(px, pz)
-    let set = set_at(px, pz)
-    var taken: List<i32> = []
-    if set != 0 {
-        let piece = (set - 1) * usize.wrap(ACROSS * DOWN) + usize.wrap(row * ACROSS + column)
-        for k in FURNITURE_FIRST[piece]..FURNITURE_FIRST[piece + 1] {
-            let at = usize.wrap(W * D * HIGH) + k * 3
-            let (a, b, c) = (i32(LEVEL[at]), i32(LEVEL[at + 1]), i32(LEVEL[at + 2]))
-            let state = usize.wrap((b >> 5 << 8) | c)
-            taken.push((a >> 5) * 1024 + (b & 31) * 32 + (a & 31))
-            if LAYERS_FIRST[state + 1] > LAYERS_FIRST[state] {
-                found.push((px * SIDE + (a & 31), BOTTOM + (a >> 5), pz * SIDE + (b & 31), state))
-            }
-        }
-    }
-    for y in 0..HIGH {
-        for z in 0..SIDE {
-            for x in 0..SIDE {
-                let cell = usize(LEVEL[usize.wrap((y * D + row * SIDE + z) * W + column * SIDE + x)])
-                let (when, otherwise) = WHEN[cell]
-                if when == 0 and LAYERS_FIRST[cell + 1] == LAYERS_FIRST[cell] {
-                    continue
-                }
-                let (wx, wz) = (px * SIDE + x, pz * SIDE + z)
-                let is = if (when == WITH_CHAIR and not chair_at(wx, wz)) or (when == WITH_HOLE and not hole_at(wx, wz)) { usize(otherwise) } else { cell }
-                if LAYERS_FIRST[is + 1] > LAYERS_FIRST[is] and not taken.contains(y * 1024 + z * 32 + x) {
-                    found.push((wx, BOTTOM + y, wz, is))
-                }
-            }
-        }
-    }
-}
-
-/// The walls around a place, so they're only worked out once.
-struct Walls {
-    x: i32
-    z: i32
-    all: List<bool>
-}
-
-const WIDE: i32 = 2 * REACH + 4
-
-impl Walls {
-    fn around(x: i32, z: i32) -> Walls {
-        var w = Walls { x: x - REACH - 2, z: z - REACH - 2, all: [] }
-        for k in 0..WIDE {
-            for i in 0..WIDE {
-                w.all.push(is_wall(w.x + i, w.z + k))
-            }
-        }
-        return w
-    }
-
-    fn at(self, x: i32, z: i32) -> bool {
-        let (i, k) = (x - self.x, z - self.z)
-        return i < 0 or k < 0 or i >= WIDE or k >= WIDE or self.all[usize.wrap(k * WIDE + i)]
-    }
-
-    /// Whether one sees from a place to another, in the block `to`, which can be in a wall itself.
-    fn sees(self, from: (f64, f64), at: (f64, f64), to: (i32, i32)) -> bool {
-        let (dx, dz) = (at.0 - from.0, at.1 - from.1)
-        let steps = i32.saturate((dx.abs().max(dz.abs()) * 3.0).ceil()).max(1)
-        for i in 1..steps {
-            let k = f64(i) / f64(steps)
-            let (x, z) = (i32.saturate((from.0 + dx * k).floor()), i32.saturate((from.1 + dz * k).floor()))
-            if (x != to.0 or z != to.1) and self.at(x, z) {
-                return false
-            }
-        }
-        return true
-    }
-}
-
-/// What there is to see behind an opening, the nearest first.
-pub fn behind(o: Opening) -> List<Thing> {
-    let (sx, sz) = begins(o)
-    let (ax, az) = way(o.way)
-    let walls = Walls.around(sx, sz)
-    var found: List<(i32, i32, i32, usize)> = []
-    let (px, pz) = (sx.floor_div(SIDE), sz.floor_div(SIDE))
-    for j in -2..3 {
-        for i in -2..3 {
-            // none of those behind it
-            if (i * ax + j * az) >= -1 {
-                states_in(px + i, pz + j, mut found)
-            }
-        }
-    }
-    let middle = (f64(sx) + 0.5 - 0.45 * f64(ax), f64(sz) + 0.5 - 0.45 * f64(az))
-    // a lift has two blocks beside each other
-    let over = if o.way > 3 { 0.9 } else { 0.35 }
-    var near: List<(i32, usize)> = []
-    for (n, (x, y, z, _)) in found.enumerate() {
-        let (dx, dz) = (x - sx, z - sz)
-        let (ahead, side) = (dx * ax + dz * az, (dx * az - dz * ax).abs())
-        let far = dx * dx + dz * dz
-        if ahead < -1 or side > 3 * ahead.max(0) + 3 or far > REACH * REACH {
-            continue
-        }
-        var seen = far < 5
-        for (cx, cz) in [(0.5, 0.5), (0.05, 0.05), (0.95, 0.05), (0.05, 0.95), (0.95, 0.95)] {
-            for k in [-over, 0.0, over] {
-                seen = seen or walls.sees((middle.0 + k * f64(az), middle.1 - k * f64(ax)), (f64(x) + cx, f64(z) + cz), (x, z))
-            }
-        }
-        if seen {
-            near.push((far * 8 + y - BOTTOM, n))
-        }
-    }
-    near.sort()
-    var out: List<Thing> = []
-    for (_, n) in near {
-        let (x, y, z, state) = found[n]
-        // the lift one looks out of is open, and here its doors are shut
-        let front = o.way > 3 and (x - o.x).abs().max((z - o.z).abs()) <= 1
-        out.extend(models_of(state, x, y, z).filter(|t| not front or t.model != "lift"))
-        if out.len() >= MOST {
-            break
-        }
-    }
-    out.truncate(MOST)
-    return out
-}
-
-/// The models of one of the level's states, by its number, for where it is.
-fn models_of(state: usize, x: i32, y: i32, z: i32) -> List<Thing> {
-    var out: List<Thing> = []
-    for l in LAYERS_FIRST[state]..LAYERS_FIRST[state + 1] {
-        let (first, many, turn, parts) = LAYERS[usize(l)]
-        let which = choose(seed_at(x, y, z), parts, usize(many))
-        out.push(Thing { model: String(MODELS[usize(first) + which]), turn: i32(turn), x: x, y: y, z: z })
-    }
-    return out
-}
-
-/// The same by its name. There are none for a state the level doesn't begin with.
-pub fn looks_of(state: String, x: i32, y: i32, z: i32) -> List<Thing> {
-    for (n, its) in STATES.enumerate() {
-        if its == state {
-            return models_of(n, x, y, z)
-        }
-    }
-    return []
 }
 
 /// What lights up for somebody, of which there's only one at a time. It's as `reveal` has them.
@@ -275,11 +86,6 @@ pub fn put_out(ctx: RegionCtx, p: Player) ! AbiError {
         t.all.retain(|s| s.kind != LIGHTS >> 2)
         try t.put(ctx, p)
     }
-}
-
-/// A lift's car as if it were furniture.
-pub fn car_of(x: i32, z: i32, faces: i32, name: str) -> Thing {
-    return Thing { model: String(name), turn: [2, 3, 0, 1][usize.wrap(faces)], x: x, y: BOTTOM + 2 + UP, z: z }
 }
 
 fn numbers(o: Opening, there: bool) -> usize {

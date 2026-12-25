@@ -13,7 +13,7 @@ import load.{spend}
 import mirror.{Guest, Image, Looks, UP_AT, go, go_ahead, leave, look_away, look_in, none_ahead, stand, stand_ahead, visit, wipe}
 import noises.{AHEAD, EYES, Ears, floor, quiet}
 import pack.{hush}
-import pieces.{CELLAR, HOTEL, SIDE, TILES, WARD, kind_at}
+import pieces.{CELLAR, HOTEL, SIDE, TILES, WARD, area_of, kind_at, square_of}
 import place.{Where}
 import plan.{UP, car_part, lift_in}
 import sight.{turned}
@@ -21,7 +21,8 @@ import slips.{Landing}
 import sounds.{chance, play}
 import std.math.{PI, atan2, cos, sin}
 import std.nbt.{parse_snbt}
-import things.{Opening, Thing, behind, car_of, keeps, reveal}
+import things.{keeps, reveal}
+import views.{AT_ONCE, Opening, Thing, behind, car_of}
 
 /// How long one of the shader's rounds takes, and how much earlier a block changes, so every client has it by then.
 const ROUND: i64 = 64
@@ -199,8 +200,16 @@ fn lift_at(x: i32, z: i32) -> Spot? {
 
 /// Which button in the car a place is on: 0 the cellar, 1 the offices, 2 the pools, 3 the ward and 4 the hotel.
 fn story(x: i32, z: i32) -> i32 {
-    let kind = kind_at(x, z)
-    return if kind == CELLAR { 0 } else if kind == TILES { 2 } else if kind == WARD { 3 } else if kind == HOTEL { 4 } else { 1 }
+    return story_of(kind_at(x, z))
+}
+
+const OFFICES: i32 = 1
+/// How many areas away one looks for a lift, and how many pieces from the middle of one.
+const SQUARES: i32 = 12
+const ACROSS_ONE: i32 = 3
+
+fn story_of(kind: i32) -> i32 {
+    return if kind == CELLAR { 0 } else if kind == TILES { 2 } else if kind == WARD { 3 } else if kind == HOTEL { 4 } else { OFFICES }
 }
 
 /// Another lift on a floor, or on any for -1. It's one of the nearest that are far enough away to be somewhere else.
@@ -208,6 +217,39 @@ fn another(ctx: RegionCtx, world: World, from: Spot, on: i32) -> Spot? ! AbiErro
     let (px, pz) = (from.x.floor_div(SIDE), from.z.floor_div(SIDE))
     var found: List<Spot> = []
     let least = 5 + i32.saturate(6.0 * try chance(ctx))
+    if on >= 0 and on != OFFICES {
+        // those are only in some areas, and there can be thousands of pieces until the next of them
+        let (sx, sz) = square_of(from.x, from.z)
+        for ring in 0..SQUARES {
+            for k in -ring..ring + 1 {
+                for i in -ring..ring + 1 {
+                    if k.abs().max(i.abs()) != ring {
+                        continue
+                    }
+                    let (mx, mz, kind) = area_of(sx + i, sz + k)
+                    if story_of(kind) != on {
+                        continue
+                    }
+                    let (ax, az) = (mx.floor_div(SIDE), mz.floor_div(SIDE))
+                    for pz2 in az - ACROSS_ONE..az + ACROSS_ONE + 1 {
+                        for px2 in ax - ACROSS_ONE..ax + ACROSS_ONE + 1 {
+                            if (px2 - px).abs().max((pz2 - pz).abs()) < least {
+                                continue
+                            }
+                            let s = lift_of(px2, pz2) else continue
+                            if s.faces == from.faces and story(s.x, s.z) == on {
+                                found.push(s)
+                            }
+                        }
+                    }
+                }
+            }
+            if found.len() > 2 {
+                break
+            }
+        }
+        return try free_one(ctx, world, from, found)
+    }
     for ring in least..64 {
         for k in -ring..ring + 1 {
             for (x, z) in [(k, -ring), (k, ring), (-ring, k), (ring, k)] {
@@ -223,6 +265,12 @@ fn another(ctx: RegionCtx, world: World, from: Spot, on: i32) -> Spot? ! AbiErro
             break
         }
     }
+    return try free_one(ctx, world, from, found)
+}
+
+/// One of some lifts that has nothing to do.
+fn free_one(ctx: RegionCtx, world: World, from: Spot, among: List<Spot>) -> Spot? ! AbiError {
+    var found = among.copy()
     while not found.is_empty() {
         let s = found.swap_remove(usize.wrap((try ctx.random_u64()) % u64(found.len())))
         if not (try busy(ctx, world, from, s)) {
@@ -505,7 +553,7 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
         }
     }
     try walk(ctx, world, mut l, now)
-    if now % 5 == 0 {
+    if now % 2 == 0 {
         try view(ctx, world, l, now)
     }
     try while_there(ctx, world, mut l)
@@ -555,16 +603,19 @@ fn view(ctx: RegionCtx, world: World, l: Lift, now: i64) ! AbiError {
         }
     }
     let o = opening(l.spot, does)
+    // only so many sets at a time. More can be too much for a tick, and then all of it would be lost, again and again
+    var gave = 0
     var all: List<Thing>? = none
     for r in l.riders {
         let p = try ctx.player_by_uuid(r.who)
         try cover(ctx, p, f64(l.spot.x), f64(l.spot.z), now, 12, l.spot.faces)
         for there in [false, true] {
-            if not (try keeps(ctx, p, o, there, now, 12)) {
+            if not (try keeps(ctx, p, o, there, now, 12)) and gave < AT_ONCE {
                 if all == none {
                     all = some(behind(o))
                 }
                 try reveal(ctx, p, o, all!, there, now, 12)
+                gave += 1
             }
         }
     }

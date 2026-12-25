@@ -5,10 +5,12 @@
 /// gets an item, and a mark on its sides so the item's color gets to the shader.
 module looks
 
-import std.fs.{is_dir, list, make_dir_all, read_text, remove_file, write_text}
+import std.fs.{is_dir, list, make_dir_all, read, read_text, remove_file, write_text}
 import std.json
 import std.json.{Json}
+import level.{D, W}
 import patches.{TALL, WIDE, is_thing, patches}
+import pieces.{ACROSS, DOWN, SIDE}
 
 const PACK: str = "pack/assets"
 const PLAIN: str = "\"texture\": \"#all\""
@@ -214,6 +216,33 @@ fn colored(name: String) ! Error {
     }
 }
 
+/// Which of the bare level's blocks have some furniture to them, piece by piece, so the plugin needn't go through all of them each time.
+/// `dressed` is whether a state does.
+fn bare(level: String, dressed: List<bool>) -> (List<String>, List<String>) ! Error {
+    let high = i32.parse(between(level.copy(), "pub const LAYERS: i32 = ", "\n") ?? String()) else fail "level.calx doesn't say how high it is"
+    let whens = between(level, "pub const WHEN: [(u8, u16); ", "]\n") else fail "level.calx has no WHEN"
+    let always = whens.split("(")[1..].map(|one| one.starts_with("0,"))
+    let bytes = try read("../plugin/level.bin")
+    var rows: List<String> = []
+    var firsts: List<String> = ["0"]
+    for row in 0..DOWN {
+        for column in 0..ACROSS {
+            for y in 0..high {
+                for z in 0..SIDE {
+                    for x in 0..SIDE {
+                        let cell = usize(bytes[usize.wrap((y * D + row * SIDE + z) * W + column * SIDE + x)])
+                        if dressed[cell] or not always[cell] {
+                            rows.push("({x}, {y}, {z}, {cell})")
+                        }
+                    }
+                }
+            }
+            firsts.push("{rows.len()}")
+        }
+    }
+    return (rows, firsts)
+}
+
 pub fn looks() ! Error {
     let level = try text(String("../plugin/level.calx"))
     var definitions: List<(String, String)> = []
@@ -223,7 +252,7 @@ pub fn looks() ! Error {
             definitions.push((name, between(line.copy(), "#\"", "\"#") ?? String()))
         }
     }
-    let states = between(level, "pub const STATES: [str; ", "\n]") else fail "level.calx has no states"
+    let states = between(level.copy(), "pub const STATES: [str; ", "\n]") else fail "level.calx has no states"
 
     // each layer once: its models, how far they're turned, and how the game chooses
     var models: List<String> = []
@@ -269,6 +298,11 @@ pub fn looks() ! Error {
         }
     }
     firsts.push("{rows.len()}")
+    var dressed: List<bool> = []
+    for i in 1..firsts.len() {
+        dressed.push(firsts[i] != firsts[i - 1])
+    }
+    let (bares, bare_firsts) = try bare(level, dressed)
 
     var out = String("/// Which models there are for each of the level's states. Made by backrooms/tools/looks.calx.\nmodule looks\n")
     out.push_str("\n/// The items for them, without what they all begin with.\npub const MODELS: [str; {models.len()}] = [\n")
@@ -277,6 +311,8 @@ pub fn looks() ! Error {
     }
     out.push_str("]\n\n/// Each layer: the first of its models, how many there are to choose from, how often it's turned by 90 degrees, and whether the choice is\n/// one in a file with parts.\npub const LAYERS: [(u16, u8, u8, bool); {rows.len()}] = [{rows.join(", ")}]\n")
     out.push_str("\n/// The first layer of each state, as level.calx has them, and one more for where the last ends.\npub const LAYERS_FIRST: [u16; {firsts.len()}] = [{firsts.join(", ")}]\n")
+    out.push_str("\n/// The bare level's blocks that have any, or that aren't always there: how far east, up and south in their piece, and their state.\npub const BARE: [(u8, u8, u8, u8); {bares.len()}] = [{bares.join(", ")}]\n")
+    out.push_str("\n/// The first of each piece's, and one more for where the last ends.\npub const BARE_FIRST: [usize; {bare_firsts.len()}] = [{bare_firsts.join(", ")}]\n")
     try write_text("../plugin/looks.calx", out)
 
     let items = "{PACK}/nowhere/items/look"

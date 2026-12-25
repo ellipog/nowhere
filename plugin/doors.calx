@@ -18,7 +18,8 @@ import place.{Where}
 import plan.{door_at, facing, leads}
 import slips.{Landing}
 import std.math.{PI, atan2, cos, sin}
-import things.{Opening, Thing, behind, keeps, reveal}
+import things.{keeps, reveal}
+import views.{AT_ONCE, Opening, Thing, behind}
 import std.nbt.{parse_snbt}
 
 /// Ticks it stays open for, and takes to swing.
@@ -310,7 +311,7 @@ pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             d.open = true
             changed = true
         }
-        if not d.back and (now % 5 == 0 or now == d.since + 1) {
+        if not d.back and (now % 5 == 0 or not d.open) {
             try furnish(ctx, world, d, now)
         }
         if d.open and not d.back {
@@ -356,6 +357,8 @@ pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
 fn furnish(ctx: RegionCtx, world: World, d: Door, now: i64) ! AbiError {
     let to = leads(d.x, d.z, d.faces) else return
     let o = Opening { x: d.x, z: d.z, way: (d.faces + 2) % 4, dx: to.x - d.x + 2 * to.dx, dz: to.z - d.z + 2 * to.dz, car: 0 }
+    // only so many sets at a time, or it can be too much for a tick
+    var gave = 0
     var all: List<Thing>? = none
     let close = try near(ctx, world, d, 4)
     for id in try near(ctx, world, d, 40) {
@@ -365,13 +368,14 @@ fn furnish(ctx: RegionCtx, world: World, d: Door, now: i64) ! AbiError {
             try cover(ctx, p, f64(to.x + 2 * to.dx) + 0.5, f64(to.z + 2 * to.dz) + 0.5, now, 12)
         }
         for there in [false, true] {
-            if (there and not is_close) or (try keeps(ctx, p, o, there, now, 12)) {
+            if (there and not is_close) or (try keeps(ctx, p, o, there, now, 12)) or gave == AT_ONCE {
                 continue
             }
             if all == none {
                 all = some(behind(o))
             }
             try reveal(ctx, p, o, all!, there, now, 12)
+            gave += 1
         }
     }
 }

@@ -16,7 +16,8 @@ import papers.{Reader, on}
 import place.{is_level}
 import std.math.{PI, cos, sin}
 import terminal.{Screen}
-import things.{Thing, car_of, light_up, looks_of, put_out}
+import things.{light_up, put_out}
+import views.{Thing, car_of, looks_of}
 
 /// How far they reach, and how high their eyes are when they sneak.
 const REACH: f64 = 4.5
@@ -24,6 +25,8 @@ const LOW: f64 = 1.27
 /// Ticks between two looks at what's before them, how long it's bright for, and how long after its last look a task is gone for sure.
 const STEP: i64 = 2
 const BRIGHT: i64 = 5
+/// And between two while somebody holds still, as what's before them can change too.
+const STILL: i64 = 10
 const LOST: i64 = 60
 /// What stands on desks, which one sees a monitor over.
 const ON_DESKS: [str; 5] = ["computer", "computer_on", "papers", "phone", "plant"]
@@ -47,6 +50,9 @@ pub struct Glows {
     pub much: i32 = 0
     /// Until when it's bright.
     pub bright: i64 = 0
+    /// How they stood and looked the last time, and when that was.
+    pub stood: List<f64> = []
+    pub looked: i64 = 0
 }
 
 /// Something that lights up: what tells it from others, and the models it's made of.
@@ -80,9 +86,6 @@ fn stop(ctx: RegionCtx, raw: u64) {
 pub fn glow_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(uuid) = Uuid.from_nbt(try from_bytes(captures)) else return
     let ok(p) = ctx.player_by_uuid(uuid) else return
-    if not (try room(ctx, 60)) {
-        return
-    }
     var g = try Glows.of(ctx, p)
     let at = try ctx.player_location(p)
     let now = try ctx.server_tick()
@@ -93,6 +96,15 @@ pub fn glow_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         stop(ctx, raw)
         return
     }
+    let stands: List<f64> = [at.x, at.y, at.z, f64(at.yaw), f64(at.pitch)]
+    if stands == g.stood and now < g.looked + STILL and (g.much != CLICKED or now < g.bright) {
+        return
+    }
+    if not (try room(ctx, 120)) {
+        return
+    }
+    g.stood = stands
+    g.looked = now
     g.seen = now
     try show(ctx, p, at, now, mut g)
     try g.put(ctx, p)
