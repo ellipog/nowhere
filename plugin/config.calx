@@ -35,6 +35,8 @@ pub struct Config {
     pub lifts: bool = true
     /// Some doors open, onto a place somewhere else in there that people can walk to through them.
     pub doors: bool = true
+    /// How people get in and out, one of these at random each time: "collapse", "through_the_ground", "backwards", "blink", "dropped_camera", "eaten_tape", "power_cut", "tunnel", "wallpaper" and "flicker". With none there's just static.
+    pub transitions: List<String> = []
     /// What somebody can use lights up while they look at it.
     pub highlights: bool = true
     /// Who gets a private level when they slip. "nobody" has everyone share one, "each" gives every player their own, and "group" gives those one who slip at the same place, within group_seconds of the first. Nobody else gets in, it begins somewhere new every time, and it's deleted once they've left.

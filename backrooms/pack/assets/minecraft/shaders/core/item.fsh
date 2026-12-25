@@ -212,6 +212,14 @@ void as_ever() {
 
 void main() {
     gl_FragDepth = gl_FragCoord.z;
+    if (lit.w > 10.5) {
+#ifdef OIT_ALPHA_ONLY
+        discard;
+#else
+        fragColor = vec4(color.rgb, 1.0);
+        return;
+#endif
+    }
     if (lit.w > 9.5) {
         as_ever();
         return;

@@ -1,0 +1,468 @@
+/// The ways somebody gets into the level and out of it: they fall over, or through the ground, or their camera does.
+///
+/// Where they see it from is done here, with a camera only their own game has, and shift.fsh does all that a camera can't: it rolls over, shuts
+/// their eyes and so on. It has the same times. They go from one place to the other while there's nothing to be seen.
+module shifts
+
+import calcite.{AbiError, BlockPos, CALL_KIND_PACKET, Connection, DIRECTION_CLIENTBOUND, GlobalCtx, Location, NetCtx, PRIORITY_OBSERVE, PROTOCOL_STATE_PLAY, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, Task, Uuid, Vec3, World}
+import calcite.attrs.{Owner, session, task}
+import calcite.kit.{Part, TaskOn, from_bytes, to_bytes}
+import config.{Config}
+import cover.{cover}
+import mirror.{put_text}
+import noises.{EYES, floor}
+import pack.{show_mode}
+import place.{is_level}
+import sight.{ADD, DATA, REMOVE, Sight, TELEPORT, send, turned, varint}
+import std.bytes.{put_f32_be, put_f64_be, put_i32_be}
+import std.math.{PI, cos, sin}
+
+/// By their numbers from 1 on, as camera.glsl has them: the name, how many ticks it is until they're there, and how many it goes on after that.
+pub const WAYS: [(str, i32, i32); 10] = [
+    ("collapse", 41, 62),
+    ("through_the_ground", 25, 42),
+    ("backwards", 37, 50),
+    ("blink", 21, 28),
+    ("dropped_camera", 22, 34),
+    ("eaten_tape", 24, 30),
+    ("power_cut", 16, 37),
+    ("tunnel", 25, 22),
+    ("wallpaper", 30, 42),
+    ("flicker", 12, 28),
+]
+const COLLAPSE: i32 = 1
+const THROUGH: i32 = 2
+const BACKWARDS: i32 = 3
+const BLINK: i32 = 4
+const DROPPED: i32 = 5
+const POWER_CUT: i32 = 7
+
+/// What the packets have in protocol 779, as in cover.calx.
+const DISPLAY: usize = 75
+const RANGE: [u8; 2] = [17, 3]
+const ITEM: [u8; 2] = [23, 7]
+const PAPER: usize = 1169
+const MODEL: u8 = 10
+const COLORS: u8 = 17
+/// The numbers of the two items that tell the shaders, one at each end.
+const NUMBER: usize = 2147480041
+const NUMBER_ID: [u8; 15] = [0x6e, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0x00, 0, 0, 0, 0, 1]
+/// What they see through: a mannequin, whose eyes are as high up as their own. The game moves someone's sight up or down slowly when that
+/// isn't so, and they'd rise from the floor in the end. It gets anywhere in three ticks, so it's told where to be a little ahead.
+const MANNEQUIN: usize = 86
+const HEAD: u32 = 86
+const CAMERA: u32 = 96
+const LOGIN: u32 = 51
+/// The connection a packet is for, while the plugin is shown it.
+const THIS: u64 = 0x0900000000000000
+const EYES_NUMBER: usize = 2147480043
+const EARLY: f64 = 0.10
+/// Whether an entity is spared from falling, and a mannequin's from being seen.
+const FLAGS: [u8; 2] = [0, 0]
+const FLOATS: [u8; 2] = [5, 8]
+/// Ticks it can take the server to get them there.
+const PATIENCE: i32 = 40
+/// A spectator's game draws no hand.
+const SPECTATES: u32 = 3
+
+/// Somebody on their way.
+@session(per: Owner.Player)
+pub struct Shift {
+    pub kind: i32 = 0
+    pub out: bool = false
+    pub walls: bool = false
+    pub task: u64 = 0
+    /// Ticks since it began, and how many they waited to get there.
+    pub since: i32 = 0
+    pub waits: i32 = 0
+    /// Where they were and where they get.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+    pub yaw: f64 = 0.0
+    pub pitch: f64 = 0.0
+    pub to_world: u64 = 0
+    pub to_x: f64 = 0.0
+    pub to_y: f64 = 0.0
+    pub to_z: f64 = 0.0
+    pub to_yaw: f64 = 0.0
+    pub to_pitch: f64 = 0.0
+    /// How far back they can fall.
+    pub back: f64 = 0.0
+}
+
+/// The way somebody wants to try, whatever the config says.
+@session(per: Owner.Player)
+pub struct Tries {
+    pub kind: i32 = 0
+}
+
+pub fn number_of(name: String) -> i32 {
+    for (i, w) in WAYS.enumerate() {
+        if w.0 == name {
+            return i32.wrap(u32.wrap(i)) + 1
+        }
+    }
+    return 0
+}
+
+/// Whether someone is on their way like that.
+pub fn is_shifting(ctx: RegionCtx, p: Player) -> bool ! AbiError {
+    return (try Shift.of(ctx, p)).kind != 0
+}
+
+/// Sends somebody to a place in one of the ways, if there's one for them. False if there's none, and then they haven't gone anywhere. With
+/// `walls` they're inside of a wall, where there's nothing to be seen of how it begins, so they get there at once.
+pub fn shift(ctx: RegionCtx, p: Player, to: Location, out: bool, walls: bool) -> bool ! AbiError {
+    if try is_shifting(ctx, p) {
+        return true
+    }
+    if (try known(ctx, p)) == none {
+        return false
+    }
+    var kind = (try Tries.of(ctx, p)).kind
+    if kind == 0 {
+        let all = (try Config.get(ctx)).transitions.map(|n| number_of(n.copy())).filter(|n| n > 0)
+        if all.is_empty() {
+            return false
+        }
+        kind = all[usize.wrap((try ctx.random_u64()) % u64(all.len()))]
+    }
+    let at = try ctx.player_location(p)
+    var s = Shift { kind: kind, out: out, walls: walls, x: at.x, y: at.y, z: at.z, yaw: f64(at.yaw), pitch: f64(at.pitch), to_world: to.world, to_x: to.x, to_y: to.y, to_z: to.z, to_yaw: f64(to.yaw), to_pitch: f64(to.pitch) }
+    s.back = if try is_free(ctx, World { raw: at.world }, placed(at.x, at.y, at.z, s.yaw, -1.05, EYES, 0.0, 0.0)) { 0.75 } else { -0.10 }
+    // a game draws what's below the world wherever that is
+    try tell(ctx, p, s, 0, at.x, at.z)
+    try tell(ctx, p, s, 1, to.x, to.z)
+    if walls {
+        s.since = WAYS[usize.wrap(kind - 1)].1 - 1
+    }
+    if walls or hides_at(kind) == 0 {
+        try show_mode(ctx, p, SPECTATES)
+        try begin(ctx, p, before(s, 0.0))
+    }
+    s.task = (try ShiftOn.after(ctx, TaskOn.Player(p), 1, 1, to_bytes((try ctx.player_uuid(p)).to_nbt()))).raw
+    try s.put(ctx, p)
+    return true
+}
+
+/// Whether nothing stands somewhere, neither at that height nor by the floor.
+fn is_free(ctx: RegionCtx, world: World, at: Sight) -> bool ! AbiError {
+    for up in [0.0, -1.0] {
+        let ok(state) = ctx.block_get(world, BlockPos { x: floor(at.x), y: floor(at.y + up), z: floor(at.z) }) else return false
+        let name = try ctx.block_state_name(state)
+        if name.starts_with("nowhere:") or not (name.ends_with("air") or name.starts_with("minecraft:light[") or (name.contains("grass") and not name.contains("block"))) {
+            return false
+        }
+    }
+    return true
+}
+
+/// The tick from which on they see through a camera of ours, and nothing of their hand and what's on the screen. That's when it's dark, if
+/// it gets dark early.
+fn hides_at(kind: i32) -> i32 {
+    return if kind == BLINK { 4 } else if kind == POWER_CUT { 3 } else { 0 }
+}
+
+/// Has the shaders know which way it is.
+fn tell(ctx: RegionCtx, p: Player, s: Shift, end_: usize, x: f64, z: f64) ! AbiError {
+    var out: List<u8> = []
+    varint(mut out, NUMBER + end_)
+    out.extend(NUMBER_ID)
+    out.push(u8.wrap(32 + end_))
+    varint(mut out, DISPLAY)
+    for v in [x, -72.0, z] {
+        put_f64_be(mut out, v)
+    }
+    out.extend([0u8, 0, 0, 0, 0])
+    try send(ctx, p, ADD, out)
+    var data: List<u8> = []
+    varint(mut data, NUMBER + end_)
+    data.extend(RANGE)
+    put_f32_be(mut data, 100.0f32)
+    data.extend(ITEM)
+    data.push(1)
+    varint(mut data, PAPER)
+    data.extend([2u8, 0, MODEL])
+    put_text(mut data, String("nowhere:shift"))
+    data.extend([COLORS, 0, 0, 0, 1])
+    put_i32_be(mut data, 151 << 16 | 67 << 8 | (s.kind + (if s.out { 64 } else { 0 }) + (if s.walls { 128 } else { 0 })))
+    data.push(255)
+    try send(ctx, p, DATA, data)
+}
+
+fn hush_up(ctx: RegionCtx, p: Player) ! AbiError {
+    var out: List<u8> = [3]
+    varint(mut out, NUMBER)
+    varint(mut out, NUMBER + 1)
+    varint(mut out, EYES_NUMBER)
+    try send(ctx, p, REMOVE, out)
+}
+
+/// Has them see from somewhere, at once.
+fn begin(ctx: RegionCtx, p: Player, from: Sight) ! AbiError {
+    var gone: List<u8> = [1]
+    varint(mut gone, EYES_NUMBER)
+    try send(ctx, p, REMOVE, gone)
+    var out: List<u8> = []
+    varint(mut out, EYES_NUMBER)
+    out.extend(NUMBER_ID)
+    out.push(34)
+    varint(mut out, MANNEQUIN)
+    for v in [from.x, from.y - EYES, from.z] {
+        put_f64_be(mut out, v)
+    }
+    out.extend([0u8, turned(from.pitch), turned(from.yaw), turned(from.yaw), 0])
+    try send(ctx, p, ADD, out)
+    var data: List<u8> = []
+    varint(mut data, EYES_NUMBER)
+    data.extend(FLAGS)
+    data.push(32)
+    data.extend(FLOATS)
+    data.extend([1u8, 255])
+    try send(ctx, p, DATA, data)
+    try see_as(ctx, p, EYES_NUMBER)
+}
+
+fn see_as(ctx: RegionCtx, p: Player, number: usize) ! AbiError {
+    var see: List<u8> = []
+    varint(mut see, number)
+    try send(ctx, p, CAMERA, see)
+}
+
+/// Notes the number each player's own game has for them, which is in the first packet they get in play. Without it nobody could be given
+/// their own eyes back but by a camera of Calcite's, whose are at its feet: they'd come up from the floor.
+pub struct Numbers {}
+
+impl Part for Numbers {
+    fn part_load(ctx: GlobalCtx) ! AbiError {
+        _ = try ctx.packet_intercept(PROTOCOL_STATE_PLAY, DIRECTION_CLIENTBOUND, LOGIN, PRIORITY_OBSERVE)
+    }
+
+    fn part_call(token: u64, kind: u32, target: u64, data: List<u8>) -> i32? {
+        _ = target
+        _ = data
+        if kind != CALL_KIND_PACKET {
+            return none
+        }
+        let ctx = NetCtx { token: token }
+        let ok(body) = ctx.packet_read() else return some(0)
+        if body.len() > 3 {
+            if let err(e) = ctx.connection_state_write(Connection { raw: THIS }, body[0..4]) {
+                return some(e.code)
+            }
+        }
+        return some(0)
+    }
+}
+
+/// None for somebody who was on the server before the plugin was.
+fn known(ctx: RegionCtx, p: Player) -> usize? ! AbiError {
+    let b = try ctx.connection_state_read(try ctx.player_connection(p))
+    return if b.len() == 4 { some(usize(b[0]) << 24 | usize(b[1]) << 16 | usize(b[2]) << 8 | usize(b[3])) } else { none }
+}
+
+/// Goes on to somewhere else.
+fn go_to(ctx: RegionCtx, p: Player, to: Sight) ! AbiError {
+    var out: List<u8> = []
+    varint(mut out, EYES_NUMBER)
+    for v in [to.x, to.y - EYES, to.z, 0.0, 0.0, 0.0] {
+        put_f64_be(mut out, v)
+    }
+    put_f32_be(mut out, f32.nearest(to.yaw))
+    put_f32_be(mut out, f32.nearest(to.pitch))
+    out.extend([0u8, 0, 0, 0, 0])
+    try send(ctx, p, TELEPORT, out)
+    var head: List<u8> = []
+    varint(mut head, EYES_NUMBER)
+    head.push(turned(to.yaw))
+    try send(ctx, p, HEAD, head)
+}
+
+@task
+pub fn shift_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    let ok(who) = Uuid.from_nbt(try from_bytes(captures)) else return
+    let ok(p) = ctx.player_by_uuid(who) else return
+    var s = try Shift.of(ctx, p)
+    if s.kind == 0 {
+        return
+    }
+    let (_, gone, after_) = WAYS[usize.wrap(s.kind - 1)]
+    if s.since == gone and s.waits < PATIENCE and (try ctx.player_location(p)).world != s.to_world {
+        // the server takes them there a moment later
+        s.waits += 1
+        try s.put(ctx, p)
+        return
+    }
+    s.since += 1
+    let t = f64(s.since) / 20.0
+    if s.since < gone {
+        if s.since == hides_at(s.kind) {
+            // they could look around until now
+            let at = try ctx.player_location(p)
+            s.yaw = f64(at.yaw)
+            s.pitch = f64(at.pitch)
+            s.x = at.x
+            s.y = at.y
+            s.z = at.z
+            try show_mode(ctx, p, SPECTATES)
+            try begin(ctx, p, before(s, t))
+        } else if s.since > hides_at(s.kind) {
+            try go_to(ctx, p, before(s, t + EARLY))
+        }
+    } else if s.since == gone {
+        let there = World { raw: s.to_world }
+        if is_level(try ctx.world_name(there)) {
+            try cover(ctx, p, s.to_x, s.to_z, try ctx.server_tick(), 60)
+        }
+        try tell(ctx, p, s, 1, s.to_x, s.to_z)
+        try begin(ctx, p, after(s, 0.0))
+        try ctx.player_teleport(p, goes_to(s))
+    } else if s.since < gone + after_ {
+        if s.since == gone + 2 {
+            // a game that was told of another world has forgotten its camera, and all the rest
+            try tell(ctx, p, s, 1, s.to_x, s.to_z)
+            try show_mode(ctx, p, SPECTATES)
+            try begin(ctx, p, after(s, t - f64(gone) / 20.0))
+        } else {
+            try go_to(ctx, p, after(s, t - f64(gone) / 20.0 + EARLY))
+        }
+    } else {
+        // they may have moved their mouse meanwhile
+        try ctx.player_teleport(p, goes_to(s))
+        try see_as(ctx, p, (try known(ctx, p)) ?? 0)
+        try show_mode(ctx, p, try ctx.player_game_mode(p))
+        try hush_up(ctx, p)
+        try Shift.clear(ctx, p)
+        try ctx.task_cancel(Task { raw: s.task })
+        return
+    }
+    try sounds_of(ctx, p, s, s.since, gone)
+    try s.put(ctx, p)
+}
+
+fn goes_to(s: Shift) -> Location {
+    return Location { world: s.to_world, x: s.to_x, y: s.to_y, z: s.to_z, yaw: f32.nearest(s.to_yaw), pitch: f32.nearest(s.to_pitch) }
+}
+
+/// What's to be heard, at a tick of it. `gone` is when they get there.
+fn sounds_of(ctx: RegionCtx, p: Player, s: Shift, tick: i32, gone: i32) ! AbiError {
+    let after_ = tick - gone
+    let all: List<(bool, str, f64, f64)> = match s.kind {
+        COLLAPSE => [(tick == 17, "minecraft:entity.player.big_fall", 1.0, 0.75), (tick == 18, "minecraft:block.wool.fall", 1.0, 0.6), (tick == 26 or tick == 36, "minecraft:entity.warden.heartbeat", 0.9, 0.8), (after_ == 8 or after_ == 26, "minecraft:entity.warden.heartbeat", 0.7, 0.85), (after_ == 34, "minecraft:block.wool.step", 0.8, 0.8)].to_list(),
+        THROUGH => [(tick == 2, "minecraft:block.gravel.break", 0.9, 0.6), (tick == 7, "minecraft:item.elytra.flying", 0.5, 1.5), (after_ == 9, "minecraft:entity.player.big_fall", 1.0, 0.7), (after_ == 9, "minecraft:block.wool.fall", 1.0, 0.5)].to_list(),
+        BACKWARDS => [(tick == 17, "minecraft:entity.player.big_fall", 1.0, 0.8), (after_ == 1, "nowhere:on", 0.7, 1.0), (after_ == 24, "minecraft:block.wool.step", 0.8, 0.8)].to_list(),
+        DROPPED => [(tick == 15, "minecraft:entity.item_frame.break", 1.0, 0.7), (tick == 15, "minecraft:block.metal.fall", 1.0, 0.8), (tick == 19, "minecraft:block.metal.fall", 0.5, 1.1), (after_ == 15, "minecraft:item.armor.equip_leather", 0.9, 1.0)].to_list(),
+        6 => [(tick == 2, "nowhere:click", 1.0, 0.8), (tick == 6, "minecraft:entity.villager.work_fletcher", 0.6, 0.5), (after_ == 8, "nowhere:click", 1.0, 1.1)].to_list(),
+        7 => [(tick == 2 or tick == 7, "nowhere:click", 0.7, 0.6), (tick == 10, "nowhere:out", 1.0, 1.0), (after_ == 12, "nowhere:on", 1.0, 1.0)].to_list(),
+        8 => [(tick == 2, "minecraft:block.portal.trigger", 0.35, 1.7)].to_list(),
+        9 => [(tick == 3 or tick == 11 or tick == 18 or tick == 24, "minecraft:item.book.page_turn", 1.0, 0.6), (tick == 8 or tick == 21, "minecraft:item.book.page_turn", 1.0, 0.45)].to_list(),
+        10 => [(tick == 1 or tick == 7 or after_ == 4 or after_ == 11, "nowhere:click", 0.6, 0.5)].to_list(),
+        _ => [],
+    }
+    let at = try ctx.player_location(p)
+    for (now, name, loud, high) in all {
+        if now {
+            try ctx.player_sound(p, String(name), SOUND_CATEGORY_AMBIENT, Vec3 { x: at.x, y: at.y + 1.0, z: at.z }, f32.nearest(loud), f32.nearest(high))
+        }
+    }
+}
+
+// ---- where the camera is
+
+/// How far it is from one time to another, from 0 to 1, beginning and ending slowly.
+fn ease(from: f64, to: f64, t: f64) -> f64 {
+    let k = ((t - from) / (to - from)).max(0.0).min(1.0)
+    return k * k * (3.0 - 2.0 * k)
+}
+
+fn mix(a: f64, b: f64, k: f64) -> f64 {
+    return a + (b - a) * k
+}
+
+/// A place from where somebody stands: how far ahead of their feet and how high, and how it looks.
+fn placed(x: f64, y: f64, z: f64, yaw: f64, ahead: f64, high: f64, turn: f64, pitch: f64) -> Sight {
+    let a = yaw * PI / 180.0
+    return Sight { x: x - sin(a) * ahead, y: y + high, z: z + cos(a) * ahead, yaw: yaw + turn, pitch: pitch }
+}
+
+/// Before they're there, so many seconds after it began.
+fn before(s: Shift, t: f64) -> Sight {
+    var (ahead, high, turn, pitch) = (0.0, EYES, 0.0, s.pitch)
+    match s.kind {
+        COLLAPSE => {
+            // the knees go first
+            let falls = ((t - 0.40) / 0.42).max(0.0).min(1.0)
+            high = mix(EYES - 0.22 * ease(0.05, 0.42, t), 0.24, falls * falls)
+            if t > 0.82 {
+                high += 0.07 * sin(((t - 0.82) / 0.24).min(1.0) * PI)
+            }
+            ahead = 0.32 * falls
+            turn = 9.0 * falls
+            pitch = mix(s.pitch, 7.0, ease(0.2, 0.82, t)) + 9.0 * ease(0.1, 0.35, t) * (1.0 - falls)
+        },
+        THROUGH => {
+            let falls = (t - 0.22).max(0.0)
+            high = EYES - 0.10 * ease(0.05, 0.2, t) - 9.0 * falls * falls
+            pitch = mix(s.pitch, 38.0, ease(0.1, 0.8, t))
+        },
+        BACKWARDS => {
+            let k = ((t - 0.10) / 0.76).max(0.0).min(1.0)
+            let a = k * k * PI / 2.0
+            high = 0.26 + (EYES - 0.26) * cos(a)
+            if t > 0.86 {
+                high += 0.05 * sin(((t - 0.86) / 0.2).min(1.0) * PI)
+            }
+            ahead = -s.back * sin(a)
+            pitch = mix(s.pitch, -86.0, k * k)
+        },
+        DROPPED => {
+            // a camera that nobody holds any more
+            let falls = ((t - 0.30) / 0.46).max(0.0).min(1.0)
+            high = mix(EYES - 0.05 * sin(t * 25.0) * ease(0.05, 0.2, t) * (1.0 - falls), 0.15, falls * falls)
+            if t > 0.76 {
+                high += 0.12 * sin(((t - 0.76) / 0.2).min(1.0) * PI)
+            }
+            ahead = 0.45 * falls
+            turn = 24.0 * falls
+            pitch = mix(s.pitch, 3.0, ease(0.3, 0.76, t)) + 34.0 * sin(falls * PI)
+        },
+        _ => {},
+    }
+    return placed(s.x, s.y, s.z, s.yaw, ahead, high, turn, pitch)
+}
+
+/// And so many seconds after they got there. In the end they stand.
+fn after(s: Shift, t: f64) -> Sight {
+    var (ahead, high, turn, pitch) = (0.0, EYES, 0.0, s.to_pitch)
+    match s.kind {
+        COLLAPSE => {
+            let up = ease(1.50, 2.80, t)
+            high = mix(0.24, EYES, up) - 0.07 * sin(ease(1.9, 2.6, t) * PI)
+            ahead = 0.32 * (1.0 - up)
+            turn = 9.0 * (1.0 - ease(1.6, 2.9, t)) + 7.0 * sin(ease(1.2, 2.9, t) * PI)
+            pitch = mix(4.0, s.to_pitch, up) + 13.0 * sin(ease(1.5, 2.9, t) * PI)
+        },
+        THROUGH => {
+            let up = ease(1.00, 1.95, t)
+            high = if t < 0.44 { 2.75 - 2.45 * (t / 0.44) * (t / 0.44) } else { mix(0.30 + 0.08 * sin(((t - 0.44) / 0.22).min(1.0) * PI), EYES, up) }
+            pitch = mix(mix(48.0, 16.0, ease(0.40, 0.70, t)), s.to_pitch, up)
+        },
+        BACKWARDS => {
+            let up = ease(1.10, 2.35, t)
+            high = mix(0.26, EYES, up)
+            // not into the wall they came out of
+            ahead = 0.45 * (1.0 - up)
+            pitch = mix(-86.0, s.to_pitch, ease(1.00, 2.10, t))
+        },
+        DROPPED => {
+            let up = ease(0.75, 1.25, t)
+            high = mix(0.15, EYES, up) + 0.05 * sin(t * 19.0) * ease(0.8, 1.0, t) * (1.0 - ease(1.2, 1.6, t))
+            ahead = 0.45 * (1.0 - up)
+            turn = 24.0 * (1.0 - up) - 6.0 * sin(ease(0.9, 1.6, t) * PI)
+            pitch = mix(2.0, s.to_pitch, up) + 20.0 * sin(ease(0.7, 1.4, t) * PI)
+        },
+        _ => {},
+    }
+    return placed(s.to_x, s.to_y, s.to_z, s.to_yaw, ahead, high, turn, pitch)
+}

@@ -19,7 +19,8 @@ layout(location = 0) out vec4 fragColor;
 // Whether there's nothing of the level somewhere, so the game shows its sky. For a moment that's so far off, after someone got somewhere else.
 // It's as dark as a corridor instead.
 bool nothing(vec2 uv) {
-    return in_there(CameraBlockPos) && texture(DepthSampler, uv).r <= 0.0;
+    // shift.fsh sees to it for whoever is still on their way
+    return in_there(CameraBlockPos) && texture(DepthSampler, uv).r <= 0.0 && shifts(MeterSampler).kind == 0;
 }
 
 vec3 light_of(vec2 uv) {

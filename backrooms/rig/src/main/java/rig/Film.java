@@ -118,6 +118,12 @@ public final class Film {
 
     /** Where it's told to turn, or along its path. */
     private static void look(Minecraft mc, long now, double dt) {
+        if (seconds <= 0 && PATH.isEmpty()) {
+            // whoever else turns them may
+            yaw = mc.player.getYRot();
+            pitch = mc.player.getXRot();
+            return;
+        }
         if (seconds > 0) {
             double t = Math.min(1.0, (now - from) / 1e9 / seconds);
             double s = t * t * t * (t * (6.0 * t - 15.0) + 10.0);
@@ -146,7 +152,6 @@ public final class Film {
             }
             mc.options.keyUp.setDown(!PATH.isEmpty());
         }
-        double t = now / 1e9 % 10000.0;
         mc.player.setYRot((float) (yaw));
         mc.player.setXRot((float) (pitch));
     }

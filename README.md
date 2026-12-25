@@ -38,6 +38,7 @@ The settings are in `plugins/nowhere/config.toml`:
 | `lifts` | `true` | people can call the lifts and ride them |
 | `doors` | `true` | some doors open, onto a place somewhere else in the level |
 | `highlights` | `true` | what you can use lights up while you look at it |
+| `transitions` | `[]` | how people get in and out, one of them at random: `"collapse"`, `"through_the_ground"`, `"backwards"`, `"blink"`, `"dropped_camera"`, `"eaten_tape"`, `"power_cut"`, `"tunnel"`, `"wallpaper"`, `"flicker"`. With none there's just static |
 | `ask_at_join` | `true` | send the resource pack at join, not at the first slip |
 | `sodium_hint` | `true` | tell players once that there's `/sodium` |
 | `question` | | what the question says |
@@ -58,6 +59,7 @@ The settings are in `plugins/nowhere/config.toml`:
 | `/nowhere dark [seconds]` | `nowhere.admin` | puts the lamps out everywhere in there, or on again with 0 |
 | `/nowhere figure [player]` | `nowhere.admin` | has the figure turn up for someone |
 | `/nowhere wipe` | `nowhere.admin` | empties the message board on the computers |
+| `/nowhere try <transition> [player]` | `nowhere.admin` | has someone get in and out in one of the `transitions`, until they quit |
 | `/mywalls <true\|false>` | everyone | whether others can use the walls you came in through |
 | `/sodium <true\|false>` | everyone | draws the rooms right in a game with [Sodium](#sodium) |
 

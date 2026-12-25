@@ -8,6 +8,7 @@ import figure.{Figure}
 import lamps.{lights_out}
 import marks.{AROUND, Mark, looked_at, mark, marks_near, set_rule, unmark}
 import rules.{NAMES, problem, words}
+import shifts.{Tries, WAYS, number_of}
 import privates.{CLOSING, Owned, close, let_in}
 import place.{WORLD, in_there, peopled}
 import service.{is_name}
@@ -37,6 +38,7 @@ impl Part for Nowhere {
         try add(ctx, "dark", ["seconds"], 0, "global")
         try add(ctx, "figure", ["who"], 0, "global")
         try add(ctx, "wipe", [], 0, "global")
+        try add(ctx, "try", ["transition", "who"], 1, "global")
         try add(ctx, "build", [], 0, "region")
         try add(ctx, "spot", ["name"], 1, "region")
         try add(ctx, "mark", ["spot", "at"], 0, "region")
@@ -71,7 +73,7 @@ fn add(ctx: GlobalCtx, word: str, args: List<str>, needed: i32, scope: str) ! Ab
             "seconds" => parser_of("i32"),
             _ => (string_parser("word"), LinkedMap<String, Tag>()),
         }
-        specs.push(arg_spec(name, parser, props, ["spot", "group", "setting", "value"].contains(name)))
+        specs.push(arg_spec(name, parser, props, ["spot", "group", "setting", "value", "transition"].contains(name)))
     }
     _ = try ctx.command_register(command_spec([String("nowhere"), String(word)], specs, needed, String(NODE), scope))
 }
@@ -100,6 +102,7 @@ fn run(global: GlobalCtx, region: RegionCtx, cmd: CommandInput) -> Text ! Text {
         "dark" => try dark(global, cmd),
         "figure" => try send_figure(global, cmd),
         "wipe" => try wipe(global),
+        "try" => try try_out(global, cmd),
         "build" => try build(region, cmd),
         "spot" => try spot(region, cmd),
         "mark" => try marked(region, cmd),
@@ -113,6 +116,7 @@ fn complete(ctx: GlobalCtx, arg: String, partial: String) ! AbiError {
     var names = match arg {
         "group" => (try Owned.of(ctx)).all.map(|l| l.title()),
         "setting" => NAMES.map(|n| String(n)).to_list(),
+        "transition" => WAYS.map(|w| String(w.0)).to_list(),
         "value" => words(),
         _ => (try Spots.of(ctx)).all.map(|s| s.name.copy()),
     }
@@ -245,6 +249,18 @@ fn build(ctx: RegionCtx, cmd: CommandInput) -> Text ! Text {
     trip.builds = not trip.builds
     try trip.put(ctx, p)
     return Text.plain(if trip.builds { "You can build in there." } else { "You can't build in there anymore." })
+}
+
+/// Has somebody get in and out in one way until they're on the server anew, whatever the config says. "config" ends it.
+fn try_out(ctx: GlobalCtx, cmd: CommandInput) -> Text ! Text {
+    let p = try meant(cmd)
+    let name = (try arg_text(cmd, "transition")) ?? String()
+    let kind = number_of(name.copy())
+    if kind == 0 and name != "config" {
+        fail Text.plain("There's {WAYS.map(|w| String(w.0)).join(", ")}, and config for what's in there.")
+    }
+    try (Tries { kind: kind }).put(ctx, p)
+    return Text.plain(if kind == 0 { String("As the config says.") } else { "Now it's {name}, in and out." })
 }
 
 // ---- spots with a name

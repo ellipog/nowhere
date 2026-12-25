@@ -66,6 +66,12 @@ float unpack_number(vec3 v) {
     return dot(v, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
 }
 
+// Seconds since a time that pack_number has. Right after it that can be a little under 0, which isn't a whole day.
+float seconds_since(vec3 when) {
+    float gone = fract(GameTime - unpack_number(when) + 1.0);
+    return gone > 0.99 ? 0.0 : gone * 1200.0;
+}
+
 // Seconds since whoever films got into the level, or out of it. The meter's last pixel has when that was, and by how opaque it is, which.
 float crossed(sampler2D meter) {
     vec4 last = texelFetch(meter, ivec2(3, 0), 0);
@@ -75,7 +81,7 @@ float crossed(sampler2D meter) {
     if ((last.a > 0.75) != in_there(CameraBlockPos)) {
         return 0.0;
     }
-    return fract(GameTime - unpack_number(last.rgb) + 1.0) * 1200.0;
+    return seconds_since(last.rgb);
 }
 
 // Whether they're inside of a wall that they walk through.
@@ -83,11 +89,60 @@ bool in_a_wall(sampler2D meter) {
     return texelFetch(meter, ivec2(4, 0), 0).r > 0.5;
 }
 
+// The ways somebody gets into the level and out of it. plugin/shifts.calx has them too.
+const int COLLAPSE = 1;
+const int THROUGH = 2;
+const int BACKWARDS = 3;
+const int BLINKING = 4;
+const int DROPPED = 5;
+const int EATEN = 6;
+const int POWER_CUT = 7;
+const int TUNNEL = 8;
+const int PAPERED = 9;
+const int FLICKERS = 10;
+
+struct Shift {
+    // Which it is, or 0
+    int kind;
+    // Whether they're on their way out, and whether that's by walking through a wall
+    bool out_;
+    bool walls;
+    // Whether they're on the other side already
+    bool over;
+    // Seconds since it began, or since they got there
+    float t;
+};
+
+// What cue.fsh found, from its two pixels, `first` of a texture. `since` is what `crossed` says.
+Shift shift_of(sampler2D cue, int first, float since) {
+    Shift s;
+    int says = int(texelFetch(cue, ivec2(first, 0), 0).r * 255.0 + 0.5);
+    s.kind = says & 63;
+    s.out_ = (says & 64) != 0;
+    s.walls = (says & 128) != 0;
+    s.over = in_there(CameraBlockPos) != s.out_;
+    s.t = s.over ? since : seconds_since(texelFetch(cue, ivec2(first + 1, 0), 0).rgb);
+    return s;
+}
+
+// The same for all that comes after the meter, which has it too.
+Shift shifts(sampler2D meter) {
+    return shift_of(meter, 5, crossed(meter));
+}
+
 // How long the camera stays on once they're out.
 const float GOING_OUT = 0.80;
 
 bool rolls(sampler2D meter) {
-    return in_there(CameraBlockPos) || crossed(meter) < GOING_OUT;
+    if (in_there(CameraBlockPos)) {
+        return true;
+    }
+    Shift s = shifts(meter);
+    if (s.kind > 0) {
+        // two of them are about the tape, and those have it on out here too
+        return (s.kind == DROPPED || s.kind == EATEN) && (!s.over || s.t < (s.kind == EATEN ? GOING_OUT : 1.6));
+    }
+    return crossed(meter) < GOING_OUT;
 }
 
 // How much the camera has turned up the light.

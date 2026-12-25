@@ -26,6 +26,7 @@ import inside.{Inside}
 import keeper.{Keep, OpenAgain}
 import privates.{Owned, Wanted}
 import seed.{ChooseSeed, Seed}
+import shifts.{Numbers, Shift, ShiftOn, Tries}
 import service.{Levels}
 import tells
 import load.{Load}
@@ -96,6 +97,10 @@ pub struct NowherePlugin {
     reflects: Reflects
     glows: Glows
     glow_on: GlowOn
+    shift: Shift
+    shift_on: ShiftOn
+    tries: Tries
+    numbers: Numbers
     wades: Wades
     wade_on: WadeOn
     dry_out: DryOut

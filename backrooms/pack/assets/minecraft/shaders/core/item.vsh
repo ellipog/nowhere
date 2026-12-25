@@ -130,11 +130,13 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     }
     bool sign_ = inside && is_color(1.0);
+    // somebody is on their way in or out. See cue.fsh
+    bool cue = all(lessThan(abs(Color.rg * 255.0 - vec2(151.0, 67.0)), vec2(0.4)));
     // for whoever is in a lift it says which way that faces: from north around by the east, 1 to 4
     int faces = is_color(20.0) ? 1 : is_color(23.0) ? 2 : is_color(26.0) ? 3 : is_color(29.0) ? 4 : 0;
     bool rooms = is_color(7.0) || faces > 0;
     bool thing = is_color(253.0);
-    if (sign_) {
+    if (sign_ || cue) {
         // someone holds a sheet of paper, which the camcorder has to know: a few pixels in a corner, right before the camera
         vec4 close = ProjMat * vec4(0.0, 0.0, -0.06, 1.0);
         int c = gl_VertexIndex & 3;
@@ -169,12 +171,18 @@ void main() {
 #ifndef OIT_ALPHA_ONLY
         wide = sample_lightmap(Sampler2, UV2);
 #endif
-        lit = vec4(0.0, 0.0, 0.0, 10.0);
+        lit = vec4(0.0, 0.0, 0.0, cue ? 11.0 : 10.0);
         area = vec2(0.0);
         origin = vec3(0.0);
         return;
     }
     lit.w = sign_ ? 2.0 : lit.w;
+    if (cue) {
+        lit.w = 11.0;
+        area = vec2(0.0);
+        origin = vec3(0.0);
+        return;
+    }
     vec2 place = Position.xz - CameraOffset.xz;
     area = area_at(CameraBlockPos.xz + ivec2(floor(place)), fract(place));
     mat4 all_ = ProjMat * ModelViewMat;

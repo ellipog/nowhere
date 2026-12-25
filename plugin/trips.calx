@@ -25,6 +25,7 @@ import place.{WORLD, is_level, is_own}
 import puddles.{dry, wade}
 import rules.{Rule, over}
 import seed.{Seed}
+import shifts.{is_shifting, shift}
 import sounds.{BEAT}
 import slips.{Landing, hidden_spot, named, slip_at}
 import spots.{Spots, comes_out}
@@ -237,7 +238,12 @@ fn go_out(ctx: RegionCtx, p: Player, leaving: Leaving) -> bool ! AbiError {
         return false
     }
     try dry(ctx, p)
-    try ctx.player_teleport(p, Location { world: world.raw, x: place.x, y: place.y, z: place.z, yaw: place.yaw, pitch: place.pitch })
+    let to = Location { world: world.raw, x: place.x, y: place.y, z: place.z, yaw: place.yaw, pitch: place.pitch }
+    let here = (try ctx.player_location(p)).world
+    let how = (try Inside.of(ctx, p)).how
+    if (try Trip.of(ctx, p)).pack != LOADED or not is_level(try ctx.world_name(World { raw: here })) or not (try shift(ctx, p, to, true, how == "wall" or how == "exit")) {
+        try ctx.player_teleport(p, to)
+    }
     return true
 }
 
@@ -281,9 +287,14 @@ fn move_in(ctx: RegionCtx, p: Player, inside: mut Inside) ! AbiError {
             return
         }
     }
+    let place = Location { world: world.raw, x: f64(x) + 0.5, y: f64(Landing.y()), z: f64(z) + 0.5, yaw: to.yaw(), pitch: 0.0f32 }
+    let from = (try ctx.player_location(p)).world
+    if from != world.raw and not is_level(try ctx.world_name(World { raw: from })) and (try shift(ctx, p, place, false, false)) {
+        return
+    }
     // so there's something to see at once, before their game has any of the blocks
-    try cover(ctx, p, f64(x) + 0.5, f64(z) + 0.5, try ctx.server_tick(), 60)
-    try ctx.player_teleport(p, Location { world: world.raw, x: f64(x) + 0.5, y: f64(Landing.y()), z: f64(z) + 0.5, yaw: to.yaw(), pitch: 0.0f32 })
+    try cover(ctx, p, place.x, place.z, try ctx.server_tick(), 60)
+    try ctx.player_teleport(p, place)
 }
 
 /// Loosens the wall behind someone who came in, and notes where it leads. False while its chunk isn't loaded.
@@ -450,6 +461,9 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             try leaving.put(ctx, p)
             return
         }
+        if try is_shifting(ctx, p) {
+            return
+        }
         // another plugin can have kept them here
         if is_level(name) and (try ctx.server_tick()) < leaving.until + LINGERS {
             return
@@ -484,6 +498,15 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         if trip.wall {
             trip.wall = not (try arrive(ctx, p, world, inside))
         }
+        if inside.inside {
+            // whoever comes near their wall may be about to go, and shouldn't get to see what's behind it while the place out there loads
+            let wall = try comes_out(ctx, inside.slip)
+            if (at.x - f64(wall.x)).abs() < 7.0 and (at.z - f64(wall.z)).abs() < 7.0 {
+                if let ok(there) = ctx.world_by_name(inside.from.world.copy()) {
+                    _ = try ready(ctx, there, floor(inside.from.x), floor(inside.from.z))
+                }
+            }
+        }
         if trip.pack == NONE and (try push(ctx, p, cfg.question, false)) {
             trip.pack = LOADING
         }
@@ -517,7 +540,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         let mode = try ctx.player_game_mode(p)
         if cfg.building or trip.builds {
             try loud(ctx, p, mut trip)
-        } else if trip.quiet != mode + 1 and (mode == GAME_MODE_SURVIVAL or mode == GAME_MODE_CREATIVE) {
+        } else if trip.quiet != mode + 1 and not (try is_shifting(ctx, p)) and (mode == GAME_MODE_SURVIVAL or mode == GAME_MODE_CREATIVE) {
             try show_mode(ctx, p, GAME_MODE_ADVENTURE)
             if mode == GAME_MODE_CREATIVE {
                 try show_wings(ctx, p)
@@ -702,7 +725,7 @@ pub struct Passage {
 }
 
 /// How far into it they have to be to get anywhere. Nobody fits further in than 0.7 where there's wall behind it.
-const THROUGH: f64 = 0.6
+const THROUGH: f64 = 0.25
 
 @on("player_move_block")
 pub fn stepped(ctx: RegionCtx, e: Event) ! AbiError {

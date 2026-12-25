@@ -115,7 +115,10 @@ void main() {
         letter(pen, at + vec2(step_ * float(i), 0.0), day[i]);
     }
 
-    if (reads()) {
+    // nor does it write over one's own eyelids
+    Shift s_ = shifts(MeterSampler);
+    float clear = s_.kind == COLLAPSE ? 1.5 : s_.kind == THROUGH ? 0.45 : s_.kind == BACKWARDS ? 1.0 : s_.kind == BLINKING ? 0.5 : s_.kind == EATEN ? 0.42 : s_.kind == POWER_CUT ? 1.1 : s_.kind == TUNNEL ? 0.95 : s_.kind == PAPERED ? 0.3 : 0.0;
+    if (reads() || s_.over && s_.t < clear) {
         fragColor = vec4(c, 1.0);
         return;
     }

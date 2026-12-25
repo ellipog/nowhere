@@ -53,6 +53,15 @@ void main() {
     float since = crossed(MeterSampler);
     bool walled = in_a_wall(MeterSampler);
     float lost = walled ? 1.0 : in_there(CameraBlockPos) ? 1.0 - smoothstep(0.10, 0.95, since) : 1.0 - smoothstep(0.22, GOING_OUT, since);
+    Shift s = shifts(MeterSampler);
+    if (s.kind > 0) {
+        // most ways in have the picture covered with something else as they get there
+        lost = s.kind == DROPPED ? (s.over ? 1.0 - smoothstep(0.16, 0.55, s.t) : smoothstep(0.76, 0.86, s.t) + 0.5 * smoothstep(0.30, 0.34, s.t) * step(hash(vec2(floor(t * 20.0), 46.0)), 0.25))
+            : s.kind == EATEN ? (s.over ? smoothstep(0.42, 0.44, s.t) * (1.0 - smoothstep(0.55, 1.35, s.t)) : 0.30 * smoothstep(0.25, 0.9, s.t) * step(s.t, 0.98))
+            : s.kind == FLICKERS && s.over ? 0.45 * (1.0 - smoothstep(0.1, 0.9, s.t)) : 0.0;
+        // whoever walked into a wall sees nothing until they're out
+        lost = s.walls && !s.over ? 1.0 : min(lost, 1.0);
+    }
     if (lost > 0.001) {
         float jumps = floor(t * 14.0);
         off += lost * lost * (90.0 * wander(line * 0.013 + jumps * 3.7, 41.0) + 26.0 * wander(line * 0.17 + field, 42.0));
@@ -128,7 +137,7 @@ void main() {
         luma = mix(luma, snow, much);
         chroma *= 1.0 - much;
         // nothing at all as it comes on
-        luma *= in_there(CameraBlockPos) ? smoothstep(0.02, 0.09, since) : 1.0;
+        luma *= in_there(CameraBlockPos) && s.kind == 0 ? smoothstep(0.02, 0.09, since) : 1.0;
     }
 
     // the lamps beat against the shutter

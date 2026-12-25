@@ -2,8 +2,12 @@
     "targets": {
         "video": { "width": 640, "height": 480 },
         "kept": { "width": 640, "height": 480, "persistent": true },
-        "meter": { "width": 5, "height": 1, "persistent": true },
-        "meter_next": { "width": 5, "height": 1 },
+        "meter": { "width": 7, "height": 1, "persistent": true },
+        "meter_next": { "width": 7, "height": 1 },
+        "cue": { "width": 3, "height": 1, "persistent": true },
+        "cue_next": { "width": 3, "height": 1 },
+        "old": { "persistent": true },
+        "shifted": {},
         "glow1": { "width": 320, "height": 240 },
         "glow2": { "width": 160, "height": 120 },
         "glow3": { "width": 80, "height": 60 },
@@ -15,6 +19,51 @@
         "tape": { "width": 640, "height": 480 }
     },
     "passes": [
+        {
+            "vertex_shader": "minecraft:core/screentriangle",
+            "fragment_shader": "camcorder:post/cue",
+            "inputs": [
+                { "sampler_name": "Main", "target": "minecraft:main" },
+                { "sampler_name": "Last", "target": "cue" }
+            ],
+            "output": "cue_next"
+        },
+        {
+            "vertex_shader": "minecraft:core/screentriangle",
+            "fragment_shader": "camcorder:post/copy",
+            "inputs": [{ "sampler_name": "In", "target": "cue_next" }],
+            "output": "cue"
+        },
+        {
+            "vertex_shader": "minecraft:core/screentriangle",
+            "fragment_shader": "camcorder:post/keep",
+            "inputs": [
+                { "sampler_name": "Main", "target": "minecraft:main" },
+                { "sampler_name": "Cue", "target": "cue" }
+            ],
+            "output": "old"
+        },
+        {
+            "vertex_shader": "minecraft:core/screentriangle",
+            "fragment_shader": "camcorder:post/shift",
+            "inputs": [
+                { "sampler_name": "Main", "target": "minecraft:main", "bilinear": true },
+                { "sampler_name": "Old", "target": "old", "bilinear": true },
+                { "sampler_name": "Depth", "target": "minecraft:main", "use_depth_buffer": true },
+                { "sampler_name": "Cue", "target": "cue" },
+                { "sampler_name": "Meter", "target": "meter" }
+            ],
+            "output": "shifted"
+        },
+        {
+            "vertex_shader": "minecraft:core/screentriangle",
+            "fragment_shader": "camcorder:post/back",
+            "inputs": [
+                { "sampler_name": "In", "target": "shifted" },
+                { "sampler_name": "Cue", "target": "cue" }
+            ],
+            "output": "minecraft:main"
+        },
         {
             "vertex_shader": "minecraft:core/screentriangle",
             "fragment_shader": "camcorder:post/lens",
@@ -38,7 +87,8 @@
             "inputs": [
                 { "sampler_name": "Video", "target": "video" },
                 { "sampler_name": "Last", "target": "meter" },
-                { "sampler_name": "Main", "target": "minecraft:main" }
+                { "sampler_name": "Main", "target": "minecraft:main" },
+                { "sampler_name": "Cue", "target": "cue" }
             ],
             "output": "meter_next"
         },
