@@ -7,6 +7,7 @@ module lifts
 import calcite.{AbiError, BlockBox, BlockPos, Chunk, Entity, Location, Player, REGISTRY_ENTITY_TYPE, RegionCtx, SOUND_CATEGORY_AMBIENT, Task, Uuid, Vec3, World}
 import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
+import around.{missed, those_in}
 import config.{Config}
 import cover.{cover}
 import load.{spend}
@@ -105,7 +106,7 @@ impl Spot {
         let (a, b) = (self.block(-1, from, y - 1), self.block(2, to, y + 2))
         let box = BlockBox { min_x: a.x.min(b.x), min_y: a.y, min_z: a.z.min(b.z), max_x: a.x.max(b.x), max_y: b.y, max_z: a.z.max(b.z) }
         var out: List<Someone> = []
-        for e in try ctx.entities_in_box(world, box) {
+        for e in try those_in(ctx, world, box) {
             if e.flags & 128 != 0 {
                 let (right, deep) = self.within(e.x, e.z)
                 out.push(Someone { who: Uuid { most: e.uuid_most, least: e.uuid_least }, right: right, deep: deep, y: e.y, yaw: f64(e.yaw), pitch: f64(e.pitch), low: e.flags & 2 != 0, seen: e.flags & 16 == 0 })
@@ -408,6 +409,12 @@ fn stop(ctx: RegionCtx, raw: u64) {
 /// Looks at the lifts of a chunk that do something, until they're done. It's given a place in the chunk.
 @task
 pub fn turn(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(why) = turn_now(ctx, captures) {
+        try missed(why)
+    }
+}
+
+fn turn_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(spot) = Where.from_nbt(try from_bytes(captures)) else return
     try spend(ctx, 300)
     let world = try ctx.world_by_name(spot.world)
@@ -625,7 +632,7 @@ fn view(ctx: RegionCtx, world: World, l: Lift, now: i64) ! AbiError {
 fn pane(ctx: RegionCtx, world: World, spot: Spot, does: i32) ! AbiError {
     let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
     let at = spot.block(0, 0, Landing.y() + UP + 1)
-    for e in try ctx.entities_in_box(world, BlockBox { min_x: at.x, min_y: at.y, min_z: at.z, max_x: at.x, max_y: at.y, max_z: at.z }) {
+    for e in try those_in(ctx, world, BlockBox { min_x: at.x, min_y: at.y, min_z: at.z, max_x: at.x, max_y: at.y, max_z: at.z }) {
         if e.kind != kind.raw {
             continue
         }

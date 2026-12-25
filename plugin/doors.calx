@@ -9,6 +9,7 @@ module doors
 import calcite.{AbiError, BlockBox, BlockPos, Chunk, Entity, Location, REGISTRY_ENTITY_TYPE, RegionCtx, SOUND_CATEGORY_AMBIENT, Task, Uuid, Vec3, World}
 import calcite.attrs.{Owner, nbt, save, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
+import around.{missed, those_in}
 import cover.{cover}
 import load.{spend}
 import noises.{AHEAD, floor}
@@ -188,7 +189,7 @@ fn swing(ctx: RegionCtx, world: World, d: Door, to: f64) ! AbiError {
 fn shown(ctx: RegionCtx, world: World, d: Door) -> List<(u64, f64, f64)> ! AbiError {
     let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
     var out: List<(u64, f64, f64)> = []
-    for e in try ctx.entities_in_box(world, d.box(1)) {
+    for e in try those_in(ctx, world, d.box(1)) {
         let (right, out_) = d.within(e.x, e.z)
         if e.kind == kind.raw and right.abs() < 0.6 and out_.abs() < 0.6 {
             out.push((e.entity, e.x, e.z))
@@ -238,7 +239,7 @@ struct Guest {
 fn inside(ctx: RegionCtx, world: World, d: Door, far: f64) -> List<Guest> ! AbiError {
     var out: List<Guest> = []
     let (dx, dz) = d.out()
-    for e in try ctx.entities_in_box(world, d.box(1)) {
+    for e in try those_in(ctx, world, d.box(1)) {
         let (right, out_) = d.within(e.x, e.z)
         if e.flags & 128 != 0 and right.abs() < 0.5 and out_ < far and out_ > -0.9 and e.y < 65.3 {
             let yaw = f64(e.yaw) * PI / 180.0
@@ -289,6 +290,12 @@ fn stop(ctx: RegionCtx, raw: u64) {
 /// Looks after the open doors of a chunk, every tick until they're shut.
 @task
 pub fn creak(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(why) = creak_now(ctx, captures) {
+        try missed(why)
+    }
+}
+
+fn creak_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(one) = Where.from_nbt(try from_bytes(captures)) else return
     try spend(ctx, 250)
     let world = try ctx.world_by_name(one.world)
@@ -383,7 +390,7 @@ fn furnish(ctx: RegionCtx, world: World, d: Door, now: i64) ! AbiError {
 /// Everyone so many blocks from it.
 fn near(ctx: RegionCtx, world: World, d: Door, far: i32) -> List<Uuid> ! AbiError {
     var out: List<Uuid> = []
-    for e in try ctx.entities_in_box(world, d.box(far)) {
+    for e in try those_in(ctx, world, d.box(far)) {
         if e.flags & 128 != 0 {
             out.push(Uuid { most: e.uuid_most, least: e.uuid_least })
         }
@@ -424,7 +431,7 @@ pub fn mend(ctx: RegionCtx, world: World, at: Location, now: i64) ! AbiError {
     }
     let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
     let around = Door { x: floor(at.x), z: floor(at.z) }
-    for e in try ctx.entities_in_box(world, around.box(24)) {
+    for e in try those_in(ctx, world, around.box(24)) {
         if e.kind != kind.raw or (e.y != DOORWAY_Y and e.y != LEAF_Y) {
             continue
         }

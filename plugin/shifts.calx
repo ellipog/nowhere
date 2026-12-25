@@ -7,6 +7,7 @@ module shifts
 import calcite.{AbiError, BlockPos, CALL_KIND_PACKET, Connection, DIRECTION_CLIENTBOUND, GlobalCtx, Location, NetCtx, PRIORITY_OBSERVE, PROTOCOL_STATE_PLAY, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, Task, Uuid, Vec3, World}
 import calcite.attrs.{Owner, session, task}
 import calcite.kit.{Part, TaskOn, from_bytes, to_bytes}
+import around.{missed}
 import config.{Config}
 import cover.{cover}
 import mirror.{put_text}
@@ -281,6 +282,12 @@ fn go_to(ctx: RegionCtx, p: Player, to: Sight) ! AbiError {
 
 @task
 pub fn shift_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(why) = shift_on_now(ctx, captures) {
+        try missed(why)
+    }
+}
+
+fn shift_on_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(who) = Uuid.from_nbt(try from_bytes(captures)) else return
     let ok(p) = ctx.player_by_uuid(who) else return
     var s = try Shift.of(ctx, p)

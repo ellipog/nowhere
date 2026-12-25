@@ -5,6 +5,7 @@ module puddles
 import calcite.{AbiError, BlockBox, Entity, Location, Player, REGISTRY_ENTITY_TYPE, RegionCtx, Task, Uuid, World}
 import calcite.attrs.{Owner, nbt, on, session, task}
 import calcite.kit.{Event, TaskOn, from_bytes, to_bytes}
+import around.{missed, those_in}
 import load.{room}
 import mirror.{Image, leave, stand}
 import noises.{floor}
@@ -65,6 +66,12 @@ fn stop(ctx: RegionCtx, raw: u64) {
 
 @task
 pub fn wade_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(why) = wade_on_now(ctx, captures) {
+        try missed(why)
+    }
+}
+
+fn wade_on_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(uuid) = Uuid.from_nbt(try from_bytes(captures)) else return
     let ok(p) = ctx.player_by_uuid(uuid) else return
     // the image stands still for a tick where there's no room
@@ -105,6 +112,12 @@ pub struct Left {
 /// Takes an image away that its player isn't over any more.
 @task
 pub fn dry_out(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(why) = dry_out_now(ctx, captures) {
+        try missed(why)
+    }
+}
+
+fn dry_out_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(l) = Left.from_nbt(try from_bytes(captures)) else return
     let ok(image) = ctx.entity_snapshot(Entity { raw: l.entity }) else return
     if let ok(p) = ctx.player_by_uuid(l.who) {
@@ -137,7 +150,7 @@ pub fn dry(ctx: RegionCtx, p: Player) ! AbiError {
 fn tidy(ctx: RegionCtx, world: World, at: Location) ! AbiError {
     let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:mannequin")
     let (x, z) = (floor(at.x), floor(at.z))
-    let ok(all) = ctx.entities_in_box(world, BlockBox { min_x: x - 32, min_y: 61, min_z: z - 32, max_x: x + 32, max_y: 66, max_z: z + 32 }) else return
+    let ok(all) = those_in(ctx, world, BlockBox { min_x: x - 32, min_y: 61, min_z: z - 32, max_x: x + 32, max_y: 66, max_z: z + 32 }) else return
     var theirs: List<u64> = []
     for e in all {
         if e.flags & 128 != 0 {

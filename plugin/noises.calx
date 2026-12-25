@@ -4,6 +4,7 @@ module noises
 import calcite.{AbiError, Location, Player, REGISTRY_PARTICLE_TYPE, RegionCtx, Uuid, Vec3, World}
 import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
+import around.{missed}
 import level.{BOTTOM, BUZZING, CABLES, NOISY, NOISY_FIRST}
 import pack.{hush}
 import pieces.{ACROSS, CELLAR, DEAD_LAMPS, DOWN, HOTEL, SIDE, SPARKS_EVERY, TILES, WARD, WATER, hole_at, kind_at, piece_at, set_at, sparks_at}
@@ -244,6 +245,12 @@ pub fn listen(ctx: RegionCtx, p: Player, at: Location, now: i64, ears: mut Ears)
 /// What someone hears at the very second.
 @task
 pub fn on_the_second(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(why) = on_the_second_now(ctx, captures) {
+        try missed(why)
+    }
+}
+
+fn on_the_second_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(who) = Uuid.from_nbt(try from_bytes(captures)) else return
     let ok(p) = ctx.player_by_uuid(who) else return
     let at = try ctx.player_location(p)

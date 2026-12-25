@@ -7,6 +7,7 @@ module terminal
 import calcite.{AbiError, BlockPos, GlobalCtx, LOG_LEVEL_WARN, Location, Player, PlayerInfo, RegionCtx, Task, Uuid, VIRTUAL_KIND_FAKE_ENTITY, VirtualObject, World}
 import calcite.attrs.{Owner, message, nbt, on, save, session, task}
 import calcite.kit.{Delivery, Event, TaskOn, To, from_bytes, log, str_field, to_bytes}
+import around.{missed}
 import config.{Config}
 import files.{files_of, listing, number_of, read}
 import lamps.{lights_out}
@@ -203,6 +204,12 @@ fn eyes(s: Screen) -> Sight {
 /// Every tick while they sit there.
 @task
 pub fn sits(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(why) = sits_now(ctx, captures) {
+        try missed(why)
+    }
+}
+
+fn sits_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(who) = Uuid.from_nbt(try from_bytes(captures)) else return
     let p = try ctx.player_by_uuid(who)
     var s = try Screen.of(ctx, p)

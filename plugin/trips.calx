@@ -1,9 +1,10 @@
 /// Going in and out of the level, and what someone hears and has on while they're there.
 module trips
 
-import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_CREATIVE, GAME_MODE_SURVIVAL, GlobalCtx, HEIGHTMAP_MOTION_BLOCKING, LOG_LEVEL_WARN, Location, Player, REGISTRY_DAMAGE_TYPE, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DISCARDED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, STATUS_BUDGET_EXCEEDED, STATUS_NOT_FOUND, STATUS_PENDING, Task, Uuid, World}
+import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_CREATIVE, GAME_MODE_SURVIVAL, GlobalCtx, HEIGHTMAP_MOTION_BLOCKING, LOG_LEVEL_WARN, Location, Player, REGISTRY_DAMAGE_TYPE, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DISCARDED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, STATUS_BUDGET_EXCEEDED, STATUS_PENDING, Task, Uuid, World}
 import calcite.attrs.{Owner, Priority, every, message, nbt, on, save, session, task}
 import calcite.kit.{Delivery, Event, Place, TaskOn, Text, To, from_bytes, log, str_field, tell, to_bytes}
+import around.{missed}
 import belongings.{give_back, put_away}
 import config.{Admin, Config}
 import copier.{tidy}
@@ -323,6 +324,12 @@ fn loosen(ctx: RegionCtx, world: World, at: Landing) ! AbiError {
 
 @on("player_join")
 pub fn joined(ctx: RegionCtx, e: Event) ! AbiError {
+    if let err(why) = joined_now(ctx, e) {
+        try missed(why)
+    }
+}
+
+fn joined_now(ctx: RegionCtx, e: Event) ! AbiError {
     let p = e.player("player") else return
     if not (try may_be(ctx, p, false)) {
         // theirs was deleted while they were gone, and this one has its number now
@@ -433,11 +440,9 @@ pub fn again(ctx: RegionCtx, captures: List<u8>) ! AbiError {
 }
 
 fn look_at(ctx: RegionCtx, captures: List<u8>) ! AbiError {
-    if let err(e) = look(ctx, captures) {
-        // a chunk that isn't loaded yet, or someone who just left: the next beat looks again
-        if e.code != STATUS_NOT_FOUND {
-            fail e
-        }
+    if let err(why) = look(ctx, captures) {
+        // the next beat looks again
+        try missed(why)
     }
 }
 
@@ -667,6 +672,12 @@ fn is_air(ctx: RegionCtx, world: World, pos: BlockPos) -> bool {
 
 @on("entity_damage")
 pub fn hurt(ctx: RegionCtx, e: Event) ! AbiError {
+    if let err(why) = hurt_now(ctx, e) {
+        try missed(why)
+    }
+}
+
+fn hurt_now(ctx: RegionCtx, e: Event) ! AbiError {
     let raw: u64? = e.get("entity")
     let body = Entity { raw: raw ?? 0 }
     let who = try ctx.entity_snapshot(body)
@@ -729,6 +740,12 @@ const THROUGH: f64 = 0.25
 
 @on("player_move_block")
 pub fn stepped(ctx: RegionCtx, e: Event) ! AbiError {
+    if let err(why) = stepped_now(ctx, e) {
+        try missed(why)
+    }
+}
+
+fn stepped_now(ctx: RegionCtx, e: Event) ! AbiError {
     let p = e.player("player") else return
     let to: BlockPos? = e.get("to")
     let from: BlockPos? = e.get("from")
@@ -750,6 +767,12 @@ fn is_loose(ctx: RegionCtx, world: World, pos: BlockPos) -> bool ! AbiError {
 /// Looks at someone in a loose wall until they're through it or out of it again.
 @task
 pub fn passes(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(why) = passes_now(ctx, captures) {
+        try missed(why)
+    }
+}
+
+fn passes_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(way) = Passage.from_nbt(try from_bytes(captures)) else return
     let ok(p) = ctx.player_by_uuid(way.who) else return
     if not (try passed(ctx, p, way)) {

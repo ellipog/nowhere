@@ -1,0 +1,38 @@
+/// What's around a place, up to where another region begins.
+///
+/// Players who are far from each other are in regions of their own, and a plugin can only look at the one it runs in. Someone who walks through
+/// a door leaves it behind near the edge of theirs, or beyond.
+module around
+
+import calcite.{AbiError, BlockBox, EntitySnapshot, RegionCtx, STATUS_NOT_FOUND, STATUS_OUT_OF_REGION, World}
+
+/// All that's in a box, but for what's in another region. Calcite says nothing at all of a box that has any of that in it.
+pub fn those_in(ctx: RegionCtx, world: World, box: BlockBox) -> List<EntitySnapshot> ! AbiError {
+    match ctx.entities_in_box(world, box) {
+        ok(all) => {
+            return all
+        },
+        err(e) => {
+            if e.code != STATUS_OUT_OF_REGION {
+                fail e
+            }
+        },
+    }
+    var out: List<EntitySnapshot> = []
+    for cz in (box.min_z >> 4)..(box.max_z >> 4) + 1 {
+        for cx in (box.min_x >> 4)..(box.max_x >> 4) + 1 {
+            let part = BlockBox { min_x: box.min_x.max(cx * 16), min_y: box.min_y, min_z: box.min_z.max(cz * 16), max_x: box.max_x.min(cx * 16 + 15), max_y: box.max_y, max_z: box.max_z.min(cz * 16 + 15) }
+            let ok(some_) = ctx.entities_in_box(world, part) else continue
+            out.extend(some_)
+        }
+    }
+    return out
+}
+
+/// For what's done again and again, or on a click: it can miss because a chunk isn't loaded yet, someone just left, or another region has it.
+/// The server counts all else that fails, and turns the plugin off after a few of those.
+pub fn missed(e: AbiError) ! AbiError {
+    if e.code != STATUS_NOT_FOUND and e.code != STATUS_OUT_OF_REGION {
+        fail e
+    }
+}

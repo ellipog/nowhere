@@ -4,6 +4,7 @@ module held
 import calcite.{AbiError, Location, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, VIRTUAL_KIND_FAKE_ENTITY, VirtualObject, Vec3, World}
 import calcite.attrs.{Owner, nbt, on, session, task}
 import calcite.kit.{Event, TaskOn, from_bytes, to_bytes}
+import around.{missed}
 import papers.{LINES, MARKS, Page}
 import std.math.{PI, cos, sin}
 import std.nbt.{Tag, parse_snbt}
@@ -142,12 +143,24 @@ fn move_to(ctx: RegionCtx, two: Two, up: f64, ticks: i32) {
 
 @task
 pub fn raise(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(why) = raise_now(ctx, captures) {
+        try missed(why)
+    }
+}
+
+fn raise_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(two) = Two.from_nbt(try from_bytes(captures)) else return
     move_to(ctx, two, 0.0, UP_IN)
 }
 
 @task
 pub fn gone(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(why) = gone_now(ctx, captures) {
+        try missed(why)
+    }
+}
+
+fn gone_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(two) = Two.from_nbt(try from_bytes(captures)) else return
     take(ctx, two)
 }

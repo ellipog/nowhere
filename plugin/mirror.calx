@@ -5,6 +5,7 @@ module mirror
 import calcite.{AbiError, BlockBox, Entity, Location, Player, REGISTRY_ENTITY_TYPE, REGISTRY_ITEM, RegionCtx, Uuid, Vec3, VirtualObject, World}
 import calcite.attrs.{nbt}
 import calcite.kit.{from_bytes, to_bytes}
+import around.{those_in}
 import figure.{part as part_of}
 import sight.{ADD, DATA, REMOVE, TELEPORT, send, turned, varint}
 import std.bytes.{put_f32_be, put_f64_be}
@@ -150,7 +151,7 @@ pub fn leave(ctx: RegionCtx, image: Image) ! AbiError {
 /// Takes all of them away that are in a box, such as those a server left there that went down.
 pub fn wipe(ctx: RegionCtx, world: World, box: BlockBox) ! AbiError {
     let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:mannequin")
-    for e in try ctx.entities_in_box(world, box) {
+    for e in try those_in(ctx, world, box) {
         if e.kind == kind.raw {
             try leave(ctx, Image { entity: e.entity })
         }

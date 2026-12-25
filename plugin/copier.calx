@@ -4,6 +4,7 @@ module copier
 import calcite.{AbiError, BlockBox, BlockPos, Entity, Location, REGISTRY_ENTITY_TYPE, RegionCtx, Vec3, World}
 import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
+import around.{missed, those_in}
 import noises.{floor}
 import std.nbt.{parse_snbt}
 
@@ -58,6 +59,12 @@ pub fn copy(ctx: RegionCtx, world: World, at: BlockPos, state: String, now: i64)
 /// Sends the lamp there, back, or away.
 @task
 pub fn sweeps(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(why) = sweeps_now(ctx, captures) {
+        try missed(why)
+    }
+}
+
+fn sweeps_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(job) = Job.from_nbt(try from_bytes(captures)) else return
     let world = try ctx.world_by_name(job.world)
     let since = (try ctx.server_tick()) - job.from
@@ -75,7 +82,7 @@ fn lamps(ctx: RegionCtx, world: World, at: Location, far: i32) -> List<Entity> !
     let kind = try ctx.id_resolve(REGISTRY_ENTITY_TYPE, "minecraft:item_display")
     let (x, z) = (floor(at.x), floor(at.z))
     var out: List<Entity> = []
-    for e in try ctx.entities_in_box(world, BlockBox { min_x: x - far, min_y: 63, min_z: z - far, max_x: x + far, max_y: 66, max_z: z + far }) {
+    for e in try those_in(ctx, world, BlockBox { min_x: x - far, min_y: 63, min_z: z - far, max_x: x + far, max_y: 66, max_z: z + far }) {
         if e.kind == kind.raw and (e.y - e.y.floor() - HIGH).abs() < 0.001 {
             out.push(Entity { raw: e.entity })
         }

@@ -4,6 +4,7 @@ module hands
 import calcite.{AbiError, BlockPos, HAND_MAIN, Player, REGISTRY_ENTITY_TYPE, RegionCtx, Vec3, World}
 import calcite.attrs.{Owner, on, session}
 import calcite.kit.{Event, to_bytes}
+import around.{missed}
 import config.{Config}
 import copier.{copy}
 import doors.{try_door}
@@ -32,6 +33,12 @@ pub struct Hands {
 
 @on("player_interact_block")
 pub fn touched(ctx: RegionCtx, e: Event) ! AbiError {
+    if let err(why) = touched_now(ctx, e) {
+        try missed(why)
+    }
+}
+
+fn touched_now(ctx: RegionCtx, e: Event) ! AbiError {
     let p = e.player("player") else return
     let hand: u32? = e.get("hand")
     let pos: BlockPos? = e.get("pos")
@@ -228,6 +235,12 @@ fn sell(ctx: RegionCtx, world: World, x: f64, z: f64, dx: f64, dz: f64) ! AbiErr
 /// A click of the other button is one too, which is all there is where they look at nothing.
 @on("player_swing")
 pub fn swung(ctx: RegionCtx, e: Event) ! AbiError {
+    if let err(why) = swung_now(ctx, e) {
+        try missed(why)
+    }
+}
+
+fn swung_now(ctx: RegionCtx, e: Event) ! AbiError {
     let p = e.player("player") else return
     let now = try ctx.server_tick()
     if (try pressed(ctx, p, now)) or (try clicked(ctx, p, now)) or not (try is_inside(ctx, p)) {
@@ -241,6 +254,12 @@ pub fn swung(ctx: RegionCtx, e: Event) ! AbiError {
 /// And one at what's before a machine's glass for whoever uses it.
 @on("virtual_interact")
 pub fn poked(ctx: RegionCtx, e: Event) ! AbiError {
+    if let err(why) = poked_now(ctx, e) {
+        try missed(why)
+    }
+}
+
+fn poked_now(ctx: RegionCtx, e: Event) ! AbiError {
     let p = e.player("player") else return
     _ = try pressed(ctx, p, try ctx.server_tick())
 }
