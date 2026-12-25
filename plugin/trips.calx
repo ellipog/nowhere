@@ -18,7 +18,7 @@ import lamps.{see}
 import lifts.{ride_on}
 import load.{room, spend}
 import marks.{Mark, touches}
-import noises.{Ears, floor, listen}
+import noises.{Ears, floor, listen, silence}
 import pack.{ID, darken, pop, push, show_mode, show_wings}
 import privates.{OPEN, Owned, Wanted, belongs, own_of}
 import place.{WORLD, is_level, is_own}
@@ -549,6 +549,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         if (try Ears.of(ctx, p)).dark {
             try darken(ctx, p, false)
         }
+        try silence(ctx, p)
         try Ears.clear(ctx, p)
         try forget(ctx, p)
         try drop(ctx, p)

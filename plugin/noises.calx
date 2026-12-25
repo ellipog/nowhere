@@ -435,6 +435,16 @@ fn something(ctx: RegionCtx, p: Player, at: Location, ears: mut Ears) ! AbiError
     try play(ctx, p, name, s.x, s.y, s.z, 1.0, 0.95 + 0.1 * try chance(ctx))
 }
 
+/// All that goes on for more than a few seconds.
+const LONG: [str; 24] = ["hum", "tape", "buzz", "cold", "fan", "ring", "typing", "copy", "gong", "fire", "pipe", "band", "beats", "tone", "line", "wind", "lift_way", "lift_music", "lift_comes", "blades", "far", "on", "out", "knocking"]
+
+/// Ends all of that for someone who's out of there. Their game doesn't do it, as they get no loading screen.
+pub fn silence(ctx: RegionCtx, p: Player) ! AbiError {
+    for name in LONG {
+        try hush(ctx, p, name)
+    }
+}
+
 /// Ends the sounds of all that has no power without the lamps.
 pub fn quiet(ctx: RegionCtx, p: Player, ears: mut Ears) ! AbiError {
     for name in ["hum", "buzz", "cold", "fan"] {
