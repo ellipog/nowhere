@@ -13,7 +13,7 @@ import bake.{Baked, PER, bake, middle}
 import place.{enter}
 import figure.{figure}
 import furnish.{Furniture, furnish}
-import looks.{looks}
+import looks.{looks, unlit}
 import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
 import marks.{mark}
@@ -249,6 +249,7 @@ fn main() ! Error {
         try plugin(l, sets)
         try looks()
         try make_plain()
+        try unlit()
         return
     }
     let dir = "{ROOT}/pack/assets/backrooms/textures/block"
@@ -271,6 +272,7 @@ fn main() ! Error {
     var pixels = a.pixels.copy()
     try mark(mut pixels)
     try make_plain()
+    try unlit()
     let im = Image.from_pixels(WIDE, TALL, Kind.Rgba, pixels)
     try im.save("{dir}/level.png")
     // or the game takes what's see-through for holes, and fills them in

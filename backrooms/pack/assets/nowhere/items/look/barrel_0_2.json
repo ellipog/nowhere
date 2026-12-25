@@ -1,1 +1,1 @@
-{ "model": { "type": "minecraft:model", "model": "backrooms:block/barrel_0_2", "tints": [{ "type": "minecraft:custom_model_data", "index": 0, "default": 0 }] } }
+{ "model": { "type": "minecraft:model", "model": "nowhere:look/barrel_0_2", "tints": [{ "type": "minecraft:custom_model_data", "index": 0, "default": 0 }] } }

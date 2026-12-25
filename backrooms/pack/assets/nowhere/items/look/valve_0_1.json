@@ -1,1 +1,1 @@
-{ "model": { "type": "minecraft:model", "model": "backrooms:block/valve_0_1", "tints": [{ "type": "minecraft:custom_model_data", "index": 0, "default": 0 }] } }
+{ "model": { "type": "minecraft:model", "model": "nowhere:look/valve_0_1", "tints": [{ "type": "minecraft:custom_model_data", "index": 0, "default": 0 }] } }

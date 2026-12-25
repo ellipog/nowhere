@@ -175,6 +175,36 @@ fn has_things(name: String) -> bool ! Error {
     return false
 }
 
+/// Gives the items whose blocks give light a model that doesn't. That light is only there for games with Sodium, and in an item it takes the
+/// place of what item.vsh reads from there: what the thing is seen through, and how far a lift's doors are open. It comes after plain.calx,
+/// which has the blocks give it.
+pub fn unlit() ! Error {
+    let to = "{PACK}/nowhere/models/look"
+    try make_dir_all(to.copy())
+    var made: List<String> = []
+    for file in try list("{PACK}/nowhere/items/look") {
+        let model = try text("{PACK}/backrooms/models/block/{file}")
+        if not model.contains("\"light_emission\"") {
+            continue
+        }
+        var out = String()
+        for (n, part) in model.split("\"light_emission\": ").enumerate() {
+            // without the number and the comma after it
+            out.push_str(if n == 0 { part.copy() } else { part[(part.find(",") ?? 0) + 2..] })
+        }
+        try write_text("{to}/{file}", out)
+        let item = "{PACK}/nowhere/items/look/{file}"
+        try write_text(item.copy(), (try text(item)).replace("backrooms:block/", "nowhere:look/"))
+        made.push(file.copy())
+    }
+    for file in try list(to.copy()) {
+        if not made.contains(file) {
+            try remove_file("{to}/{file}")
+        }
+    }
+    println("{made.len()} of them without the light their blocks give")
+}
+
 /// Has the color of an item get to the model's sides.
 fn colored(name: String) ! Error {
     let path = "{PACK}/backrooms/models/block/{name}.json"

@@ -1,1 +1,1 @@
-{ "model": { "type": "minecraft:model", "model": "backrooms:block/copier", "tints": [{ "type": "minecraft:custom_model_data", "index": 0, "default": 0 }] } }
+{ "model": { "type": "minecraft:model", "model": "nowhere:look/copier", "tints": [{ "type": "minecraft:custom_model_data", "index": 0, "default": 0 }] } }

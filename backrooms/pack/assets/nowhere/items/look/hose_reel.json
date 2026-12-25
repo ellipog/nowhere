@@ -1,1 +1,1 @@
-{ "model": { "type": "minecraft:model", "model": "backrooms:block/hose_reel", "tints": [{ "type": "minecraft:custom_model_data", "index": 0, "default": 0 }] } }
+{ "model": { "type": "minecraft:model", "model": "nowhere:look/hose_reel", "tints": [{ "type": "minecraft:custom_model_data", "index": 0, "default": 0 }] } }
