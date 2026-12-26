@@ -11,7 +11,7 @@ import config.{Config}
 import held.{Held}
 import level.{BLOCKS}
 import lifts.{button_at, front_at}
-import load.{room}
+import load.{room, seldom, some_tick}
 import noises.{EYES, floor}
 import papers.{Reader, on}
 import place.{is_level}
@@ -24,7 +24,7 @@ import views.{Thing, car_of, looks_of}
 const REACH: f64 = 4.5
 const LOW: f64 = 1.27
 /// Ticks between two looks at what's before them, how long it's bright for, and how long after its last look a task is gone for sure.
-const STEP: i64 = 2
+const STEP: i32 = 2
 const BRIGHT: i64 = 5
 /// And between two while somebody holds still, as what's before them can change too.
 const STILL: i64 = 10
@@ -44,6 +44,7 @@ const IN_CAR: i32 = 2
 @session(per: Owner.Player)
 pub struct Glows {
     pub task: u64 = 0
+    pub every: i32 = 0
     pub seen: i64 = 0
     /// The block they look at, if it's one of the level's, and what of it lights up, if anything does, and how much.
     pub block: String = String()
@@ -65,9 +66,11 @@ struct Lit {
 /// Sees every beat whether somebody has to have one.
 pub fn glow(ctx: RegionCtx, p: Player, now: i64) ! AbiError {
     var g = try Glows.of(ctx, p)
-    if (try Config.get(ctx)).highlights and (g.task == 0 or now - g.seen > LOST) {
+    let every = try seldom(ctx, STEP, 15, true)
+    if (try Config.get(ctx)).highlights and (g.task == 0 or g.every != every or now - g.seen > LOST) {
         stop(ctx, g.task)
-        g.task = (try GlowOn.after(ctx, TaskOn.Player(p), 1, u32.wrap(STEP), to_bytes((try ctx.player_uuid(p)).to_nbt()))).raw
+        g.every = every
+        g.task = (try GlowOn.after(ctx, TaskOn.Player(p), try some_tick(ctx, every), u32.wrap(every), to_bytes((try ctx.player_uuid(p)).to_nbt()))).raw
         g.seen = now
         try g.put(ctx, p)
     }

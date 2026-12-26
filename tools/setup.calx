@@ -1,6 +1,6 @@
-// Puts a Calcite nightly and the plugin SDK of the same build in run/, which the plugin is built and tried with.
+// Puts a Calcite release and the plugin SDK of the same build in run/, which the plugin is built and tried with.
 //
-//   calx run --release tools/setup.calx                         the newest nightly
+//   calx run --release tools/setup.calx                         the newest release
 //   calx run --release tools/setup.calx -- nightly-2026-12-24   that one
 
 import std.bytes.{hex}

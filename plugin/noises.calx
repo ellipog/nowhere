@@ -5,6 +5,7 @@ import calcite.{AbiError, Location, Player, REGISTRY_PARTICLE_TYPE, RegionCtx, U
 import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import around.{missed}
+import load.{room, some_of}
 import level.{BOTTOM, BUZZING, CABLES, NOISY, NOISY_FIRST}
 import pack.{hush}
 import pieces.{ACROSS, CELLAR, DEAD_LAMPS, DOWN, HOTEL, SIDE, SPARKS_EVERY, TILES, WARD, WATER, hole_at, kind_at, piece_at, set_at, sparks_at}
@@ -211,7 +212,7 @@ pub fn listen(ctx: RegionCtx, p: Player, at: Location, now: i64, ears: mut Ears)
     if wait == 0 {
         try sparks(ctx, p, at, now)
         try clocks(ctx, p, at, around, ears.dark, now / 20)
-    } else if wait < i64(BEAT) and ((now + wait) % 24000 % SPARKS_EVERY == 0 or around.any(|s| s.kind == CLOCK or s.kind == TALL_CLOCK)) {
+    } else if wait < i64(BEAT) and ((now + wait) % 24000 % SPARKS_EVERY == 0 or around.any(|s| s.kind == CLOCK or s.kind == TALL_CLOCK)) and (try some_of(ctx)) {
         _ = try OnTheSecond.after(ctx, TaskOn.Player(p), u32.wrap(wait), 0, to_bytes((try ctx.player_uuid(p)).to_nbt()))
     }
     for d in ears.due {
@@ -253,6 +254,10 @@ pub fn on_the_second(ctx: RegionCtx, captures: List<u8>) ! AbiError {
 fn on_the_second_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let ok(who) = Uuid.from_nbt(try from_bytes(captures)) else return
     let ok(p) = ctx.player_by_uuid(who) else return
+    // all of these come in the same tick, on the second
+    if not (try room(ctx, 150)) {
+        return
+    }
     let at = try ctx.player_location(p)
     if not is_level(try ctx.world_name(World { raw: at.world })) or at.y < 30.0 {
         return

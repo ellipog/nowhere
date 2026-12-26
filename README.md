@@ -18,6 +18,13 @@ On Calcite 1.0.0 the game shows "Loading terrain" for a moment on the way in and
 
 To try it, run `/nowhere in` as an operator.
 
+With many players it does less for each of them, so it stays within the 10 ms a tick Calcite gives a plugin. That was tried with 80 players spread out in the level. On a slow machine, or with more than that, give it more time in `plugins/capabilities.toml`, or Calcite turns it off when it takes too long too often:
+
+```toml
+[plugins.nowhere]
+tick-budget-ms = 20
+```
+
 ## Getting in and out
 
 Every place in a world belongs to a slip, and each slip always comes out at the same spot in the level. People who slip at the same place meet, and everyone else in there can be walked to.

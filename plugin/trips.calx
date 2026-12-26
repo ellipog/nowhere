@@ -2,7 +2,7 @@
 module trips
 
 import calcite.{AbiError, BlockPos, Entity, GAME_MODE_ADVENTURE, GAME_MODE_CREATIVE, GAME_MODE_SURVIVAL, GlobalCtx, HEIGHTMAP_MOTION_BLOCKING, LOG_LEVEL_WARN, Location, Player, REGISTRY_DAMAGE_TYPE, RESOURCE_PACK_ACTION_ACCEPTED, RESOURCE_PACK_ACTION_DECLINED, RESOURCE_PACK_ACTION_DISCARDED, RESOURCE_PACK_ACTION_DOWNLOADED, RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED, RegionCtx, STATUS_BUDGET_EXCEEDED, STATUS_PENDING, Task, Uuid, World}
-import calcite.attrs.{Owner, Priority, every, message, nbt, on, save, session, task}
+import calcite.attrs.{Owner, Priority, message, nbt, on, save, session, task}
 import calcite.kit.{Delivery, Event, Place, TaskOn, Text, To, from_bytes, log, str_field, tell, to_bytes}
 import around.{missed}
 import belongings.{give_back, put_away}
@@ -17,7 +17,7 @@ import held.{drop, still_there}
 import inside.{Inside, is_inside}
 import lamps.{see}
 import lifts.{ride_on}
-import load.{room, spend}
+import load.{one_more, room, seldom, spend}
 import marks.{Mark, touches}
 import noises.{Ears, floor, listen, silence}
 import pack.{ID, darken, pop, push, show_mode, show_wings}
@@ -39,7 +39,7 @@ const PATIENCE: i64 = 1200
 /// How many there have to be on the server for those outside to be looked at half as often, and so on.
 const CROWDED: i32 = 60
 /// What a look at someone takes, and at someone in there. load.calx has what of.
-const LOOK: i32 = 100
+const LOOK: i32 = 140
 const LOOK_INSIDE: i32 = 280
 /// Ticks someone waits at most for the place they go to.
 const LINGERS: i64 = 60
@@ -341,10 +341,12 @@ fn joined_now(ctx: RegionCtx, e: Event) ! AbiError {
     }
     let cfg = try Config.get(ctx)
     var trip = Trip {}
+    let inside = is_level(try ctx.world_name(World { raw: (try ctx.player_location(p)).world }))
+    try one_more(ctx, inside)
     if cfg.ask_at_join and not (try Drawn.of(ctx, p)).yes and (try push(ctx, p, cfg.question, false)) {
         trip.pack = LOADING
     }
-    try pace(ctx, p, mut trip, BEAT)
+    try pace(ctx, p, mut trip, try seldom(ctx, BEAT, CROWDED, inside))
     try trip.put(ctx, p)
 }
 
@@ -361,17 +363,6 @@ fn pace(ctx: RegionCtx, p: Player, trip: mut Trip, ticks: i32) ! AbiError {
     let first = 1 + i32.wrap(i64.wrap((me.least ^ me.most >> 7) % u64.wrap(i64(ticks))))
     trip.task = (try Beat.after(ctx, TaskOn.Player(p), u32.wrap(first), u32.wrap(ticks), to_bytes(me.to_nbt()))).raw
     trip.every = ticks
-}
-
-/// How many are on the server.
-@session(per: Owner.Global)
-pub struct Crowd {
-    pub online: i32 = 0
-}
-
-@every(ticks: 100)
-pub fn count(ctx: GlobalCtx) ! AbiError {
-    try (Crowd { online: i32.wrap(u32.wrap((try ctx.server_players()).len())) }).put(ctx)
 }
 
 @on("resource_pack_status")
@@ -521,6 +512,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             trip.pack = LOADING
         }
         try dress(ctx, p, mut trip)
+        try pace(ctx, p, mut trip, try seldom(ctx, BEAT, CROWDED, true))
         let now = try ctx.server_tick()
         try still_there(ctx, p, at, now)
         if at.y > 30.0 {
@@ -558,7 +550,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             trip.quiet = mode + 1
         }
         trip.within = true
-        inside.since += BEAT
+        inside.since += trip.every
         if inside.inside {
             try inside.put(ctx, p)
         }
@@ -625,7 +617,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let slips = here and not trip.back
     trip.back = trip.back and here
     // out here there's little to look for, so it's less often the more there are
-    try pace(ctx, p, mut trip, BEAT * (1 + (try Crowd.of(ctx)).online / CROWDED).min(8))
+    try pace(ctx, p, mut trip, try seldom(ctx, BEAT, CROWDED, false))
     try trip.put(ctx, p)
     if slips or (cfg.at_random_hours > 0.0 and not cfg.never_from.contains(name) and f64.nearest((try ctx.random_u64()) >> 11) / 9007199254740992.0 < f64(trip.every) / (cfg.at_random_hours * 72000.0)) {
         let by = touched ?? Mark {}

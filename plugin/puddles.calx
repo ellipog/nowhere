@@ -6,7 +6,7 @@ import calcite.{AbiError, BlockBox, Entity, Location, Player, REGISTRY_ENTITY_TY
 import calcite.attrs.{Owner, nbt, on, session, task}
 import calcite.kit.{Event, TaskOn, from_bytes, to_bytes}
 import around.{missed, those_in}
-import load.{room}
+import load.{room, seldom, some_tick}
 import mirror.{Image, leave, stand}
 import noises.{floor}
 import pieces.{CELLAR, TILES, WARD, WATER, kind_at}
@@ -22,6 +22,7 @@ const LOST: i64 = 20
 /// Someone's image in the floor, and what has it go along with them.
 @session(per: Owner.Player)
 pub struct Wades {
+    pub every: i32 = 0
     pub image: Image = Image {}
     pub task: u64 = 0
     pub seen: i64 = 0
@@ -43,9 +44,11 @@ fn shows(at: Location) -> bool {
 /// Sees every beat whether someone has to have one.
 pub fn wade(ctx: RegionCtx, p: Player, at: Location, now: i64) ! AbiError {
     var w = try Wades.of(ctx, p)
-    if shows(at) and (w.task == 0 or now - w.seen > LOST) {
+    let every = try seldom(ctx, 1, 15, true)
+    if shows(at) and (w.task == 0 or w.every != every or now - w.seen > LOST) {
         stop(ctx, w.task)
-        w.task = (try WadeOn.after(ctx, TaskOn.Player(p), 1, 1, to_bytes((try ctx.player_uuid(p)).to_nbt()))).raw
+        w.every = every
+        w.task = (try WadeOn.after(ctx, TaskOn.Player(p), try some_tick(ctx, every), u32.wrap(every), to_bytes((try ctx.player_uuid(p)).to_nbt()))).raw
         w.seen = now
         try w.put(ctx, p)
     }

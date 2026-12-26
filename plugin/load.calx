@@ -4,36 +4,79 @@
 /// of work says about how long it takes, and what can wait does so when a tick is full, such as when sixty people walk onto a block at once.
 module load
 
-import calcite.{AbiError, RegionCtx}
-import calcite.attrs.{Owner, session}
+import calcite.{AbiError, GlobalCtx, RegionCtx}
+import calcite.attrs.{Owner, every, session}
+import place.{in_there}
+import std.memory.{Global}
 
 /// How much there's room for in a tick, in microseconds as measured on an i9. A slower computer takes two or three times that.
-const MOST: i32 = 3600
+const MOST: i32 = 2400
+/// What a call takes that finds out there's no room for it.
+const ASKED: i32 = 80
 
-@session(per: Owner.Global)
-pub struct Load {
-    pub tick: i64 = 0
-    pub used: i32 = 0
+/// What this tick has taken so far. It's in the module's own memory and not in a record: players far from each other are in regions of their
+/// own, and what one of those writes the others only see in the next tick. The plugin's calls come one after another whatever region they're in.
+struct Load {
+    tick: i64
+    used: i32
 }
 
 /// Whether there's still room for something in this tick. If so it's counted.
 pub fn room(ctx: RegionCtx, cost: i32) -> bool ! AbiError {
-    let load = try now_(ctx)
-    if load.used + cost > MOST {
-        return false
-    }
-    try (Load { tick: load.tick, used: load.used + cost }).put(ctx)
-    return true
+    return count_in(try ctx.server_tick(), cost, true)
 }
 
 /// Counts something that can't wait.
 pub fn spend(ctx: RegionCtx, cost: i32) ! AbiError {
-    let load = try now_(ctx)
-    try (Load { tick: load.tick, used: load.used + cost }).put(ctx)
+    _ = count_in(try ctx.server_tick(), cost, false)
 }
 
-fn now_(ctx: RegionCtx) -> Load ! AbiError {
-    let tick = try ctx.server_tick()
-    let load = try Load.of(ctx)
-    return if load.tick == tick { load } else { Load { tick: tick, used: 0 } }
+fn count_in(tick: i64, cost: i32, asks: bool) -> bool {
+    var load = unsafe { Global<Load>.take() } ?? Load { tick: tick, used: 0 }
+    if load.tick != tick {
+        load = Load { tick: tick, used: 0 }
+    }
+    let fits = not asks or load.used + cost <= MOST
+    load.used += if fits { cost } else { ASKED }
+    unsafe { Global.put(load) }
+    return fits
+}
+
+/// How many are on the server, and how many of those are in the level.
+@session(per: Owner.Global)
+pub struct Crowd {
+    pub online: i32 = 0
+    pub inside: i32 = 0
+}
+
+/// Counts somebody who joins at once. After a restart everyone comes back within a second or two.
+pub fn one_more(ctx: RegionCtx, inside: bool) ! AbiError {
+    var c = try Crowd.of(ctx)
+    c.online += 1
+    c.inside += if inside { 1 } else { 0 }
+    try c.put(ctx)
+}
+
+@every(ticks: 20)
+pub fn count(ctx: GlobalCtx) ! AbiError {
+    try (Crowd { online: i32.wrap(u32.wrap((try ctx.server_players()).len())), inside: i32.wrap(u32.wrap((try in_there(ctx)).len())) }).put(ctx)
+}
+
+/// When something that's done again and again for someone begins, so it isn't in the same tick for everyone who came at once.
+pub fn some_tick(ctx: RegionCtx, every_: i32) -> u32 ! AbiError {
+    return 1 + u32.wrap((try ctx.random_u64()) % u64.wrap(i64(every_)))
+}
+
+/// How often something is done for each player that's done once in so many ticks for a few of them. It's half as often from `some` of them
+/// on, and again each time there are twice as many. In few steps, as it begins anew with each. `inside` only counts those in the level.
+pub fn seldom(ctx: RegionCtx, ticks: i32, some_: i32, inside: bool) -> i32 ! AbiError {
+    let c = try Crowd.of(ctx)
+    let many = if inside { c.inside } else { c.online }
+    return ticks * (if many < some_ { 1 } else if many < 2 * some_ { 2 } else if many < 4 * some_ { 4 } else { 8 })
+}
+
+/// Whether it's someone's turn for what comes in the same tick for all in the level: always for a few of them, and now and then in a crowd.
+pub fn some_of(ctx: RegionCtx) -> bool ! AbiError {
+    let one_in = try seldom(ctx, 1, 15, true)
+    return one_in == 1 or (try ctx.random_u64()) % u64.wrap(i64(one_in)) == 0
 }

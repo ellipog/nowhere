@@ -29,8 +29,8 @@ import seed.{ChooseSeed, Seed}
 import shifts.{Numbers, Shift, ShiftOn, Tries}
 import service.{Levels}
 import tells
-import load.{Load}
-import trips.{Again, Answered, Beat, Broke, Closed, Count, Crowd, Errand, Hurt, Joined, Leaving, Placed, Passes, Stepped, Taken, Trip, Way}
+import load.{Count, Crowd}
+import trips.{Again, Answered, Beat, Broke, Closed, Errand, Hurt, Joined, Leaving, Placed, Passes, Stepped, Taken, Trip, Way}
 
 @plugin(id: "nowhere", name: "Nowhere", version: "0.1.0")
 pub struct NowherePlugin {
@@ -63,7 +63,6 @@ pub struct NowherePlugin {
     closed: Closed
     trip: Trip
     leaving: Leaving
-    load: Load
     again: Again
     crowd: Crowd
     count: Count
