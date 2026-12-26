@@ -1,4 +1,4 @@
-# Builds the resource pack and the plugin with the newest Calcite nightly, and runs the plugin's tests.
+# Builds the resource pack and the plugin with the newest Calcite, and runs the plugin's tests.
 name: check
 
 on:
@@ -39,7 +39,7 @@ jobs:
         run: calx run --release tools/setup.calx
 
       - name: Build the pack and the plugin
-        run: calx run --release tools/serve.calx -- build
+        run: calx run --release tools/bundle.calx
 
       - name: Test
         run: calx test --release plugin/tests.calx

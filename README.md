@@ -8,6 +8,16 @@ It works with Minecraft 26.4.1 and nothing to install for players. The Backrooms
 
 ![The Backrooms](https://raw.githubusercontent.com/ellipog/nowhere/media/screenshots/backrooms/eyes-first.png)
 
+## Installing it
+
+It needs Calcite 1.0.0 or newer. Put `nowhere.calcite` in the server's `plugins/` folder and restart, or run `/plugin install nowhere` once it's in Calcite's plugin store.
+
+Players download the resource pack from the server itself, about 20 MB. Behind Velocity or another proxy, set `plugin-resource-pack-url` in `calcite.properties`, or nobody can get it.
+
+On Calcite 1.0.0 the game shows "Loading terrain" for a moment on the way in and out. Newer versions don't.
+
+To try it, run `/nowhere in` as an operator.
+
 ## Getting in and out
 
 Every place in a world belongs to a slip, and each slip always comes out at the same spot in the level. People who slip at the same place meet, and everyone else in there can be walked to.
@@ -63,7 +73,7 @@ The settings are in `plugins/nowhere/config.toml`:
 | `/mywalls <true\|false>` | everyone | whether others can use the walls you came in through |
 | `/sodium <true\|false>` | everyone | draws the rooms right in a game with [Sodium](#sodium) |
 
-Operators have `nowhere.admin`. The console can run `in`, `out`, `private`, `close`, `who`, `spots`, `unspot`, `dark`, `figure` and `wipe`.
+Operators have `nowhere.admin`. The console can run `in`, `out`, `private`, `close`, `who`, `spots`, `unspot`, `dark`, `figure`, `wipe` and `try`.
 
 ### Marked blocks
 
@@ -82,8 +92,6 @@ So a pad in a lobby can send each group into a level of its own for 20 minutes, 
 ```
 
 Give each pad its own spot, or groups on two pads close together become one. If nobody named that spot in the level, a private level begins somewhere new every time.
-
-It needs a Calcite nightly with version 1.24 of the plugin API. Older ones can't move someone through a door without stopping them.
 
 ## Private levels
 
@@ -172,10 +180,10 @@ The pack draws the level with its own terrain shaders. Mods that draw terrain th
 
 You need [Calx](https://calxlang.com), and `wasm-ld` from LLVM on your `PATH`. From this folder:
 
-1. `calx run --release tools/setup.calx` gets a Calcite nightly and its plugin SDK, into `run/`.
+1. `calx run --release tools/setup.calx` gets the newest Calcite and its plugin SDK, into `run/`.
 2. `calx run --release tools/serve.calx` builds the resource pack and the plugin, and starts a test server with them on `127.0.0.1:25996`. The first time, it stops until you've agreed to Minecraft's EULA in `run/test/eula.txt`.
 
-To only build it, run `calx run --release tools/serve.calx -- build`. That makes `run/plugin/nowhere.wasm` and `nowhere.toml`, which go in a server's `plugins/` folder.
+To only build it, run `calx run --release tools/bundle.calx`. That makes `run/plugin/nowhere.calcite`, which goes in a server's `plugins/` folder.
 
 `plugin/` is the plugin, and [`backrooms/`](backrooms/README.md) is the resource pack with the tools that make it.
 

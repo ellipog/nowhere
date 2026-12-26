@@ -1,0 +1,38 @@
+// Builds the pack and the plugin and puts them in run/plugin/nowhere.calcite, the one file a server's plugins folder or the plugin store takes.
+//
+//   calx run --release tools/bundle.calx
+//
+// CALCITE names another server program than the one tools/setup.calx got, which does the packing.
+
+import std.env.{os, variable}
+import std.fs.{absolute, copy, exists, is_file, make_dir_all, remove_dir_all, remove_file, rename}
+import std.process.{Command}
+
+fn main() ! Error {
+    let root = try absolute(".")
+    if not is_file("{root}/plugin/plugin.toml") {
+        fail "run this from the repo's folder"
+    }
+    let ending = if os() == "windows" { ".exe" } else { "" }
+    let server = variable("CALCITE") ?? "{root}/run/server/calcite/calcite{ending}"
+    if not is_file(server.copy()) {
+        fail "there's no server in run/, run tools/setup.calx first"
+    }
+    try Command.new("calx").args(["run", "--release", "tools/serve.calx", "--", "build"]).dir(root.copy()).run()
+
+    let folder = "{root}/run/plugin/bundle"
+    if exists(folder.copy()) {
+        try remove_dir_all(folder.copy())
+    }
+    try make_dir_all("{folder}/assets")
+    try copy("{root}/plugin/plugin.toml", "{folder}/plugin.toml")
+    try copy("{root}/run/plugin/nowhere.wasm", "{folder}/plugin.wasm")
+    try copy("{root}/plugin/assets/description.md", "{folder}/assets/description.md")
+    try Command.new(server).args(["--pack-plugin", folder.copy()]).dir("{root}/run/plugin").run()
+    let bundle = "{root}/run/plugin/nowhere.calcite"
+    if exists(bundle.copy()) {
+        try remove_file(bundle.copy())
+    }
+    try rename("{folder}.calcite", bundle)
+    println("run/plugin/nowhere.calcite")
+}

@@ -4,3 +4,22 @@ version = "0.1.0"
 api_version = "1.24"
 capabilities = ["commands", "dynamic_worlds", "events", "messaging", "persistence", "providers", "raw_packets", "registries", "virtual", "world_write"]
 protocol = [779]
+
+# What Calcite's plugin store shows. The server doesn't read it.
+[directory]
+summary = "Slip out of the world into an endless Backrooms level, seen through a camcorder. Nothing to install for players."
+category = "world"
+tags = ["backrooms", "dimension", "exploration", "horror", "minigame"]
+homepage = "https://github.com/ellipog/nowhere"
+source = "https://github.com/ellipog/nowhere"
+issues = "https://github.com/ellipog/nowhere/issues"
+license = "MIT"
+notes = "The first release."
+description_file = "assets/description.md"
+commands = ["/nowhere in [player] [spot]", "/nowhere out [player]", "/nowhere who", "/nowhere mark [spot] [x y z]", "/nowhere set <setting> <value> [x y z]", "/nowhere private <group> [player] [spot]", "/nowhere close <group>", "/nowhere spot <name>", "/nowhere dark [seconds]", "/nowhere figure [player]", "/nowhere try <transition> [player]", "/mywalls <true|false>", "/sodium <true|false>"]
+
+[[directory.compatibility]]
+mc_version = "26.4.1"
+protocol = 779
+calcite_version = "1.0.0"
+players = "no_client_install"
