@@ -11,6 +11,7 @@ import around.{missed}
 import config.{Config}
 import cover.{cover}
 import mirror.{put_text}
+import load.{room, spend}
 import noises.{EYES, floor}
 import pack.{show_mode}
 import place.{is_level}
@@ -61,6 +62,8 @@ const EARLY: f64 = 0.10
 /// Whether an entity is spared from falling, and a mannequin's from being seen.
 const FLAGS: [u8; 2] = [0, 0]
 const FLOATS: [u8; 2] = [5, 8]
+/// What a tick of it takes, for load.calx.
+const COST: i32 = 130
 /// Ticks it can take the server to get them there.
 const PATIENCE: i32 = 40
 /// A spectator's game draws no hand.
@@ -76,6 +79,7 @@ pub struct Shift {
     /// Ticks since it began, and how many they waited to get there.
     pub since: i32 = 0
     pub waits: i32 = 0
+    pub began: i64 = 0
     /// Where they were and where they get.
     pub x: f64 = 0.0
     pub y: f64 = 0.0
@@ -148,6 +152,7 @@ pub fn shift(ctx: RegionCtx, p: Player, to: Location, out: bool, walls: bool) ->
         try show_mode(ctx, p, SPECTATES)
         try begin(ctx, p, before(s, 0.0))
     }
+    s.began = (try ctx.server_tick()) - i64(s.since)
     s.task = (try ShiftOn.after(ctx, TaskOn.Player(p), 1, 1, to_bytes((try ctx.player_uuid(p)).to_nbt()))).raw
     try s.put(ctx, p)
     return true
@@ -307,12 +312,29 @@ fn shift_on_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try s.put(ctx, p)
         return
     }
+    // where it is by now, but no further than the next thing that has to be done
+    let due = i32.wrap((try ctx.server_tick()) - s.began) - s.waits
+    var next = due.max(s.since + 1)
+    var must = false
+    for at in [hides_at(s.kind), gone, gone + 2, gone + after_] {
+        if at > s.since and at <= next {
+            next = at
+            must = true
+        }
+    }
+    s.waits += (due - next).max(0)
+    if must {
+        try spend(ctx, COST)
+    } else if not (try room(ctx, COST)) {
+        // a game gets from one place to the next in three ticks by itself
+        return
+    }
     if try strayed(ctx, p, s, gone) {
         // they died, or something else took them somewhere, and aren't to be taken back from there
         try ends(ctx, p, s)
         return
     }
-    s.since += 1
+    s.since = next
     let t = f64(s.since) / 20.0
     if s.since < gone {
         if s.since == hides_at(s.kind) {
