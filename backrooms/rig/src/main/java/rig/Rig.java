@@ -126,6 +126,9 @@ public final class Rig {
             case "fps" -> System.out.println("[rig] fps " + mc.getFps());
             case "film" -> Film.start(mc, HOME.resolve(rest).toString());
             case "cut" -> Film.stop();
+            case "rate" -> Film.rate = Integer.parseInt(rest);
+            // the skin at rig:textures/entity/skin.png, in one of the client's own packs
+            case "skin" -> Suit.on = rest.equals("on");
             case "path" -> Film.path(rest);
             case "turn" -> {
                 String[] to = rest.split(" ");

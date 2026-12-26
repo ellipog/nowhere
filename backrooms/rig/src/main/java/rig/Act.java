@@ -5,11 +5,13 @@ import java.util.Random;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 
-/** Plays someone who isn't sure of the place: where they look, how they go, and how it shakes. */
+/** Plays someone who isn't sure of the place: where they look, how they go, and how it shakes. With `hand mouse` it doesn't, and they play the game. */
 public final class Act {
     private static final ArrayDeque<double[]> PATH = new ArrayDeque<>();
     private static final Random RANDOM = new Random(11);
     private static boolean on;
+    private static boolean mouse;
+    private static boolean figure;
     /** The head, and how fast it's turning. */
     private static double yaw, pitch, turning, tilting;
     /** Where it looks: a way, a place, or neither, which is where it's going. */
@@ -41,6 +43,7 @@ public final class Act {
         pitch = restPitch = mc.player.getXRot();
         turning = tilting = 0;
         glanceNext = 1e9;
+        Mouse.start(mc, System.nanoTime() / 1e9 % 10000.0);
     }
 
     /** Follows a line of the script, and says whether it knew it. */
@@ -53,7 +56,14 @@ public final class Act {
         }
         switch (word) {
             case "act" -> start(mc);
+            case "hand" -> mouse = rest.equals("mouse");
             case "fear" -> scared = n[0];
+            case "jump" -> Hands.hold(mc.options.keyJump, 3);
+            // whoever stands there in a yellow suit
+            case "seek" -> {
+                figure = true;
+                quick = n.length > 0 ? n[0] : 1;
+            }
             // says where it is and looks in every picture
             case "trace" -> trace = rest.equals("on");
             case "go", "run" -> {
@@ -70,19 +80,21 @@ public final class Act {
             }
             // a way to look, and how quick to turn there
             case "eyes" -> {
+                figure = false;
                 spot = null;
                 eyes = n.length >= 2 ? new double[] { n[0], n[1] } : null;
                 quick = n.length > 2 ? n[2] : 1;
             }
             // so far to the right of where it looks now
             case "look" -> {
+                figure = false;
                 spot = null;
-                eyes = new double[] { yaw + n[0], n[1] };
+                eyes = new double[] { (mouse ? Mouse.yaw() : yaw) + n[0], n[1] };
                 quick = n.length > 2 ? n[2] : 1;
             }
             // so far ahead, and to the right
             case "ahead" -> {
-                double a = Math.toRadians(yaw), b = n.length > 1 ? n[1] : 0;
+                double a = Math.toRadians(mouse ? Mouse.yaw() : yaw), b = n.length > 1 ? n[1] : 0;
                 PATH.clear();
                 PATH.add(new double[] { mc.player.getX() - Math.sin(a) * n[0] - Math.cos(a) * b, mc.player.getZ() + Math.cos(a) * n[0] - Math.sin(a) * b });
                 sprint = false;
@@ -90,6 +102,7 @@ public final class Act {
             }
             // a place to look at
             case "stare" -> {
+                figure = false;
                 eyes = null;
                 spot = new double[] { n[0], n[1], n[2] };
                 quick = n.length > 3 ? n[3] : 1;
@@ -135,6 +148,7 @@ public final class Act {
             yaw += turned;
             restYaw += turned;
             if (eyes != null) eyes[0] += turned;
+            Mouse.turned(turned);
         }
         Vec3 eye = mc.player.getEyePosition();
         double x = mc.player.getX(), z = mc.player.getZ();
@@ -161,6 +175,13 @@ public final class Act {
         }
         lastX = x;
         lastZ = z;
+
+        if (figure && mc.level != null) for (var e : mc.level.entitiesForRendering()) {
+            if (e instanceof net.minecraft.world.entity.Display.ItemDisplay d && d.itemRenderState() != null && String.valueOf(d.itemRenderState().itemStack().get(net.minecraft.core.component.DataComponents.ITEM_MODEL)).endsWith("figure_head")) {
+                if (spot == null) System.out.println("[rig] frame " + Film.asked() + ": sees it at " + e.getX() + " " + e.getZ());
+                spot = new double[] { e.getX(), e.getY() + 1.5, e.getZ() };
+            }
+        }
 
         // where the eyes want to be
         double toYaw, toPitch;
@@ -202,6 +223,15 @@ public final class Act {
                 toYaw += glanceYaw;
                 toPitch += glancePitch;
             }
+        }
+
+        if (mouse) {
+            Mouse.move(mc, t, toYaw, toPitch, spot != null ? 0.8 : eyes != null ? 2.0 : 3.2, quick);
+            boolean goes = !PATH.isEmpty();
+            Mouse.walk(t, goes, goes ? wrap(way(PATH.peek()[0] - x, PATH.peek()[1] - z) - Mouse.yaw()) : 0, sprint);
+            left = Mouse.yaw();
+            if (trace) System.out.printf(java.util.Locale.ROOT, "[rig] hand %.3f %.2f %.2f %.2f %.2f %s%n", t, Mouse.yaw(), mc.player.getXRot(), x, z, (mc.options.keyUp.isDown() ? "W" : "") + (mc.options.keyLeft.isDown() ? "A" : "") + (mc.options.keyDown.isDown() ? "S" : "") + (mc.options.keyRight.isDown() ? "D" : "") + ".");
+            return;
         }
 
         // a wrist on a mouse goes a little past where it's going, and comes back

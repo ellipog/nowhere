@@ -1,1 +1,1 @@
-{ "required": true, "package": "rig.mixin", "compatibilityLevel": "JAVA_25", "client": ["MouseMixin", "TickMixin", "WindowMixin"], "injectors": { "defaultRequire": 1 } }
+{ "required": true, "package": "rig.mixin", "compatibilityLevel": "JAVA_25", "client": ["ImageMixin", "MouseMixin", "SkinMixin", "TickMixin", "ToastMixin", "WindowMixin"], "injectors": { "defaultRequire": 1 } }

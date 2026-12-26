@@ -15,6 +15,8 @@ final class Hands {
     private static final ArrayDeque<String> KEYS = new ArrayDeque<>();
     private static int held;
     private static int until;
+    private static net.minecraft.client.KeyMapping pressed;
+    private static int presses;
 
     private Hands() {}
 
@@ -23,7 +25,15 @@ final class Hands {
         return !KEYS.isEmpty();
     }
 
+    /** Holds a key for some ticks. */
+    static void hold(net.minecraft.client.KeyMapping key, int ticks) {
+        key.setDown(true);
+        pressed = key;
+        presses = ticks;
+    }
+
     static void tick(Minecraft mc) {
+        if (presses > 0 && --presses == 0) pressed.setDown(false);
         if (held > 0 && --held == 0) mc.options.keyUse.setDown(false);
         if (KEYS.isEmpty() || --until > 0) return;
         // nobody types evenly

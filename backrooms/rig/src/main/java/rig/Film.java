@@ -1,9 +1,10 @@
 package rig;
 
-import com.mojang.blaze3d.platform.NativeImage;
-import java.io.OutputStream;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
-import java.nio.channels.Channels;
+import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.WritableByteChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,13 +12,19 @@ import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.Screenshot;
 
 /** Films the client to a video, and turns the head smoothly while it does. */
 public final class Film {
-    private static final int RATE = 30;
+    /** Pictures a second. */
+    static int rate = 30;
     private static final LinkedBlockingQueue<Object> FRAMES = new LinkedBlockingQueue<>();
     private static final Object END = new Object();
+    /** One picture, and how often it's shown: more than once where the game was late. */
+    private record Picture(ByteBuffer pixels, int wide, int high, int times) {}
+    /** What's free to be filled again. */
+    private static final java.util.concurrent.ConcurrentLinkedQueue<ByteBuffer> FREE = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private static final ArrayDeque<GpuBuffer> BUFFERS = new ArrayDeque<>();
+    private static int twice;
     private static boolean on;
     private static long next;
     private static int asked;
@@ -32,6 +39,7 @@ public final class Film {
     public static void start(Minecraft mc, String out) {
         on = true;
         asked = 0;
+        twice = 0;
         next = System.nanoTime();
         last = next;
         yaw = mc.player.getYRot();
@@ -52,7 +60,7 @@ public final class Film {
         on = false;
         FRAMES.add(END);
         try {
-            System.out.println("[rig] film ends, " + asked + " frames, sound at " + Files.size(Rig.HOME.resolve("build/game.wav")));
+            System.out.println("[rig] film ends, " + asked + " frames, " + twice + " of them again, sound at " + Files.size(Rig.HOME.resolve("build/game.wav")));
         } catch (Exception e) {
             System.out.println("[rig] film: " + e);
         }
@@ -111,9 +119,44 @@ public final class Film {
             look(mc, now, dt);
         }
         if (now < next) return;
-        next += 1_000_000_000L / RATE;
-        asked++;
-        Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), (NativeImage image) -> FRAMES.add(image));
+        long each = 1_000_000_000L / rate;
+        int times = 1 + (int) ((now - next) / each);
+        next += each * times;
+        asked += times;
+        twice += times - 1;
+        while (FRAMES.size() > 120) {
+            // the game waits rather than running out of memory
+            try {
+                Thread.sleep(2);
+            } catch (InterruptedException e) {
+                break;
+            }
+        }
+        take(mc, times);
+    }
+
+    /** Copies what's on the screen, all at once: the game's own screenshots go through it a pixel at a time, which takes longer than a picture has. */
+    private static void take(Minecraft mc, int times) {
+        var from = mc.gameRenderer.mainRenderTarget().getColorTexture();
+        int wide = mc.gameRenderer.mainRenderTarget().width, high = mc.gameRenderer.mainRenderTarget().height, size = wide * high * 4;
+        GpuBuffer had = BUFFERS.poll();
+        if (had != null && had.size() != size) {
+            had.close();
+            had = null;
+        }
+        GpuBuffer to = had != null ? had : RenderSystem.getDevice().createBuffer(() -> "film", GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ, size);
+        RenderSystem.getDevice().createCommandEncoder().copyTextureToBuffer(from, to, 0, 0);
+        RenderSystem.queueFencedTask(() -> {
+            ByteBuffer out = FREE.poll();
+            if (out == null || out.capacity() != size) out = ByteBuffer.allocateDirect(size);
+            out.clear();
+            try (var view = to.map(true, false)) {
+                out.put(view.data().duplicate().limit(size));
+            }
+            out.flip();
+            BUFFERS.add(to);
+            FRAMES.add(new Picture(out, wide, high, times));
+        });
     }
 
     /** Where it's told to turn, or along its path. */
@@ -163,18 +206,23 @@ public final class Film {
             while (true) {
                 Object f = FRAMES.take();
                 if (f == END) break;
-                try (NativeImage image = (NativeImage) f) {
-                    if (p == null) {
-                        p = new ProcessBuilder(List.of("ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba",
-                            "-s", image.getWidth() + "x" + image.getHeight(), "-r", "" + RATE, "-i", "-",
-                            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv420p", out))
-                            .redirectError(ProcessBuilder.Redirect.INHERIT).start();
-                        OutputStream pipe = p.getOutputStream();
-                        to = Channels.newChannel(pipe);
-                    }
-                    ByteBuffer bytes = image.getPixelBytes();
-                    while (bytes.hasRemaining()) to.write(bytes);
+                Picture image = (Picture) f;
+                if (p == null) {
+                    // a pipe is too slow for this many pictures, and the encoder turns them into its own colours by itself
+                    var door = ServerSocketChannel.open().bind(new InetSocketAddress("127.0.0.1", 0));
+                    int port = ((InetSocketAddress) door.getLocalAddress()).getPort();
+                    p = new ProcessBuilder(List.of("ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb0",
+                        "-s", image.wide + "x" + image.high, "-r", "" + rate, "-i", "tcp://127.0.0.1:" + port, "-vf", "vflip",
+                        "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "constqp", "-qp", "15", out))
+                        .inheritIO().start();
+                    to = door.accept();
+                    door.close();
                 }
+                for (int i = 0; i < image.times; i++) {
+                    image.pixels.rewind();
+                    while (image.pixels.hasRemaining()) to.write(image.pixels);
+                }
+                FREE.add(image.pixels);
             }
             if (to != null) to.close();
             if (p != null) System.out.println("[rig] film done, " + p.waitFor());
