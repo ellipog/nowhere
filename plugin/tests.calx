@@ -3,7 +3,7 @@
 //   calx test --release plugin/tests.calx
 
 import level.{BLOCKS, FIRST, LANDINGS, STATES}
-import pieces.{ACROSS, DOWN, SIDE, kind_at, kind_of, piece_at, set_at}
+import pieces.{ACROSS, DOWN, SIDE, kind_at, kind_of, looks_at, piece_at, set_at}
 import config.{Config}
 import plan.{is_wall, leads, lift_in}
 import rules.{DEFAULT, NAMES, over, problem, with}
@@ -104,6 +104,26 @@ fn doors_lead_to_a_clear_place_the_shader_can_find() {
     }
     // one in 4
     assert(open > 13400 and open < 15400, "{open} of 57600 open")
+}
+
+@test
+fn lifts_of_every_floor_face_every_way() {
+    // the usual, tiles, a ward, a hotel and a cellar, as one only gets to a lift that faces the same way
+    var many: [[i32; 4]; 7] = [[0; 4]; 7]
+    for pz in MIDDLE - 80..MIDDLE + 80 {
+        for px in MIDDLE - 80..MIDDLE + 80 {
+            let (x, z, faces) = lift_in(px, pz) else continue
+            let kind = looks_at(x, z)
+            if kind >= 0 {
+                many[usize.wrap(kind)][usize.wrap(faces)] += 1
+            }
+        }
+    }
+    for kind in [0usize, 3, 4, 5, 6] {
+        for faces in 0usize..4 {
+            assert(many[kind][faces] > 4, "{many[kind][faces]} lifts in a place of kind {kind} face way {faces}")
+        }
+    }
 }
 
 @test

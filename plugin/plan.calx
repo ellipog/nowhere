@@ -2,7 +2,7 @@
 module plan
 
 import level.{D, FURNITURE_FIRST, LAYERS, LEVEL, NOISY, NOISY_FIRST, STATES, W}
-import pieces.{ACROSS, DOWN, SIDE, kind_at, pick, piece_at, set_at}
+import pieces.{ACROSS, DOWN, SIDE, looks_at, pick, piece_at, set_at}
 import slips.{Landing}
 
 /// The lift among what's noisy in a piece.
@@ -81,7 +81,7 @@ pub fn leads(x: i32, z: i32, faces: i32) -> Landing? {
         return none
     }
     let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
-    let kind = kind_at(x, z)
+    let kind = looks_at(x, z)
     let (dx, dz) = [(0, 1), (-1, 0), (0, -1), (1, 0)][usize.wrap(faces)]
     for k in 0u32..1000 {
         let across = u32.wrap(2 * REACH + 1)
@@ -91,8 +91,14 @@ pub fn leads(x: i32, z: i32, faces: i32) -> Landing? {
         }
         let to = Landing.that_way(px + a, pz + b, pick(x, z, 822 + 3 * k), dx, dz) else continue
         let ahead = (to.x + 8 * dx, to.z + 8 * dz)
-        if set_at(ahead.0.floor_div(SIDE), ahead.1.floor_div(SIDE)) != 0 or (k < 850 and kind_at(to.x + 2 * dx, to.z + 2 * dz) == kind) {
+        if set_at(ahead.0.floor_div(SIDE), ahead.1.floor_div(SIDE)) != 0 {
             continue
+        }
+        if k < 850 {
+            let there = looks_at(to.x + 2 * dx, to.z + 2 * dz)
+            if there == kind or there < 0 {
+                continue
+            }
         }
         var clear = true
         for i in 1..6 {

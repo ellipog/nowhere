@@ -90,6 +90,9 @@ struct Room {
     hung: List<(i32, i32, i32)>
     bars: List<(i32, i32)>
     things: List<Thing>
+    /// How many lifts of the set face each way so far. The next goes where there are fewest, as one only takes people to another that
+    /// faces the same way, and there aren't many in a ward or by a pool.
+    lifts: [i32; 4]
 }
 
 /// Where in a row along a wall something goes: the first place from the left, as one looks at the wall, and which way it faces.
@@ -141,7 +144,7 @@ fn any_facing(r: mut Random) -> String {
 impl Room {
     fn new(l: Level, column: i32, row: i32) -> Room {
         let n = usize.wrap(SIDE * SIDE)
-        var room = Room { cells: l.cells.copy(), x: column * SIDE, z: row * SIDE, keep: filled(n, false), used: filled(n, false), solid: filled(n, false), lamps: filled(n, false), hung: [], bars: [], things: [] }
+        var room = Room { cells: l.cells.copy(), x: column * SIDE, z: row * SIDE, keep: filled(n, false), used: filled(n, false), solid: filled(n, false), lamps: filled(n, false), hung: [], bars: [], things: [], lifts: [0; 4] }
         for z in 0..SIDE {
             for x in 0..SIDE {
                 room.lamps[cell_of(x, z)] = l.lamp(room.x + x, room.z + z) != NO_LAMP or l.missing(room.x + x, room.z + z)
@@ -617,7 +620,10 @@ impl Room {
 
     /// A lift, with nothing in front of it for a few steps. All of what's around its doors is part of the block in the middle on the left.
     fn lift(mut self, r: mut Random) {
-        for s in self.places(mut r, 2, 0, true) {
+        var all = self.places(mut r, 2, 0, true)
+        let had = self.lifts
+        all.sort_by(|a, b| had[a.face].cmp(had[b.face]))
+        for s in all {
             var good = true
             for i in 0..2 {
                 good = good and self.bare(s, i, 1) and self.bare(s, i, 2)
@@ -649,6 +655,7 @@ impl Room {
                 }
             }
             self.hang(s, 0, 1, "lift")
+            self.lifts[s.face] += 1
             return
         }
     }
@@ -1431,11 +1438,14 @@ pub fn furnish(l: Level, seed: u64) -> List<Furniture> {
     var out: List<Furniture> = []
     for set in 0usize..SETS {
         var all = Furniture { things: [] }
+        var lifts: [i32; 4] = [0; 4]
         for row in 0..DOWN {
             for column in 0..ACROSS {
                 var r = Random.new(seed * 7919 + u64.wrap(i64(row * ACROSS + column)) * 10 + u64.wrap(i64.wrap(set)))
                 var room = Room.new(l, column, row)
+                room.lifts = lifts
                 room.furnish(use_of(column, row, set), mut r)
+                lifts = room.lifts
                 all.things.extend(room.things)
             }
         }

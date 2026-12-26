@@ -105,6 +105,32 @@ pub fn kind_at(x: i32, z: i32) -> i32 {
     return AREAS[usize(pick(nearest.0, nearest.1, 79) % 16)]
 }
 
+/// What a place looks like: the kind of area it's in, 0 for the usual, or -1 where it's neither yet. An area begins as the usual offices and
+/// only shows further in, see `area_at` in pieces.glsl.
+pub fn looks_at(x: i32, z: i32) -> i32 {
+    let (sx, sz) = square_of(x, z)
+    var (first, second) = (1.0e9, 1.0e9)
+    var kind = 0
+    for k in -1..2 {
+        for i in -1..2 {
+            let (mx, mz, its) = area_of(sx + i, sz + k)
+            let (dx, dz) = (f64(mx - x), f64(mz - z))
+            let far = (dx * dx + dz * dz).sqrt()
+            if far < first {
+                second = first
+                first = far
+                kind = its
+            } else {
+                second = second.min(far)
+            }
+        }
+    }
+    return if kind == 0 or second - first > SHOWS { kind } else if second - first < 8.0 { 0 } else { -1 }
+}
+
+/// How much further the next area has to be for this one to have its own walls and floor.
+const SHOWS: f64 = 26.0
+
 /// The square of the areas a block is in.
 pub fn square_of(x: i32, z: i32) -> (i32, i32) {
     return (x.floor_div(AREA), z.floor_div(AREA))

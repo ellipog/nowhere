@@ -14,7 +14,7 @@ import load.{spend}
 import mirror.{Guest, Image, Looks, UP_AT, go, go_ahead, leave, look_away, look_in, none_ahead, stand, stand_ahead, visit, wipe}
 import noises.{AHEAD, EYES, Ears, floor, quiet}
 import pack.{hush}
-import pieces.{CELLAR, HOTEL, SIDE, TILES, WARD, area_of, kind_at, square_of}
+import pieces.{CELLAR, HOTEL, SIDE, TILES, WARD, area_of, looks_at, square_of}
 import place.{Where}
 import plan.{UP, car_part, lift_in}
 import sight.{turned}
@@ -199,9 +199,12 @@ fn lift_at(x: i32, z: i32) -> Spot? {
     return if (x == s.x and z == s.z) or (x == right.x and z == right.z) { some(s) } else { none }
 }
 
-/// Which button in the car a place is on: 0 the cellar, 1 the offices, 2 the pools, 3 the ward and 4 the hotel.
-fn story(x: i32, z: i32) -> i32 {
-    return story_of(kind_at(x, z))
+/// Which button in the car a lift is on: 0 the cellar, 1 the offices, 2 the pools, 3 the ward and 4 the hotel. It's -1 where it doesn't look
+/// like any of them yet, right by it or a few steps out of its doors.
+fn story(s: Spot) -> i32 {
+    let (ax, az) = s.ahead()
+    let (here, there) = (looks_at(s.x, s.z), looks_at(s.x + i32.saturate(ax * 6.0), s.z + i32.saturate(az * 6.0)))
+    return if here < 0 or there < 0 or story_of(here) != story_of(there) { -1 } else { story_of(here) }
 }
 
 const OFFICES: i32 = 1
@@ -238,7 +241,7 @@ fn another(ctx: RegionCtx, world: World, from: Spot, on: i32) -> Spot? ! AbiErro
                                 continue
                             }
                             let s = lift_of(px2, pz2) else continue
-                            if s.faces == from.faces and story(s.x, s.z) == on {
+                            if s.faces == from.faces and story(s) == on {
                                 found.push(s)
                             }
                         }
@@ -256,7 +259,7 @@ fn another(ctx: RegionCtx, world: World, from: Spot, on: i32) -> Spot? ! AbiErro
             for (x, z) in [(k, -ring), (k, ring), (-ring, k), (ring, k)] {
                 if let s = lift_of(px + x, pz + z) {
                     // one that faces the same way, so nobody is turned around as they walk out
-                    if s.faces == from.faces and (on < 0 or story(s.x, s.z) == on) {
+                    if s.faces == from.faces and (on < 0 or story(s) == on) {
                         found.push(s)
                     }
                 }

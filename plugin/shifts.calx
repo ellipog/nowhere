@@ -82,6 +82,7 @@ pub struct Shift {
     pub z: f64 = 0.0
     pub yaw: f64 = 0.0
     pub pitch: f64 = 0.0
+    pub from_world: u64 = 0
     pub to_world: u64 = 0
     pub to_x: f64 = 0.0
     pub to_y: f64 = 0.0
@@ -135,7 +136,7 @@ pub fn shift(ctx: RegionCtx, p: Player, to: Location, out: bool, walls: bool) ->
         kind = all[usize.wrap((try ctx.random_u64()) % u64(all.len()))]
     }
     let at = try ctx.player_location(p)
-    var s = Shift { kind: kind, out: out, walls: walls, x: at.x, y: at.y, z: at.z, yaw: f64(at.yaw), pitch: f64(at.pitch), to_world: to.world, to_x: to.x, to_y: to.y, to_z: to.z, to_yaw: f64(to.yaw), to_pitch: f64(to.pitch) }
+    var s = Shift { kind: kind, out: out, walls: walls, x: at.x, y: at.y, z: at.z, yaw: f64(at.yaw), pitch: f64(at.pitch), from_world: at.world, to_world: to.world, to_x: to.x, to_y: to.y, to_z: to.z, to_yaw: f64(to.yaw), to_pitch: f64(to.pitch) }
     s.back = if try is_free(ctx, World { raw: at.world }, placed(at.x, at.y, at.z, s.yaw, -1.05, EYES, 0.0, 0.0)) { 0.75 } else { -0.10 }
     // a game draws what's below the world wherever that is
     try tell(ctx, p, s, 0, at.x, at.z)
@@ -306,6 +307,11 @@ fn shift_on_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try s.put(ctx, p)
         return
     }
+    if try strayed(ctx, p, s, gone) {
+        // they died, or something else took them somewhere, and aren't to be taken back from there
+        try ends(ctx, p, s)
+        return
+    }
     s.since += 1
     let t = f64(s.since) / 20.0
     if s.since < gone {
@@ -342,15 +348,29 @@ fn shift_on_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     } else {
         // they may have moved their mouse meanwhile
         try ctx.player_teleport(p, goes_to(s))
-        try see_as(ctx, p, (try known(ctx, p)) ?? 0)
-        try show_mode(ctx, p, try ctx.player_game_mode(p))
-        try hush_up(ctx, p)
-        try Shift.clear(ctx, p)
-        try ctx.task_cancel(Task { raw: s.task })
+        try ends(ctx, p, s)
         return
     }
     try sounds_of(ctx, p, s, s.since, gone)
     try s.put(ctx, p)
+}
+
+/// Whether they aren't where this has them any more. A game with a camera of ours doesn't move by itself.
+fn strayed(ctx: RegionCtx, p: Player, s: Shift, gone: i32) -> bool ! AbiError {
+    let at = try ctx.player_location(p)
+    if s.since < gone {
+        return at.world != s.from_world
+    }
+    return at.world != s.to_world or (at.x - s.to_x).abs().max((at.z - s.to_z).abs()).max((at.y - s.to_y).abs()) > 6.0
+}
+
+/// Gives them their own eyes back.
+fn ends(ctx: RegionCtx, p: Player, s: Shift) ! AbiError {
+    try see_as(ctx, p, (try known(ctx, p)) ?? 0)
+    try show_mode(ctx, p, try ctx.player_game_mode(p))
+    try hush_up(ctx, p)
+    try Shift.clear(ctx, p)
+    try ctx.task_cancel(Task { raw: s.task })
 }
 
 fn goes_to(s: Shift) -> Location {
