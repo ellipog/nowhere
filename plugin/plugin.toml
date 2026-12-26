@@ -1,7 +1,7 @@
 id = "nowhere"
 name = "Nowhere"
 version = "1.1.0"
-api_version = "1.31"
+api_version = "1.35"
 capabilities = ["commands", "dynamic_worlds", "events", "messaging", "persistence", "providers", "raw_packets", "registries", "virtual", "world_write"]
 protocol = [779]
 
