@@ -12,7 +12,7 @@ It works with Minecraft 26.4.1 and nothing to install for players. The Backrooms
 
 It runs on Calcite's nightlies and on 1.0.0. Use a nightly from after 26 December 2026 if you can: on older ones and on 1.0.0 the game shows "Loading terrain" for a moment on the way in and out.
 
-Put `nowhere.calcite` in the server's `plugins/` folder and restart, or run `/plugin install nowhere` once it's in Calcite's plugin store.
+Download `nowhere.calcite` from the [newest release](https://github.com/ellipog/nowhere/releases/latest), put it in the server's `plugins/` folder and restart, or run `/plugin install nowhere` once it's in Calcite's plugin store.
 
 Players download the resource pack from the server itself, about 20 MB. Behind Velocity or another proxy, set `plugin-resource-pack-url` in `calcite.properties`, or nobody can get it.
 
@@ -190,7 +190,7 @@ You need [Calx](https://calxlang.com), and `wasm-ld` from LLVM on your `PATH`. F
 1. `calx run --release tools/setup.calx` gets the newest Calcite and its plugin SDK, into `run/`.
 2. `calx run --release tools/serve.calx` builds the resource pack and the plugin, and starts a test server with them on `127.0.0.1:25996`. The first time, it stops until you've agreed to Minecraft's EULA in `run/test/eula.txt`.
 
-To only build it, run `calx run --release tools/bundle.calx`. That makes `run/plugin/nowhere.calcite`, which goes in a server's `plugins/` folder.
+To only build it, run `calx run --release tools/bundle.calx`. That makes `run/plugin/nowhere.calcite`, which goes in a server's `plugins/` folder. `calx run --release tools/try.calx` then starts a new server with it and has a player go in and out.
 
 `plugin/` is the plugin, and [`backrooms/`](backrooms/README.md) is the resource pack with the tools that make it.
 

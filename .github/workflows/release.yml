@@ -1,0 +1,44 @@
+# Puts a version on GitHub's releases once it has been built and tried on every system. Push a tag that names the version in
+# plugin/plugin.toml, such as v1.0.0. What's new in it is in .github/release-notes.md, and in that file's `notes` for the plugin store.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: nowhere
+          path: dist
+
+      - name: Release it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' plugin/plugin.toml | head -1)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::the tag is $TAG and plugin.toml says $version"
+            exit 1
+          fi
+          # what the server and the store read has to say the same
+          unzip -p dist/nowhere.calcite plugin.toml | grep -x "version = \"$version\""
+          (cd dist && sha256sum nowhere.calcite > SHA256SUMS)
+          gh release create "$TAG" dist/nowhere.calcite dist/SHA256SUMS --title "Nowhere $version" --notes-file .github/release-notes.md

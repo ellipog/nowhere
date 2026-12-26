@@ -1,0 +1,129 @@
+// Starts a new server with nothing but run/plugin/nowhere.calcite on it, and has a player go in and out. It's what a server owner does first,
+// and the release only goes out once it works on every system Calcite runs on.
+//
+//   calx run --release tools/try.calx
+//
+// CALCITE names another server program than the one tools/setup.calx got.
+
+import std.env.{os, variable}
+import std.fs.{absolute, copy, exists, is_file, make_dir_all, read_text, remove_dir_all, write_text}
+import std.process.{Child, Command, Stdio}
+import std.thread.{sleep}
+
+const PROPERTIES: str = "server-ip=127.0.0.1\nserver-port=25996\nonline-mode=false\nenable-rcon=true\nrcon.port=25997\nrcon.password=nowhere\nview-distance=4\nlevel-type=minecraft\\:flat\n"
+const SECOND: u64 = 1000000000
+
+/// What the server answers to a command.
+fn ask(root: String, command: String) -> String ! Error {
+    return try Command.new("calx").args(["run", "--release", "tools/rcon.calx", "--", command.copy()]).dir(root.copy()).read()
+}
+
+/// Asks where the player is until they're there, for so many seconds.
+fn gets_to(root: String, world: str, seconds: i32) -> bool ! Error {
+    for _ in 0..seconds {
+        if (try ask(root, String("data get entity Tester Dimension"))).contains("\"{world}\"") {
+            return true
+        }
+        unsafe { sleep(SECOND) }
+    }
+    return false
+}
+
+fn log_of(world: String) -> String {
+    return match read_text("{world}/out.log") {
+        ok(text) => text ?? String(),
+        err(_) => String(),
+    }
+}
+
+/// Waits until one of the two programs has written something.
+fn writes(path: String, what: str, seconds: i32) -> bool {
+    for _ in 0..seconds {
+        if let ok(text) = read_text(path.copy()) {
+            if (text ?? String()).contains(what) {
+                return true
+            }
+        }
+        unsafe { sleep(SECOND) }
+    }
+    return false
+}
+
+fn goes(root: String, world: String) ! Error {
+    if not writes("{world}/out.log", "Done (", 120) {
+        fail "the server didn't start"
+    }
+    if not log_of(world).contains("Loaded plugin nowhere") {
+        fail "the plugin didn't load"
+    }
+    println("the server is up")
+    var bot = try Command.new("calx").args(["run", "--release", "tools/bot.calx", "--", "Tester", "90"]).dir(root.copy()).stdout(Stdio.File("{world}/bot.log")).stderr(Stdio.Stdout).ends_with_this().own_group().spawn()
+    let trouble: String? = match there_and_back(root, world) {
+        ok => none,
+        err(why) => some("{why}"),
+    }
+    bot.kill_tree()
+    _ = bot.wait()
+    if let why = trouble {
+        fail why
+    }
+}
+
+fn there_and_back(root: String, world: String) ! Error {
+    if not writes("{world}/out.log", "Tester joined the game", 60) {
+        fail "nobody could join"
+    }
+    // in, once their game has the pack
+    unsafe { sleep(5 * SECOND) }
+    _ = try ask(root, String("nowhere in Tester"))
+    if not (try gets_to(root, "nowhere:backrooms", 40)) {
+        fail "they didn't get in"
+    }
+    println("in")
+    unsafe { sleep(5 * SECOND) }
+    _ = try ask(root, String("nowhere out Tester"))
+    if not (try gets_to(root, "minecraft:overworld", 40)) {
+        fail "they didn't get out"
+    }
+    println("and out")
+}
+
+fn main() ! Error {
+    let root = try absolute(".")
+    let bundle = "{root}/run/plugin/nowhere.calcite"
+    if not is_file(bundle.copy()) {
+        fail "there's no run/plugin/nowhere.calcite, run tools/bundle.calx first"
+    }
+    let ending = if os() == "windows" { ".exe" } else { "" }
+    let server = variable("CALCITE") ?? "{root}/run/server/calcite/calcite{ending}"
+    if not is_file(server.copy()) {
+        fail "there's no server in run/, run tools/setup.calx first"
+    }
+    let world = "{root}/run/try"
+    if exists(world.copy()) {
+        try remove_dir_all(world.copy())
+    }
+    try make_dir_all("{world}/plugins")
+    try copy(bundle, "{world}/plugins/nowhere.calcite")
+    try write_text("{world}/server.properties", PROPERTIES)
+    try write_text("{world}/eula.txt", "eula=true\n")
+    var up: Child = try Command.new(server).dir(world.copy()).stdin(Stdio.Null).stdout(Stdio.File("{world}/out.log")).stderr(Stdio.Stdout).ends_with_this().own_group().spawn()
+    let trouble: String? = match goes(root, world) {
+        ok => none,
+        err(why) => some("{why}"),
+    }
+    up.kill_tree()
+    _ = up.wait()
+    let log = log_of(world)
+    if let why = trouble {
+        println(log)
+        fail why
+    }
+    for bad in ["Plugin nowhere failed", "over its time", "panic", "Disabled plugin"] {
+        if log.contains(bad) {
+            println(log)
+            fail "the log has \"{bad}\""
+        }
+    }
+    println("it works on {os()}")
+}

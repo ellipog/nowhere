@@ -1,6 +1,6 @@
 [package]
 name = "nowhere"
-version = "0.1.0"
+version = "1.0.0"
 allow_unsafe_modules = ["calcite.abi", "load"]
 
 [dependencies]

@@ -1,20 +1,26 @@
-# Builds the resource pack and the plugin with the newest Calcite, and runs the plugin's tests.
+# Builds the resource pack and the plugin, runs the plugin's tests, and has a player go in and out of the level on every system Calcite runs
+# on. The plugin is WebAssembly, so it's one file for all of them. release.yml runs this too.
 name: check
 
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:
 
 concurrency:
-  group: check-${{ github.ref }}
+  group: check-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
+env:
+  # The oldest Calcite the plugin runs on, whose plugin SDK it's built with.
+  OLDEST: v1.0.0
+
 jobs:
-  check:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -33,13 +39,68 @@ jobs:
           fi
           echo "$ld" >> "$GITHUB_PATH"
 
-      - name: Get Calcite's plugin SDK
+      - name: Get Calcite and its plugin SDK
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: calx run --release tools/setup.calx
+        run: calx run --release tools/setup.calx -- "$OLDEST"
 
       - name: Build the pack and the plugin
         run: calx run --release tools/bundle.calx
 
       - name: Test
         run: calx test --release plugin/tests.calx
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nowhere
+          path: run/plugin/nowhere.calcite
+          if-no-files-found: error
+          retention-days: 7
+
+  try:
+    name: ${{ matrix.on }}, ${{ matrix.calcite || 'newest Calcite' }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: Linux x64, os: ubuntu-24.04 }
+          - { on: Linux x64, os: ubuntu-24.04, calcite: v1.0.0 }
+          - { on: Linux ARM64, os: ubuntu-24.04-arm }
+          - { on: Windows x64, os: windows-2025 }
+          - { on: Windows ARM64, os: windows-11-arm }
+          - { on: macOS ARM64, os: macos-15 }
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: nowhere
+          path: run/plugin
+
+      - name: Get Calx
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          curl -fsSL https://calxlang.com/install.sh | sh
+          echo "$HOME/.calx/bin" >> "$GITHUB_PATH"
+
+      - name: Get Calx
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://calxlang.com/install.ps1 | iex
+          "$env:USERPROFILE\.calx\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Get Calcite
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CALCITE_TAG: ${{ matrix.calcite }}
+        run: calx run --release tools/setup.calx -- $CALCITE_TAG
+
+      - name: Go in and out
+        shell: bash
+        run: calx run --release tools/try.calx

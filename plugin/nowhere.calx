@@ -32,7 +32,7 @@ import tells
 import load.{Count, Crowd}
 import trips.{Again, Answered, Beat, Broke, Closed, Errand, Hurt, Joined, Leaving, Placed, Passes, Stepped, Taken, Trip, Way}
 
-@plugin(id: "nowhere", name: "Nowhere", version: "0.1.0")
+@plugin(id: "nowhere", name: "Nowhere", version: "1.0.0")
 pub struct NowherePlugin {
     config: Config
     admin: Admin
