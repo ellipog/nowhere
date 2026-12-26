@@ -26,27 +26,50 @@ struct Load {
 
 /// Whether there's still room for something in this tick. If so it's counted.
 pub fn room(ctx: RegionCtx, cost: i32) -> bool ! AbiError {
-    return count_in(try ctx.server_tick(), cost, MOST)
+    return try count_in(ctx, cost, MOST)
 }
 
 /// The same for what goes before the rest.
 pub fn room_first(ctx: RegionCtx, cost: i32) -> bool ! AbiError {
-    return count_in(try ctx.server_tick(), cost, MOST + FIRST)
+    return try count_in(ctx, cost, MOST + FIRST)
 }
 
 /// Counts something that can't wait.
 pub fn spend(ctx: RegionCtx, cost: i32) ! AbiError {
-    _ = count_in(try ctx.server_tick(), cost, i32.MAX)
+    _ = try count_in(ctx, cost, i32.MAX)
 }
 
-fn count_in(tick: i64, cost: i32, most: i32) -> bool {
-    var load = unsafe { Global<Load>.take() } ?? Load { tick: tick, used: 0 }
+/// The same for a native library, whose memory is emptied after each call. Regions only see what each other wrote in the tick after.
+@session(per: Owner.Global)
+pub struct Spent {
+    pub tick: i64 = 0
+    pub used: i32 = 0
+}
+
+/// Whether this is the WebAssembly build. Its addresses are half as long.
+fn sandboxed() -> bool {
+    return usize.wrap(1u64 << 32) == 0
+}
+
+fn count_in(ctx: RegionCtx, cost: i32, most: i32) -> bool ! AbiError {
+    let tick = try ctx.server_tick()
+    var load = Load { tick: tick, used: 0 }
+    if sandboxed() {
+        load = unsafe { Global<Load>.take() } ?? load
+    } else {
+        let spent = try Spent.of(ctx)
+        load = Load { tick: spent.tick, used: spent.used }
+    }
     if load.tick != tick {
         load = Load { tick: tick, used: 0 }
     }
     let fits = load.used <= most - cost
     load.used += if fits { cost } else { ASKED }
-    unsafe { Global.put(load) }
+    if sandboxed() {
+        unsafe { Global.put(load) }
+    } else {
+        try (Spent { tick: load.tick, used: load.used }).put(ctx)
+    }
     return fits
 }
 

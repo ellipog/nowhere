@@ -1,11 +1,12 @@
-// Starts a new server with nothing but run/plugin/nowhere.calcite on it, and has a player go in and out. It's what a server owner does first,
+// Starts a new server with nothing but the plugin on it, and has a player go in and out. It's what a server owner does first,
 // and the release only goes out once it works on every system Calcite runs on.
 //
 //   calx run --release tools/try.calx
+//   calx run --release tools/try.calx -- nowhere-linux-x64.calcite   another one of those in run/plugin
 //
 // CALCITE names another server program than the one tools/setup.calx got.
 
-import std.env.{os, variable}
+import std.env.{args, os, variable}
 import std.fs.{absolute, copy, exists, is_file, make_dir_all, read_text, remove_dir_all, write_text}
 import std.process.{Child, Command, Stdio}
 import std.thread.{sleep}
@@ -90,9 +91,10 @@ fn there_and_back(root: String, world: String) ! Error {
 
 fn main() ! Error {
     let root = try absolute(".")
-    let bundle = "{root}/run/plugin/nowhere.calcite"
+    let given = args()
+    let bundle = "{root}/run/plugin/{if given.len() > 0 { given[0].copy() } else { String("nowhere.calcite") }}"
     if not is_file(bundle.copy()) {
-        fail "there's no run/plugin/nowhere.calcite, run tools/bundle.calx first"
+        fail "there's no {bundle}, run tools/bundle.calx first"
     }
     let ending = if os() == "windows" { ".exe" } else { "" }
     let server = variable("CALCITE") ?? "{root}/run/server/calcite/calcite{ending}"

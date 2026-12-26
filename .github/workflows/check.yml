@@ -57,6 +57,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # what the native builds start from
+      - uses: actions/upload-artifact@v4
+        with:
+          name: made
+          path: |
+            plugin/pack.zip
+            plugin/alone.zip
+            plugin/pack_file.calx
+          if-no-files-found: error
+          retention-days: 1
+
   try:
     name: ${{ matrix.on }}, ${{ matrix.calcite || 'newest Calcite' }}
     needs: build
@@ -104,3 +115,57 @@ jobs:
       - name: Go in and out
         shell: bash
         run: calx run --release tools/try.calx
+
+  native:
+    name: Native, ${{ matrix.system }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu, so the libraries run with an older glibc too.
+          - { system: linux-x64, os: ubuntu-22.04 }
+          - { system: linux-arm64, os: ubuntu-22.04-arm }
+          - { system: windows-x64, os: windows-2025 }
+          - { system: windows-arm64, os: windows-11-arm }
+          - { system: macos-arm64, os: macos-15 }
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: made
+          path: plugin
+
+      - name: Get Calx
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          curl -fsSL https://calxlang.com/install.sh | sh
+          echo "$HOME/.calx/bin" >> "$GITHUB_PATH"
+
+      - name: Get Calx
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://calxlang.com/install.ps1 | iex
+          "$env:USERPROFILE\.calx\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Get Calcite and its plugin SDK
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: calx run --release tools/setup.calx -- "$OLDEST"
+
+      - name: Build it
+        shell: bash
+        run: calx run --release tools/bundle.calx -- native
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nowhere-${{ matrix.system }}
+          path: run/plugin/nowhere-${{ matrix.system }}.calcite
+          if-no-files-found: error
+          retention-days: 7
