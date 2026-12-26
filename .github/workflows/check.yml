@@ -1,5 +1,5 @@
-# Builds the resource pack and the plugin, runs the plugin's tests, and has a player go in and out of the level on every system Calcite runs
-# on. The plugin is WebAssembly, so it's one file for all of them. release.yml runs this too.
+# Builds the plugin for every system Calcite runs on, puts that in one file, runs the plugin's tests, and has a player go in and out of the level
+# on each of them. release.yml runs this too.
 name: check
 
 on:
@@ -17,10 +17,62 @@ permissions:
 
 env:
   # The oldest Calcite the plugin runs on, whose plugin SDK it's built with.
-  OLDEST: v1.0.0
+  OLDEST: nightly-2026-12-28
 
 jobs:
+  library:
+    name: Build for ${{ matrix.system }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          # The oldest Ubuntu, so the libraries run with an older glibc too.
+          - { system: linux-x64, os: ubuntu-22.04 }
+          - { system: linux-arm64, os: ubuntu-22.04-arm }
+          - { system: windows-x64, os: windows-2025 }
+          - { system: windows-arm64, os: windows-11-arm }
+          - { system: macos-arm64, os: macos-15 }
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Get Calx
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          curl -fsSL https://calxlang.com/install.sh | sh
+          echo "$HOME/.calx/bin" >> "$GITHUB_PATH"
+
+      - name: Get Calx
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://calxlang.com/install.ps1 | iex
+          "$env:USERPROFILE\.calx\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Get Calcite's plugin SDK
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: calx run --release tools/setup.calx -- "$OLDEST"
+
+      - name: Build it
+        shell: bash
+        run: calx run --release tools/bundle.calx -- library
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: library-${{ matrix.system }}
+          path: |
+            run/plugin/native/*.so
+            run/plugin/native/*.dll
+            run/plugin/native/*.dylib
+          if-no-files-found: error
+          retention-days: 1
+
   build:
+    name: Build the files
+    needs: library
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -44,8 +96,17 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: calx run --release tools/setup.calx -- "$OLDEST"
 
-      - name: Build the pack and the plugin
-        run: calx run --release tools/bundle.calx
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: library-*
+          path: run/plugin/native
+          merge-multiple: true
+
+      - name: Put them in one file, and build the WebAssembly one
+        run: |
+          set -euo pipefail
+          calx run --release tools/bundle.calx -- all
+          calx run --release tools/bundle.calx -- wasm
 
       - name: Test
         run: calx test --release plugin/tests.calx
@@ -53,23 +114,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: nowhere
-          path: run/plugin/nowhere.calcite
+          path: |
+            run/plugin/nowhere.calcite
+            run/plugin/nowhere-wasm.calcite
           if-no-files-found: error
           retention-days: 7
 
-      # what the native builds start from
-      - uses: actions/upload-artifact@v4
-        with:
-          name: made
-          path: |
-            plugin/pack.zip
-            plugin/alone.zip
-            plugin/pack_file.calx
-          if-no-files-found: error
-          retention-days: 1
-
   try:
-    name: ${{ matrix.on }}, ${{ matrix.calcite || 'newest Calcite' }}
+    name: ${{ matrix.on }}${{ matrix.wasm && ', WebAssembly' || '' }}${{ matrix.oldest && ', oldest Calcite' || '' }}
     needs: build
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -78,9 +130,11 @@ jobs:
       matrix:
         include:
           - { on: Linux x64, os: ubuntu-24.04 }
-          - { on: Linux x64, os: ubuntu-24.04, calcite: v1.0.0 }
+          - { on: Linux x64, os: ubuntu-24.04, oldest: true }
+          - { on: Linux x64, os: ubuntu-24.04, wasm: true }
           - { on: Linux ARM64, os: ubuntu-24.04-arm }
           - { on: Windows x64, os: windows-2025 }
+          - { on: Windows x64, os: windows-2025, wasm: true }
           - { on: Windows ARM64, os: windows-11-arm }
           - { on: macOS ARM64, os: macos-15 }
     steps:
@@ -109,63 +163,8 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          CALCITE_TAG: ${{ matrix.calcite }}
-        run: calx run --release tools/setup.calx -- $CALCITE_TAG
+        run: calx run --release tools/setup.calx -- "${{ matrix.oldest && env.OLDEST || 'nightly' }}"
 
       - name: Go in and out
         shell: bash
-        run: calx run --release tools/try.calx
-
-  native:
-    name: Native, ${{ matrix.system }}
-    needs: build
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # The oldest Ubuntu, so the libraries run with an older glibc too.
-          - { system: linux-x64, os: ubuntu-22.04 }
-          - { system: linux-arm64, os: ubuntu-22.04-arm }
-          - { system: windows-x64, os: windows-2025 }
-          - { system: windows-arm64, os: windows-11-arm }
-          - { system: macos-arm64, os: macos-15 }
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: made
-          path: plugin
-
-      - name: Get Calx
-        if: runner.os != 'Windows'
-        run: |
-          set -euo pipefail
-          curl -fsSL https://calxlang.com/install.sh | sh
-          echo "$HOME/.calx/bin" >> "$GITHUB_PATH"
-
-      - name: Get Calx
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          irm https://calxlang.com/install.ps1 | iex
-          "$env:USERPROFILE\.calx\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-
-      - name: Get Calcite and its plugin SDK
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: calx run --release tools/setup.calx -- "$OLDEST"
-
-      - name: Build it
-        shell: bash
-        run: calx run --release tools/bundle.calx -- native
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: nowhere-${{ matrix.system }}
-          path: run/plugin/nowhere-${{ matrix.system }}.calcite
-          if-no-files-found: error
-          retention-days: 7
+        run: calx run --release tools/try.calx -- "${{ matrix.wasm && 'nowhere-wasm.calcite' || 'nowhere.calcite' }}"

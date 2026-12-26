@@ -1,6 +1,7 @@
 // Puts a Calcite release and the plugin SDK of the same build in run/, which the plugin is built and tried with.
 //
 //   calx run --release tools/setup.calx                         the newest release
+//   calx run --release tools/setup.calx -- nightly              the newest nightly, which can have what a newer release doesn't
 //   calx run --release tools/setup.calx -- nightly-2026-12-24   that one
 
 import std.bytes.{hex}
@@ -39,10 +40,15 @@ fn text(url: String) -> String ! Error {
     return got
 }
 
-fn newest() -> String ! Error {
-    let all = try json.parse(try text("https://api.github.com/repos/{REPO}/releases?per_page=1"))
-    let tag = (all.pointer("/0/tag_name") ?? json.Json.Null).as_str() else fail "{REPO} has no release"
-    return tag
+fn newest(nightly: bool) -> String ! Error {
+    let all = try json.parse(try text("https://api.github.com/repos/{REPO}/releases?per_page=20"))
+    for i in 0..20 {
+        let tag = (all.pointer("/{i}/tag_name") ?? json.Json.Null).as_str() else break
+        if not nightly or tag.starts_with("nightly-") {
+            return tag
+        }
+    }
+    fail "{REPO} has no such release"
 }
 
 fn main() ! Error {
@@ -51,7 +57,8 @@ fn main() ! Error {
     if not is_file("{root}/plugin/plugin.toml") {
         fail "run this from the repo's folder"
     }
-    let tag = if given.len() > 0 { given[0].copy() } else { try newest() }
+    let asked = if given.is_empty() { String() } else { given[0].copy() }
+    let tag = if asked.is_empty() or asked == "nightly" { try newest(asked == "nightly") } else { asked }
     let machine = if native_arch() == "aarch64" { "arm64" } else { "x64" }
     let ending = if os() == "windows" { "zip" } else { "tar.gz" }
     let name = "calcite-{os()}-{machine}.{ending}"

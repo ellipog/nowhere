@@ -1,69 +1,91 @@
-// Builds the pack and the plugin and puts them in run/plugin/nowhere.calcite, the one file a server's plugins folder or the plugin store takes.
+// Builds the pack and the plugin and puts them in one file, which a server's plugins folder or the plugin store takes.
 //
-//   calx run --release tools/bundle.calx             as WebAssembly, for every system
-//   calx run --release tools/bundle.calx -- native   for the system this runs on, such as run/plugin/nowhere-linux-x64.calcite
+//   calx run --release tools/bundle.calx              for the system this runs on, as run/plugin/nowhere.calcite
+//   calx run --release tools/bundle.calx -- wasm      as WebAssembly, for every system, as run/plugin/nowhere-wasm.calcite
+//   calx run --release tools/bundle.calx -- library   only the library for this system, in run/plugin/native
+//   calx run --release tools/bundle.calx -- all       with the libraries for all systems that are in there, as run/plugin/nowhere.calcite
 //
-// The native one is lighter on the server, and needs a Calcite from after 26 December 2026. It takes the pack the first one made.
+// The last two are for the workflow, where each system builds its own. The resource pack is in the file once, beside the libraries.
 // CALCITE names another server program than the one tools/setup.calx got, which does the packing.
 
 import std.env.{args, native_arch, os, variable}
 import std.fs.{absolute, copy, exists, is_file, make_dir_all, remove_dir_all, remove_file, rename}
 import std.process.{Command}
 
+/// The systems Calcite runs on, and what a library's name ends with there.
+const SYSTEMS: [(str, str); 5] = [("linux-x64", "so"), ("linux-arm64", "so"), ("windows-x64", "dll"), ("windows-arm64", "dll"), ("macos-arm64", "dylib")]
+
 fn main() ! Error {
     let root = try absolute(".")
     if not is_file("{root}/plugin/plugin.toml") {
         fail "run this from the repo's folder"
+    }
+    let given = args()
+    let what = if given.is_empty() { String("this") } else { given[0].copy() }
+    if what != "this" and what != "wasm" and what != "library" and what != "all" {
+        fail "there's wasm, library and all, not {what}"
+    }
+    let here = "{os()}-{if native_arch() == "aarch64" { "arm64" } else { "x64" }}"
+    if what == "library" {
+        println(try library(root, here))
+        return
     }
     let ending = if os() == "windows" { ".exe" } else { "" }
     let server = variable("CALCITE") ?? "{root}/run/server/calcite/calcite{ending}"
     if not is_file(server.copy()) {
         fail "there's no server in run/, run tools/setup.calx first"
     }
+    try Command.new("calx").args(["run", "--release", "tools/package.calx"]).dir("{root}/backrooms").run()
     let folder = "{root}/run/plugin/bundle"
     if exists(folder.copy()) {
         try remove_dir_all(folder.copy())
     }
     try make_dir_all("{folder}/assets")
-    var name = String("nowhere")
-    if args().contains("native") {
-        let system = "{os()}-{if native_arch() == "aarch64" { "arm64" } else { "x64" }}"
-        name = "nowhere-{system}"
-        try native(root, folder, system)
+    if what == "wasm" {
+        try Command.new("calx").args(["build", "--target", "wasm32", "--release", "nowhere.calx", "-o", "{folder}/plugin.wasm"]).dir("{root}/plugin").run()
     } else {
-        try Command.new("calx").args(["run", "--release", "tools/serve.calx", "--", "build"]).dir(root.copy()).run()
-        try copy("{root}/run/plugin/nowhere.wasm", "{folder}/plugin.wasm")
+        try make_dir_all("{folder}/native")
+        if what == "this" {
+            let built = try library(root, here)
+            try copy(built.copy(), "{folder}/native/{built[built.find_last("/")! + 1..]}")
+        } else {
+            for (system, kind) in SYSTEMS {
+                let built = "{root}/run/plugin/native/{system}.{kind}"
+                if not is_file(built.copy()) {
+                    fail "there's no {built}, and the file is for all systems"
+                }
+                try copy(built, "{folder}/native/{system}.{kind}")
+            }
+        }
     }
     try copy("{root}/plugin/plugin.toml", "{folder}/plugin.toml")
-    try copy("{root}/plugin/assets/description.md", "{folder}/assets/description.md")
+    // right in assets/, as what's in a folder there goes to every player
+    try copy("{root}/plugin/pack.zip", "{folder}/assets/nowhere.zip")
+    for name in ["alone.zip", "assets/description.md"] {
+        try copy("{root}/plugin/{name}", "{folder}/assets/{name.trim_prefix("assets/")}")
+    }
     try Command.new(server).args(["--pack-plugin", folder.copy()]).dir("{root}/run/plugin").run()
-    let bundle = "{root}/run/plugin/{name}.calcite"
+    let name = if what == "wasm" { "nowhere-wasm.calcite" } else { "nowhere.calcite" }
+    let bundle = "{root}/run/plugin/{name}"
     if exists(bundle.copy()) {
         try remove_file(bundle.copy())
     }
     try rename("{folder}.calcite", bundle)
-    println("run/plugin/{name}.calcite")
+    println("run/plugin/{name}")
 }
 
-/// Builds the plugin as a library for this system. The compiler puts more beside it than belongs in a bundle.
-fn native(root: String, folder: String, system: String) ! Error {
-    if not is_file("{root}/plugin/pack.zip") or not is_file("{root}/plugin/pack_file.calx") {
-        fail "there's no pack yet, run tools/bundle.calx without native first"
-    }
-    let ending = match os() {
-        "windows" => "dll",
-        "macos" => "dylib",
-        _ => "so",
-    }
-    let built = "{root}/run/plugin/native"
-    try make_dir_all(built.copy())
-    try make_dir_all("{folder}/native")
+/// Builds the plugin as a library for this system. Where it is.
+fn library(root: String, here: String) -> String ! Error {
+    let system = SYSTEMS.to_list().find(|s| s.0 == here) else fail "Calcite doesn't run on {here}"
+    let folder = "{root}/run/plugin/native"
+    try make_dir_all(folder.copy())
+    let out = "{folder}/{system.0}.{system.1}"
     var build: List<String> = ["build", "--release", "--plugin", "--plugin-interrupt"]
-    if system.ends_with("x64") {
+    if here.ends_with("x64") {
         // for processors without AVX2 too
         build.extend(["--cpu", "x86-64-v2"])
     }
-    build.extend(["nowhere.calx", "-o", "{built}/{system}.{ending}"])
+    build.extend(["nowhere.calx", "-o", out.copy()])
     try Command.new("calx").args(build).dir("{root}/plugin").run()
-    try copy("{built}/{system}.{ending}", "{folder}/native/{system}.{ending}")
+    return out
 }

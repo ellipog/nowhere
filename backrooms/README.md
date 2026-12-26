@@ -12,7 +12,7 @@ The resource pack for the Backrooms, for Minecraft 26.4.1, and the tools that ma
 
 ## Changing it
 
-`tools/serve.calx` in the repo's folder zips `pack/` into the plugin and starts a server with it, which is enough after editing a shader, a texture, a model or a sound.
+`tools/serve.calx` in the repo's folder zips `pack/` for the plugin and starts a server with it, which is enough after editing a shader, a texture, a model or a sound.
 
 From this folder:
 

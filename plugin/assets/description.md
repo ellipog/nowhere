@@ -17,7 +17,7 @@ You get out by the wall you came in through, or by one of the ways out that are 
 - A group can have a private level of its own, which is deleted once they've left. Other plugins can make those too.
 - Whether people keep their items, what dying does, a time limit, building and each thing in there are settings in `plugins/nowhere/config.toml`.
 - Players with Sodium run `/sodium true` once.
-- Use a Calcite nightly from after 26 December 2026 if you can. On older ones and on 1.0.0 the game shows "Loading terrain" for a moment on the way in and out.
+- It's a native plugin, so it runs outside Calcite's sandbox. With `require-trusted-plugins=true`, add `nowhere` to `trusted-plugins`. There's a WebAssembly build that stays in the sandbox on [GitHub](https://github.com/ellipog/nowhere/releases/latest).
 
 All settings and commands are in the [README](https://github.com/ellipog/nowhere#getting-in-and-out).
 

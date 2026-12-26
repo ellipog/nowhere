@@ -1,8 +1,8 @@
-// Zips the pack into the plugin, as small as it goes.
+// Zips the pack for the plugin's bundle, as small as it goes.
 //
 //   calx run --release tools/package.calx
 
-import std.fs.{Kind as What, read, walk, write, write_text}
+import std.fs.{Kind as What, read, walk, write}
 import std.json
 import std.zip.{Writer}
 import place.{enter}
@@ -52,12 +52,9 @@ fn zipped(dir: String) -> (usize, List<u8>) ! Error {
 
 fn main() ! Error {
     let root = try enter()
-    var text = String("// Made by backrooms/tools/package.calx.\n")
-    for (dir, name) in [("pack", "PACK"), ("alone", "ALONE")] {
+    for dir in ["pack", "alone"] {
         let (many, out) = try zipped("{root}/{dir}")
         try write("{root}/../plugin/{dir}.zip", out)
-        text.push_str("\npub const {name}: [u8; {out.len()}] = embed(\"{dir}.zip\")\n")
         println("{dir}: {many} files, {out.len() / 1024} KB")
     }
-    try write_text("{root}/../plugin/pack_file.calx", text)
 }

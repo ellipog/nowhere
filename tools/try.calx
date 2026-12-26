@@ -2,7 +2,7 @@
 // and the release only goes out once it works on every system Calcite runs on.
 //
 //   calx run --release tools/try.calx
-//   calx run --release tools/try.calx -- nowhere-linux-x64.calcite   another one of those in run/plugin
+//   calx run --release tools/try.calx -- nowhere-wasm.calcite   another file in run/plugin
 //
 // CALCITE names another server program than the one tools/setup.calx got.
 
@@ -50,12 +50,13 @@ fn writes(path: String, what: str, seconds: i32) -> bool {
     return false
 }
 
-fn goes(root: String, world: String) ! Error {
+fn goes(root: String, world: String, wasm: bool) ! Error {
     if not writes("{world}/out.log", "Done (", 120) {
         fail "the server didn't start"
     }
-    if not log_of(world).contains("Loaded plugin nowhere") {
-        fail "the plugin didn't load"
+    let kind = if wasm { "wasm" } else { "native" }
+    if not log_of(world).lines().any(|l| l.contains("Loaded plugin nowhere") and l.contains("({kind})")) {
+        fail "the plugin didn't load as {kind}"
     }
     println("the server is up")
     var bot = try Command.new("calx").args(["run", "--release", "tools/bot.calx", "--", "Tester", "90"]).dir(root.copy()).stdout(Stdio.File("{world}/bot.log")).stderr(Stdio.Stdout).ends_with_this().own_group().spawn()
@@ -110,7 +111,7 @@ fn main() ! Error {
     try write_text("{world}/server.properties", PROPERTIES)
     try write_text("{world}/eula.txt", "eula=true\n")
     var up: Child = try Command.new(server).dir(world.copy()).stdin(Stdio.Null).stdout(Stdio.File("{world}/out.log")).stderr(Stdio.Stdout).ends_with_this().own_group().spawn()
-    let trouble: String? = match goes(root, world) {
+    let trouble: String? = match goes(root, world, bundle.ends_with("-wasm.calcite")) {
         ok => none,
         err(why) => some("{why}"),
     }

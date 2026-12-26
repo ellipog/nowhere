@@ -8,7 +8,6 @@ module pack
 import calcite.{AbiError, GlobalCtx, LOG_LEVEL_WARN, PROTOCOL_STATE_PLAY, Player, RegionCtx}
 import calcite.attrs.{io, on}
 import calcite.kit.{Event, IoResult, PackSource, Text, log, packs, publish_pack}
-import pack_file.{ALONE, PACK}
 
 const NAME: str = "backrooms"
 const OTHER: str = "alone"
@@ -26,12 +25,9 @@ const STOP_SOUND: u32 = 122
 
 @on("server_started")
 pub fn publish(ctx: GlobalCtx, _e: Event) ! AbiError {
-    var bytes: List<u8> = []
-    bytes.extend(PACK)
-    _ = try publish_pack(ctx, String(NAME), PackSource.Zip(bytes), Published.callback())
-    var more: List<u8> = []
-    more.extend(ALONE)
-    _ = try publish_pack(ctx, String(OTHER), PackSource.Zip(more), Published.callback())
+    // they're in the bundle's assets/, right in it, as what's in a folder there goes to everyone
+    _ = try publish_pack(ctx, String(NAME), PackSource.Bundle(String("nowhere.zip")), Published.callback())
+    _ = try publish_pack(ctx, String(OTHER), PackSource.Bundle(String("alone.zip")), Published.callback())
 }
 
 @io

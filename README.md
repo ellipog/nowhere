@@ -10,9 +10,11 @@ It works with Minecraft 26.4.1 and nothing to install for players. The Backrooms
 
 ## Installing it
 
-It runs on Calcite's nightlies and on 1.0.0. Use a nightly from after 26 December 2026 if you can: on older ones and on 1.0.0 the game shows "Loading terrain" for a moment on the way in and out.
+It needs Calcite 1.2, or a nightly from 28 December 2026 or later. On Calcite 1.0 and 1.1, use [Nowhere 1.0.0](https://github.com/ellipog/nowhere/releases/tag/v1.0.0).
 
 Download `nowhere.calcite` from the [newest release](https://github.com/ellipog/nowhere/releases/latest), put it in the server's `plugins/` folder and restart, or run `/plugin install nowhere` once it's in Calcite's plugin store.
+
+It's a native library for Linux and Windows on x64 and ARM64, and for macOS on ARM64. Native plugins run outside Calcite's sandbox. With `require-trusted-plugins=true` in `calcite.properties`, add `nowhere` to `trusted-plugins`. To keep it in the sandbox, use `nowhere-wasm.calcite` from the same release instead, which takes about half as much again of each tick.
 
 Players download the resource pack from the server itself, about 20 MB. Behind Velocity or another proxy, set `plugin-resource-pack-url` in `calcite.properties`, or nobody can get it.
 
@@ -185,12 +187,12 @@ The pack draws the level with its own terrain shaders. Mods that draw terrain th
 
 ## Building it
 
-You need [Calx](https://calxlang.com), and `wasm-ld` from LLVM on your `PATH`. From this folder:
+You need [Calx](https://calxlang.com). From this folder:
 
 1. `calx run --release tools/setup.calx` gets the newest Calcite and its plugin SDK, into `run/`.
 2. `calx run --release tools/serve.calx` builds the resource pack and the plugin, and starts a test server with them on `127.0.0.1:25996`. The first time, it stops until you've agreed to Minecraft's EULA in `run/test/eula.txt`.
 
-To only build it, run `calx run --release tools/bundle.calx`. That makes `run/plugin/nowhere.calcite`, which goes in a server's `plugins/` folder. `calx run --release tools/try.calx` then starts a new server with it and has a player go in and out.
+To only build it, run `calx run --release tools/bundle.calx`. That makes `run/plugin/nowhere.calcite` for the system you're on, which goes in a server's `plugins/` folder. With `-- wasm` it makes `nowhere-wasm.calcite`, which needs `wasm-ld` from LLVM on your `PATH`. `calx run --release tools/try.calx` then starts a new server with the first and has a player go in and out.
 
 `plugin/` is the plugin, and [`backrooms/`](backrooms/README.md) is the resource pack with the tools that make it.
 

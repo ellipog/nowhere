@@ -39,6 +39,8 @@ jobs:
             exit 1
           fi
           # what the server and the store read has to say the same
-          unzip -p dist/nowhere.calcite plugin.toml | grep -x "version = \"$version\""
-          (cd dist && sha256sum nowhere.calcite > SHA256SUMS)
-          gh release create "$TAG" dist/nowhere.calcite dist/SHA256SUMS --title "Nowhere $version" --notes-file .github/release-notes.md
+          for file in nowhere nowhere-wasm; do
+            unzip -p "dist/$file.calcite" plugin.toml | grep -x "version = \"$version\""
+          done
+          (cd dist && sha256sum nowhere.calcite nowhere-wasm.calcite > SHA256SUMS)
+          gh release create "$TAG" dist/nowhere.calcite dist/nowhere-wasm.calcite dist/SHA256SUMS --title "Nowhere $version" --notes-file .github/release-notes.md
