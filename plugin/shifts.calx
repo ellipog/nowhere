@@ -107,6 +107,11 @@ pub fn number_of(name: String) -> i32 {
     return 0
 }
 
+/// Whether there's a way for someone.
+pub fn has_ways(ctx: RegionCtx, p: Player) -> bool ! AbiError {
+    return (try known(ctx, p)) != none and ((try Tries.of(ctx, p)).kind != 0 or (try Config.get(ctx)).transitions.any(|n| number_of(n.copy()) > 0))
+}
+
 /// Whether someone is on their way like that.
 pub fn is_shifting(ctx: RegionCtx, p: Player) -> bool ! AbiError {
     return (try Shift.of(ctx, p)).kind != 0

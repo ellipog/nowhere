@@ -26,7 +26,7 @@ import place.{WORLD, is_level, is_own}
 import puddles.{dry, wade}
 import rules.{Rule, over}
 import seed.{Seed}
-import shifts.{is_shifting, shift}
+import shifts.{has_ways, is_shifting, shift}
 import sounds.{BEAT}
 import slips.{Landing, hidden_spot, named, slip_at}
 import spots.{Spots, comes_out}
@@ -43,6 +43,8 @@ const LOOK: i32 = 100
 const LOOK_INSIDE: i32 = 280
 /// Ticks someone waits at most for the place they go to.
 const LINGERS: i64 = 60
+/// Ticks until the loading screen is gone that a pack was put on behind.
+const FADES: i64 = 45
 
 /// Where the wall someone came through leads, kept with the wall.
 @save(per: Owner.Chunk)
@@ -70,6 +72,8 @@ pub const FETCHED: i32 = 5
 pub struct Trip {
     /// How far the client is with the pack.
     pub pack: i32 = 0
+    /// When it was on, and what's still to be seen of their loading screen then goes away a little later.
+    pub loaded: i64 = 0
     /// Whether they have the other one too, for games that draw the terrain by themselves.
     pub alone: bool = false
     /// Whether they're on their way in, and until when.
@@ -387,6 +391,7 @@ pub fn answered(ctx: RegionCtx, e: Event) ! AbiError {
         }
     } else if did == RESOURCE_PACK_ACTION_SUCCESSFULLY_LOADED {
         trip.pack = LOADED
+        trip.loaded = try ctx.server_tick()
     } else if did == RESOURCE_PACK_ACTION_DECLINED or trip.pack == LOADING or trip.pack == FETCHED {
         // they turned it down or it won't load, and without it there's only a heap of odd blocks in there
         trip.pack = REFUSED
@@ -567,7 +572,8 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         if (try ctx.server_tick()) > trip.until {
             trip.going = false
             try trip.put(ctx, p)
-        } else if trip.pack == LOADED or trip.pack == FETCHED {
+        } else if if try has_ways(ctx, p) { trip.pack == LOADED and (try ctx.server_tick()) >= trip.loaded + FADES } else { trip.pack == LOADED or trip.pack == FETCHED } {
+            // behind their loading screen, where nobody sees them go. But if there's something to be seen of it, that comes after
             try move_in(ctx, p, mut inside)
         }
         return
