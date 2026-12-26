@@ -11,6 +11,9 @@ import std.memory.{Global}
 
 /// How much there's room for in a tick, in microseconds as measured on an i9. A slower computer takes two or three times that.
 const MOST: i32 = 2400
+/// How much more there's room for when it's someone on their way in or out. Those already in there can fill every tick, and whoever's turn is
+/// last in each would never get in.
+const FIRST: i32 = 900
 /// What a call takes that finds out there's no room for it.
 const ASKED: i32 = 80
 
@@ -23,20 +26,25 @@ struct Load {
 
 /// Whether there's still room for something in this tick. If so it's counted.
 pub fn room(ctx: RegionCtx, cost: i32) -> bool ! AbiError {
-    return count_in(try ctx.server_tick(), cost, true)
+    return count_in(try ctx.server_tick(), cost, MOST)
+}
+
+/// The same for what goes before the rest.
+pub fn room_first(ctx: RegionCtx, cost: i32) -> bool ! AbiError {
+    return count_in(try ctx.server_tick(), cost, MOST + FIRST)
 }
 
 /// Counts something that can't wait.
 pub fn spend(ctx: RegionCtx, cost: i32) ! AbiError {
-    _ = count_in(try ctx.server_tick(), cost, false)
+    _ = count_in(try ctx.server_tick(), cost, i32.MAX)
 }
 
-fn count_in(tick: i64, cost: i32, asks: bool) -> bool {
+fn count_in(tick: i64, cost: i32, most: i32) -> bool {
     var load = unsafe { Global<Load>.take() } ?? Load { tick: tick, used: 0 }
     if load.tick != tick {
         load = Load { tick: tick, used: 0 }
     }
-    let fits = not asks or load.used + cost <= MOST
+    let fits = load.used <= most - cost
     load.used += if fits { cost } else { ASKED }
     unsafe { Global.put(load) }
     return fits

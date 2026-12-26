@@ -17,7 +17,7 @@ import held.{drop, still_there}
 import inside.{Inside, is_inside}
 import lamps.{see}
 import lifts.{ride_on}
-import load.{one_more, room, seldom, spend}
+import load.{one_more, room, room_first, seldom, spend}
 import marks.{Mark, touches}
 import noises.{Ears, floor, listen, silence}
 import pack.{ID, darken, pop, push, show_mode, show_wings}
@@ -38,6 +38,8 @@ import things.{clear_away}
 const PATIENCE: i64 = 1200
 /// How many there have to be on the server for those outside to be looked at half as often, and so on.
 const CROWDED: i32 = 60
+/// And how many in the level for those in there, where a look takes longer.
+const CROWDED_INSIDE: i32 = 30
 /// What a look at someone takes, and at someone in there. load.calx has what of.
 const LOOK: i32 = 140
 const LOOK_INSIDE: i32 = 280
@@ -87,7 +89,7 @@ pub struct Trip {
     /// Ticks they've waited for the place they come in at.
     pub waited: i32 = 0
     /// Where they last stood free.
-    pub free: Place = Place {}
+    pub free: Place = Place { world: "" }
     pub met: bool = false
     /// Whether they were in the level at the last look, so there's something to tidy up once they aren't.
     pub within: bool = false
@@ -113,7 +115,7 @@ pub struct Errand {
 
 pub fn carry_out(ctx: RegionCtx, errand: Errand) ! AbiError {
     let p = try ctx.player_by_uuid(errand.who)
-    if not (try room(ctx, 300)) {
+    if not (try room_first(ctx, 300)) {
         // it's there again in the next tick
         try errand.send(ctx, To.Player(p), Delivery {})
         return
@@ -232,7 +234,14 @@ pub fn slip_out(ctx: RegionCtx, p: Player, to: own Place?, how: str) ! AbiError 
 
 /// Has someone go where they're taken out to. False if that isn't loaded yet.
 fn go_out(ctx: RegionCtx, p: Player, leaving: Leaving) -> bool ! AbiError {
-    let place = leaving.to.copy()
+    var place = leaving.to.copy()
+    if place.world.is_empty() {
+        // nobody could note where they came from while the middle of the overworld wasn't loaded
+        place = try outside(ctx, try Trip.of(ctx, p))
+        if place.world.is_empty() {
+            return false
+        }
+    }
     var world = World { raw: 0 }
     if let ok(w) = ctx.world_by_name(place.world) {
         world = w
@@ -346,7 +355,7 @@ fn joined_now(ctx: RegionCtx, e: Event) ! AbiError {
     if cfg.ask_at_join and not (try Drawn.of(ctx, p)).yes and (try push(ctx, p, cfg.question, false)) {
         trip.pack = LOADING
     }
-    try pace(ctx, p, mut trip, try seldom(ctx, BEAT, CROWDED, inside))
+    try pace(ctx, p, mut trip, try seldom(ctx, BEAT, if inside { CROWDED_INSIDE } else { CROWDED }, inside))
     try trip.put(ctx, p)
 }
 
@@ -421,6 +430,10 @@ pub fn beat(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     if not (try room(ctx, LOOK)) {
         let ok(who) = Uuid.from_nbt(try from_bytes(captures)) else return
         let ok(p) = ctx.player_by_uuid(who) else return
+        if ((try Trip.of(ctx, p)).going or (try Leaving.of(ctx, p)).until != 0) and (try room_first(ctx, LOOK)) {
+            try look_at(ctx, captures)
+            return
+        }
         _ = try Again.after(ctx, TaskOn.Player(p), 1, 0, captures)
         return
     }
@@ -512,7 +525,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             trip.pack = LOADING
         }
         try dress(ctx, p, mut trip)
-        try pace(ctx, p, mut trip, try seldom(ctx, BEAT, CROWDED, true))
+        try pace(ctx, p, mut trip, try seldom(ctx, BEAT, CROWDED_INSIDE, true))
         let now = try ctx.server_tick()
         try still_there(ctx, p, at, now)
         if at.y > 30.0 {
@@ -653,7 +666,7 @@ fn outside(ctx: RegionCtx, trip: Trip) -> Place ! AbiError {
     let world = try ctx.world_by_name(String(name))
     let ok(y) = ctx.terrain_top_y(world, 0, 0, HEIGHTMAP_MOTION_BLOCKING) else {
         try ctx.terrain_request(world, 0, 0)
-        return Place {}
+        return Place { world: String() }
     }
     return Place { world: String(name), x: 0.5, y: f64(y), z: 0.5 }
 }

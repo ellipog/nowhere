@@ -10,11 +10,11 @@ It works with Minecraft 26.4.1 and nothing to install for players. The Backrooms
 
 ## Installing it
 
-It needs Calcite 1.0.0 or newer. Put `nowhere.calcite` in the server's `plugins/` folder and restart, or run `/plugin install nowhere` once it's in Calcite's plugin store.
+It runs on Calcite's nightlies and on 1.0.0. Use a nightly from after 26 December 2026 if you can: on older ones and on 1.0.0 the game shows "Loading terrain" for a moment on the way in and out.
+
+Put `nowhere.calcite` in the server's `plugins/` folder and restart, or run `/plugin install nowhere` once it's in Calcite's plugin store.
 
 Players download the resource pack from the server itself, about 20 MB. Behind Velocity or another proxy, set `plugin-resource-pack-url` in `calcite.properties`, or nobody can get it.
-
-On Calcite 1.0.0 the game shows "Loading terrain" for a moment on the way in and out. Newer versions don't.
 
 To try it, run `/nowhere in` as an operator.
 

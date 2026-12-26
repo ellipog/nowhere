@@ -12,7 +12,7 @@ import place.{is_level}
 pub struct Inside {
     /// Whether they're in there.
     pub inside: bool = false
-    pub from: Place = Place {}
+    pub from: Place = Place { world: "" }
     pub slip: u64 = 0
     /// Ticks they've been in there.
     pub since: i32 = 0
