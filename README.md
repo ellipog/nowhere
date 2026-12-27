@@ -10,7 +10,7 @@ It works with Minecraft 26.4.1 and nothing to install for players. The Backrooms
 
 ## Installing it
 
-It needs Calcite 1.2, or a nightly from 28 December 2026 or later. On Calcite 1.0 and 1.1, use [Nowhere 1.0.0](https://github.com/ellipog/nowhere/releases/tag/v1.0.0).
+It needs Calcite 1.2, or a nightly from 27 December 2026 or later. On Calcite 1.0 and 1.1, use [Nowhere 1.0.0](https://github.com/ellipog/nowhere/releases/tag/v1.0.0).
 
 Download `nowhere.calcite` from the [newest release](https://github.com/ellipog/nowhere/releases/latest), put it in the server's `plugins/` folder and restart, or run `/plugin install nowhere` once it's in Calcite's plugin store.
 

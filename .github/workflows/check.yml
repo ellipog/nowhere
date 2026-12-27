@@ -17,7 +17,7 @@ permissions:
 
 env:
   # The oldest Calcite the plugin runs on, whose plugin SDK it's built with.
-  OLDEST: nightly-2026-12-28
+  OLDEST: nightly-2026-12-27
 
 jobs:
   library:
