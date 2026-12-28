@@ -1,0 +1,6 @@
+{"multipart": [
+{"when": {"powered": "false"}, "apply": {"model": "backrooms:block/ever_birch_pressure_plate"}},
+{"when": {"powered": "false"}, "apply": {"model": "backrooms:block/cursed_armchair_walled_1"}},
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/ever_birch_pressure_plate"}},
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/cursed_armchair_walled_0"}}
+]}

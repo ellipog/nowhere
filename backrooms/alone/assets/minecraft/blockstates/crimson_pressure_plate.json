@@ -1,0 +1,4 @@
+{"multipart": [
+{"when": {"powered": "false"}, "apply": {"model": "backrooms:block/cursed_shelf_split_0"}},
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/cursed_locker_split_1"}}
+]}

@@ -5,6 +5,7 @@
 //   calx run --release view.calx -- hall pillars     just those
 //   calx run --release view.calx -- at 5.5 64 9.5 90 0
 //                                                    several places after each other go on one picture
+//   calx run --release view.calx -- list FILE        all the places in a file like tools/views.txt
 //   calx run --release view.calx -- near desk shelf:2   the first desk and the second shelf, all in shots/near.png
 //
 // Any of these can come with it:
@@ -40,7 +41,8 @@ import patches.{TALL, WIDE, is_thing}
 import camcorder.{Camcorder}
 import gl.{Gl}
 import faces.{Side, V, applied, shown, sides_of, split}
-import furnish.{furnish}
+import footprint.{Made, all_made}
+import furnish.{furnish_with}
 import level.{FLOOR_Y, filled, make}
 import picks.{pick, seed_at}
 import pieces.{SIDE}
@@ -135,7 +137,7 @@ fn out_to(i: i32) -> (i32, i32) {
 }
 
 /// From in front of the first of each of these that one can see from a few steps away, as `name` or `name:2` for the next one.
-fn close_to(world: World, names: List<String>) -> List<View> {
+fn close_to(world: World, names: List<String>, wrong: List<Made>) -> List<View> {
     var out: List<View> = []
 
     for given in names {
@@ -145,15 +147,22 @@ fn close_to(world: World, names: List<String>) -> List<View> {
         // the pieces from the middle of the level on
         for i in 0..PIECES * PIECES * SIDE * SIDE * 3 {
             let (px, pz) = out_to(i / (SIDE * SIDE * 3))
-            let (x, y, z) = (px * SIDE + i / 3 % SIDE, FLOOR_Y + i % 3, pz * SIDE + i / 3 / SIDE % SIDE)
+            var (x, y, z) = (px * SIDE + i / 3 % SIDE, FLOOR_Y + i % 3, pz * SIDE + i / 3 / SIDE % SIDE)
             let what = world.at(x, y, z)
             if left == 0 or not looked_for[what] {
                 continue
             }
             let state = world.laid.palette.states[what].copy()
-            let faces = if state.contains("facing=north") { 180.0 } else if state.contains("facing=east") { 90.0 } else if state.contains("facing=west") { -90.0 } else { 0.0 }
+            // the cursed ones are drawn by a block beside the one they stand in
+            let odd_one = wrong.position(|m| state == "nowhere:{m.name}")
+            if let k = odd_one {
+                x -= wrong[k].at.0
+                y = FLOOR_Y + (if wrong[k].fills.any(|f| f.0.1 == 0) or wrong[k].at.1 < 2 { 0 } else { 1 })
+                z -= wrong[k].at.2
+            }
+            let faces = if let k = odd_one { [180.0, 90.0, 0.0, -90.0][wrong[k].facing] } else if state.contains("facing=north") { 180.0 } else if state.contains("facing=east") { 90.0 } else if state.contains("facing=west") { -90.0 } else { 0.0 }
             // what hangs is seen from the block in front of it
-            for (off, far) in [(28.0, 2.6), (-28.0, 2.6), (35.0, 2.0), (-35.0, 2.0), (10.0, 1.7), (150.0, 2.4), (-150.0, 2.4)] {
+            for (off, far) in [(28.0, 3.2), (-28.0, 3.2), (12.0, 3.4), (28.0, 2.6), (-28.0, 2.6), (35.0, 2.0), (-35.0, 2.0), (10.0, 1.7), (150.0, 2.4), (-150.0, 2.4)] {
                 let a = (faces + off) * PI / 180.0
                 let (mx, mz) = (f64(x) + 0.5 + 0.6 * sin(faces * PI / 180.0), f64(z) + 0.5 + 0.6 * cos(faces * PI / 180.0))
                 let (ex, ez) = (mx + far * sin(a), mz + far * cos(a))
@@ -191,12 +200,15 @@ fn views(given: List<String>) -> List<View> ! Error {
         }
         return out
     }
-    for line in ((try read_text("tools/views.txt")) ?? "").lines() {
+    // or all of those in another file like that one
+    let listed = given.len() > 1 and given[0] == "list"
+    let file = if listed { given[1].copy() } else { String("tools/views.txt") }
+    for line in ((try read_text(file)) ?? "").lines() {
         var parts: List<String> = []
         for word_ in line.split_whitespace() {
             parts.push(word_.copy())
         }
-        if parts.len() == 6 and (given.len() == 0 or given.contains(parts[0])) {
+        if parts.len() >= 6 and (given.len() == 0 or listed or given.contains(parts[0])) {
             out.push(read_one(parts[0], parts[1..].copy()))
         }
     }
@@ -348,7 +360,8 @@ fn main() ! Error {
     let level = (try Image.open("pack/assets/backrooms/textures/block/level.png")).to(Kind.Rgba)
     assert(level.width() == WIDE and level.height() == TALL)
     let l = make(1)
-    var world = World { laid: lay(l, furnish(l, 1)), more: Map() }
+    let wrong = all_made()
+    var world = World { laid: lay(l, furnish_with(l, 1, wrong)), more: Map() }
     var states = world.laid.palette.states.copy()
     if lifts.len() > 0 {
         states = states.map(|s| s.replace("nowhere:lift[", "nowhere:lift_{lifts}["))
@@ -374,7 +387,7 @@ fn main() ! Error {
     for s in states {
         let there = s != "minecraft:air" and not s.starts_with("minecraft:light")
         let real = if there { try shown(s) } else { String() }
-        full.push(real.contains("mushroom"))
+        full.push(real.contains("mushroom") or real.contains("creaking_heart"))
         // the game leaves out the top of what's under a block whose underside is as big as it is
         lids.push(real.contains("mushroom") or real.contains("portal_frame") or real.contains("piston"))
         var layers: List<List<usize>> = []
@@ -456,7 +469,7 @@ fn main() ! Error {
 
     let by_name = given.len() > 0 and given[0] == "near"
     var sheet_: List<List<u8>> = []
-    var all_views = if by_name { close_to(world, given[1..].copy()) } else { try views(given) }
+    var all_views = if by_name { close_to(world, given[1..].copy(), wrong) } else { try views(given) }
     if runs == "all" {
         let one = all_views[0].copy()
         all_views = programs().map(|p| View { name: String(p.name), x: one.x, y: one.y, z: one.z, yaw: one.yaw, pitch: one.pitch })

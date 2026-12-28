@@ -88,6 +88,10 @@ void main() {
     vec3 py = dFdy(camera_place);
     vec2 tx = dFdx(uv);
     vec2 ty = dFdy(uv);
+#ifdef ALPHA_CUTOUT
+    vec2 mirrored_on = on_floor(vec3(camera_place.x, -camera_place.y, camera_place.z), vec3(0.0), float(CameraBlockPos.y - 64) - CameraOffset.y, vec2(CameraBlockPos.xz % 240) - CameraOffset.xz);
+    float mirrored_wide = max(max(length(dFdx(mirrored_on)), length(dFdy(mirrored_on))), 0.0005);
+#endif
     ivec2 corner;
     if (level_sets >= 0 && find_level(Sampler0, uv, corner)) {
         if (within(uv * vec2(textureSize(Sampler0, 0)) - vec2(corner), DOORWAY)) {
@@ -95,8 +99,24 @@ void main() {
             fragColor = vec4(1.0, 0.0, 2.0, 255.0) / 255.0;
             return;
         }
+#ifdef ALPHA_CUTOUT
+        vec3 seen = vec3(camera_place.x, -camera_place.y, camera_place.z);
+        vec2 dark = level_dark;
+        if (dark.x > 1.5) {
+            dark.x -= 2.0;
+            // As much of its pixels as the floor there shows of anything. They're spread so that any few next to each other have the right share, as
+            // the camcorder makes one of those
+            float one = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * floor(fract(GameTime * 1200.0) * 60.0), vec2(0.06711056, 0.00583715))));
+            if (one > shown_of(level_area, normalize(seen), mirrored_on, mirrored_wide)) {
+                discard;
+            }
+        }
+#endif
         vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);
-        Now now = now_at(level_area, level_dark, ahead, GameTime * 1200.0);
+#ifndef ALPHA_CUTOUT
+        vec2 dark = level_dark;
+#endif
+        Now now = now_at(level_area, dark, ahead, GameTime * 1200.0);
         now.flash = level_flash;
 #ifdef ALPHA_CUTOUT
         seen_from = level_from;

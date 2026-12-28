@@ -3,6 +3,7 @@
 //
 //   calx run --release look.calx -- desk phone      into shots/look.png, eight of each
 //   calx run --release look.calx -- desk close      one of each, from two sides and near
+//   calx run --release look.calx -- cursed          the same with all of those that aren't right
 //   calx run --release look.calx -- all             two of each, sixteen to a picture, and how many faces they have
 
 import std.env.{args}
@@ -15,6 +16,7 @@ import patches.{LIT, ROUND, TALL, WIDE, develop, patches}
 import picks.{pick, seed_at}
 import place.{enter}
 import things.{things}
+import cursed.{cursed_things}
 
 const ACROSS: i32 = 640
 const DOWN: i32 = 560
@@ -95,12 +97,16 @@ fn main() ! Error {
     _ = try enter()
     var names: List<String> = []
     for a in args() {
-        if a != "close" {
+        if a == "cursed" {
+            for (name, _) in cursed_things() {
+                names.push(String(name))
+            }
+        } else if a != "close" {
             names.push(a.copy())
         }
     }
     let close = args().contains("close")
-    let every = names.contains("all")
+    let every = names.contains("all") or args().contains("cursed")
 
     // the pictures, as they'd be in the level's texture
     var texture = filled(WIDE * TALL * 4, 40u8)
@@ -121,12 +127,14 @@ fn main() ! Error {
     g.picture(program, "Pictures", 0, i32.wrap(u32.wrap(WIDE)), i32.wrap(u32.wrap(TALL)), texture)
 
     // which variations of each layer are in the pictures, and all of those made at once
-    let times_ = if close { 1 } else if every { 2 } else { 8 }
+    let times_ = if close { 1 } else if args().contains("cursed") { 3 } else if every { 2 } else { 8 }
     var chosen: List<(str, List<usize>)> = []
     var making: List<(i32, fn(i32) -> Thing)> = []
     var known: Map<String, usize> = Map()
-    for (name, layers) in things() {
-        if not every and not names.contains(String(name)) {
+    var every_one = things()
+    every_one.extend(cursed_things())
+    for (name, layers) in every_one {
+        if not names.contains("all") and not names.contains(String(name)) {
             continue
         }
         // the first few places where it's different
@@ -180,9 +188,9 @@ fn main() ! Error {
         println("{name}: {count} faces, {(low.0 * 10.0).floor() / 10.0} {(low.1 * 10.0).floor() / 10.0} {(low.2 * 10.0).floor() / 10.0} to {(high.0 * 10.0).floor() / 10.0} {(high.1 * 10.0).floor() / 10.0} {(high.2 * 10.0).floor() / 10.0}")
         // the floor or the desk under it, and the wall behind it
         let hangs = low.2 > 14.0
-        let ground = if low.1 < -1.0 { -3.06 } else { 0.0 }
+        let ground = if name.ends_with("_ceiling") { -32.0 } else if name.ends_with("_high") { -16.0 } else if name.starts_with("cursed_") { 0.0 } else if low.1 < -1.0 { -3.06 } else { 0.0 }
         let wall = if hangs { 16.0 } else { 0.0 }
-        for (i, corners) in [[(-120.0, ground, wall), (-120.0, ground, 90.0), (90.0, ground, 90.0), (90.0, ground, wall)], [(-120.0, 48.0, wall), (-120.0, ground, wall), (90.0, ground, wall), (90.0, 48.0, wall)]].enumerate() {
+        for (i, corners) in [[(-120.0, ground, wall), (-120.0, ground, 90.0), (90.0, ground, 90.0), (90.0, ground, wall)], [(-120.0, 48.0, wall), (-120.0, ground, wall), (90.0, ground, wall), (90.0, 48.0, wall)], [(-120.0, 16.0, wall), (90.0, 16.0, wall), (90.0, 16.0, 90.0), (-120.0, 16.0, 90.0)]][..if name.ends_with("_ceiling") { 3usize } else { 2 }].enumerate() {
             for (x, y, z) in corners {
                 for n in [x, y, z, 0.0, 0.0, f64.nearest(i) + 1.0, 0.0, 0.0] {
                     float(mut numbers, n)

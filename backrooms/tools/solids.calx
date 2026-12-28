@@ -5,6 +5,7 @@
 module solids
 
 import faces.{Side, V, applied, has, shown, sides_of, split}
+import footprint.{Cell, Made}
 import furnish.{Furniture}
 import level.{D, Level, W, WALL, filled}
 import sheet.{LAYERS, WITH_CHAIR, WITH_HOLE, lay}
@@ -16,6 +17,11 @@ const AIR: f64 = 1.3
 /// Blocks that are the level itself, or too thin for a shadow.
 const BARE: [str; 11] = ["nowhere:wall", "nowhere:skirting", "nowhere:socket", "nowhere:ceiling", "nowhere:cable", "nowhere:litter", "nowhere:camera", "nowhere:fan", "nowhere:ceiling_fan", "nowhere:lift", "nowhere:lift_foot"]
 const MOST: usize = 8
+/// Of a block whose furniture a wet floor shows as it is, so the boxes aren't in there too. It goes where it's said when something is there, and
+/// solids.glsl has the same.
+const IN_FLOORS: u8 = 3
+/// How far in the boxes of something that leans are.
+const LEANS: f64 = 0.16
 
 /// A box, in blocks from the corner of its own, and the colour it has all in all.
 pub struct Solid {
@@ -299,25 +305,75 @@ pub struct Things {
 }
 
 /// The boxes of all there is.
-pub fn things<P: Fn(f64, f64) -> [f64; 3]>(l: Level, sets: List<Furniture>, paint: P) -> Things ! Error {
+pub fn things<P: Fn(f64, f64) -> [f64; 3]>(l: Level, sets: List<Furniture>, wrong: List<Made>, paint: P) -> Things ! Error {
     let laid = lay(l, sets)
     var out = Things { solids: [], cells: [] }
-    var made: Map<String, List<Solid>> = Map()
+    var shapes: Map<String, List<Solid>> = Map()
     var known: Map<String, (i32, i32)> = Map()
+    // the cursed furniture is drawn from a block beside the one it stands in, and its boxes belong to that one
+    var moved: Map<String, (Cell, List<Solid>, bool)> = Map()
+    for m in wrong {
+        var sides: List<Side> = []
+        let (all, _) = try applied(try shown("nowhere:{m.name}"))
+        for choices in all {
+            sides.extend(try sides_of(choices[0]))
+        }
+        let by = (f64(m.at.0), f64(m.at.1), f64(m.at.2))
+        for s in mut sides {
+            s.at = s.at.map(|p| (p.0 + by.0, p.1 + by.1, p.2 + by.2))
+        }
+        var those = boxes(cut(sides, paint), [(0, -1), (1, 0), (0, 1), (-1, 0)][m.facing])
+        if m.thing.askew() > 0.4 {
+            // Boxes go straight up, and one that leans would be in the shade of its own, which stick out of it
+            for s in mut those {
+                for j in 0usize..3 {
+                    let less = ((s.high[j] - s.low[j]) * 0.4).min(LEANS)
+                    s.low[j] += if j == 1 and s.low[1] < 0.02 { 0.0 } else { less }
+                    s.high[j] -= less
+                }
+            }
+        }
+        moved.insert("nowhere:{m.name}", (m.at, those, m.in_floors()))
+    }
     for set in 0..i32.wrap(u32.wrap(sets.len())) + 1 {
+        var here: Map<(i32, i32), List<String>> = Map()
+        for y in 0..3 {
+            for z in 0..D {
+                for x in 0..W {
+                    let state = laid.palette.states[usize(laid.cells[usize.wrap(((set * LAYERS + y + 1) * D + z) * W + x)])].copy()
+                    if let (at, _, _) = moved.find(state) {
+                        let to = (x - at.0, z - at.2)
+                        if not here.contains(to) {
+                            here.insert(to, [])
+                        }
+                        here[to].push(state.copy())
+                    }
+                }
+            }
+        }
         for z in 0..D {
             for x in 0..W {
                 var key = String()
+                var mirrored = 0u8
                 var those: List<Solid> = []
+                if let names = here.find((x, z)) {
+                    for name in names {
+                        key.push_str("{name} ")
+                        those.extend(moved[name].1.copy())
+                        if moved[name].2 {
+                            mirrored = IN_FLOORS
+                        }
+                    }
+                }
                 var when = 0u8
                 for up in 0..3 {
                     let what = usize(laid.cells[usize.wrap(((set * LAYERS + up + 1) * D + z) * W + x)])
                     let state = laid.palette.states[what].copy()
                     let (name, props) = split(state)
-                    if name.starts_with("minecraft:") or BARE.any(|b| b == name) {
+                    if name.starts_with("minecraft:") or name.starts_with("nowhere:filler") or name.starts_with("nowhere:cursed_") or BARE.any(|b| b == name) {
                         continue
                     }
-                    if not made.contains(state) {
+                    if not shapes.contains(state) {
                         let (all, _) = try applied(try shown(state.copy()))
                         var sides: List<Side> = []
                         for choices in all {
@@ -333,13 +389,13 @@ pub fn things<P: Fn(f64, f64) -> [f64; 3]>(l: Level, sets: List<Furniture>, pain
                             "west" => (-1, 0),
                             _ => (0, 1),
                         }
-                        made.insert(state.copy(), boxes(cut(sides, paint), front))
+                        shapes.insert(state.copy(), boxes(cut(sides, paint), front))
                     }
                     if laid.palette.when[what].0 == WITH_CHAIR or laid.palette.when[what].0 == WITH_HOLE {
                         when = laid.palette.when[what].0
                     }
                     key.push_str("{up}{state} ")
-                    for s in made[state] {
+                    for s in shapes[state] {
                         var there = s
                         there.low[1] += f64(up)
                         there.high[1] += f64(up)
@@ -358,7 +414,7 @@ pub fn things<P: Fn(f64, f64) -> [f64; 3]>(l: Level, sets: List<Furniture>, pain
                     out.solids.extend(those)
                 }
                 let (first, count) = known[key]
-                out.cells.push((first, count, when))
+                out.cells.push((first, count, if when == 0 { mirrored } else { when }))
             }
         }
     }

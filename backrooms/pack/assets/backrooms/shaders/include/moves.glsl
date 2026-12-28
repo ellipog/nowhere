@@ -7,6 +7,8 @@ const float TURNS = 0.1875;
 const float SPINS = 0.0625;
 const float LOOKS = 0.8125;
 const float BACKS = 0.875;
+// Not moving, but the second look of a piece of furniture, for what a wet floor shows of it.
+const float MIRRORED = 0.9375;
 
 // How much further in than its place the back of what a lift's mirror shows is, and how much bigger. It has to be behind whoever
 // stands in there, from wherever one looks.
@@ -14,7 +16,11 @@ const float MIRROR_IN = 2.1;
 const float MIRROR_WIDER = 12.0;
 
 bool is_moving(vec2 off) {
-    return off.x > 0.04 && off.x < 0.23 || off.x > 0.77 && off.x < 0.96;
+    return off.x > 0.04 && off.x < 0.23 || off.x > 0.77 && off.x < 0.91;
+}
+
+bool is_mirrored(vec2 off) {
+    return off.x > 0.91 && off.x < 0.97;
 }
 
 // How far round a fan is, in turns, in the block `at`. The game's time starts over after 1200 seconds, so it goes round a whole

@@ -91,7 +91,11 @@ void thing_at_last(vec3 at, bool through) {
 
     vec2 off = fract(UV0 * vec2(textureSize(Sampler0, 0)));
     plain = hidden_light(off);
-    if (is_moving(off)) {
+    if (is_mirrored(off)) {
+        // only the level's own blocks have that in the floor
+        there.y = -900.0;
+        at = there - out_;
+    } else if (is_moving(off)) {
         // the same as in terrain.vsh, but for what only can be known from all of a side
         plain = pow((off.y - 0.25) * 2.0, 2.0);
         float time = GameTime * 1200.0;

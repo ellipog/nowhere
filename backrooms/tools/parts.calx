@@ -108,6 +108,8 @@ pub const SPINS: f64 = 0.0625
 pub const LOOKS: f64 = 0.8125
 /// And what goes behind the mirror in a lift, far in and much bigger.
 pub const BACKS: f64 = 0.875
+/// Or is upside down in a wet floor, as what the floor shows of a piece.
+pub const MIRRORED: f64 = 0.9375
 
 /// One side of a box, and the part of the texture on it in pixels.
 struct Face {
@@ -117,6 +119,9 @@ struct Face {
     to: V
     uv: Part
     moves: f64
+    /// Which of the parts it's a side of, and what that's made of, if it isn't a picture.
+    part: i32
+    stuff: str
 }
 
 /// What's in the way of light.
@@ -124,6 +129,7 @@ struct Solid {
     frame: Frame
     from: V
     to: V
+    part: i32
 }
 
 /// A piece of furniture on its way to be a model.
@@ -140,6 +146,10 @@ pub struct Thing {
     ground: f64
     /// How what's built next moves, and whether that's in the way of light.
     pub moves: f64
+    /// How many parts it has so far: boxes, rods and flat pieces.
+    count: i32
+    /// Nothing of it is left under the floor. Wet floors are drawn as deep as what's mirrored in them, and it would show through those.
+    pub ends: bool
 }
 
 /// Where the lower, 0, and the higher, 1, end of a box is for the corner of a side where its picture starts, the one under
@@ -298,6 +308,11 @@ impl Thing {
         return ((sum / all / 0.96).min(1.0), seen / all)
     }
 
+    /// Whether some of a part of a side is under the floor.
+    fn goes_under(self, f: Face, u0: f64, v0: f64, u1: f64, v1: f64) -> bool {
+        return [(u0, v0), (u1, v0), (u0, v1), (u1, v1)].any(|p| f.frame.place(f.at(p.0, p.1)).1 < self.ground - 0.01)
+    }
+
     /// Everything of it one can see, cut up as much as its light needs.
     pub fn finished(self) -> List<Cell> {
         var out: List<Cell> = []
@@ -305,8 +320,11 @@ impl Thing {
             let n = f.frame.way(normal(f.side))
             let (wide, high) = f.size()
             // light at places all over it, a little in from its edges
-            let nx = usize.wrap(i32.saturate((wide / 2.0).ceil().max(1.0).min(8.0)))
-            let ny = usize.wrap(i32.saturate((high / 2.0).ceil().max(1.0).min(8.0)))
+            // What's turned is in the model as it was before that, so what's near the edge of what one can reach has to be in small pieces
+            let far = self.ends and (Cell { frame: f.frame, side: f.side, from: f.from, to: f.to, uv: f.uv, even: f.uv }.over() > 0.0004 or self.goes_under(f, 0.0, 0.0, 1.0, 1.0))
+            let most_pieces = if far { 32.0 } else { 8.0 }
+            let nx = usize.wrap(i32.saturate((wide / 2.0).ceil().max(1.0).min(most_pieces)))
+            let ny = usize.wrap(i32.saturate((high / 2.0).ceil().max(1.0).min(most_pieces)))
             var light: List<f64> = []
             var most = 0.0
             for j in 0usize..ny + 1 {
@@ -331,11 +349,12 @@ impl Thing {
             }
             // as few pieces as still have the light right, which matters less on what's narrow
             let thin = wide.min(high)
-            let off = if thin < 0.8 { 0.17 } else if thin < 2.5 { 0.12 } else { 0.08 }
+            // the cursed ones have a lot of sides, so theirs is a little less right
+            let off = (if thin < 0.8 { 0.17 } else if thin < 2.5 { 0.12 } else { 0.08 }) * (if self.ends { 1.7 } else { 1.0 })
             var best = (nx, ny)
             for cx in 1usize..nx + 1 {
                 for cy in 1usize..ny + 1 {
-                    if nx % cx == 0 and ny % cy == 0 and cx * cy < best.0 * best.1 and worst(light, nx, ny, cx, cy) < off {
+                    if not far and nx % cx == 0 and ny % cy == 0 and cx * cy < best.0 * best.1 and worst(light, nx, ny, cx, cy) < off {
                         best = (cx, cy)
                     }
                 }
@@ -348,8 +367,21 @@ impl Thing {
 
                     let (u0, u1) = (f64.nearest(i) / f64.nearest(cx), f64.nearest(i + 1) / f64.nearest(cx))
                     let (v0, v1) = (f64.nearest(j) / f64.nearest(cy), f64.nearest(j + 1) / f64.nearest(cy))
-                    out.push(cut(f, (u0, v0, u1, v1), [light[at], light[at + sx], light[at + sy * (nx + 1)], light[at + sy * (nx + 1) + sx]]))
+                    if self.ends and [(u0, v0), (u1, v0), (u0, v1), (u1, v1)].all(|p| f.frame.place(f.at(p.0, p.1)).1 < self.ground - 0.01) {
+                        continue
+                    }
+                    var one = cut(f, (u0, v0, u1, v1), [light[at], light[at + sx], light[at + sy * (nx + 1)], light[at + sy * (nx + 1) + sx]])
+                    one.mirrored = self.ends and (far or cx * cy == 1)
+                    out.push(one)
                 }
+            }
+            if self.ends and not far and cx * cy > 1 {
+                // one light is enough in a floor
+                let all = light.sum() / f64.nearest(light.len())
+                var one = cut(f, (0.0, 0.0, 1.0, 1.0), [all, all, all, all])
+                one.front = false
+                one.mirrored = true
+                out.push(one)
             }
         }
         return out
@@ -389,6 +421,11 @@ pub struct Cell {
     from: V
     to: V
     uv: Part
+    /// The same place in the texture with its light down the picture, for what has only room for one.
+    even: Part
+    /// Whether it's to be seen as it is, and in a wet floor.
+    front: bool = true
+    mirrored: bool = false
 }
 
 /// Cuts a part of a face out. `light` is for the corners: at the start of the picture, across, down, and both.
@@ -399,17 +436,17 @@ fn cut(f: Face, of: Part, light: [f64; 4]) -> Cell {
     // the light of theirs, and the ones down the last three.
     let e = light.map(|l| steps(l))
     let (x0, y0, x1, y1) = f.uv
+    let one_light = 0.25 + (light[0] + light[1] + light[2] + light[3]).max(0.0).min(4.0).sqrt() / 4.0
+    let even = (mix(x0, x1, of.0).floor(), mix(y0, y1, of.1).floor() + one_light, mix(x0, x1, of.2).floor(), mix(y0, y1, of.3).floor() + one_light)
     if f.moves != STANDS {
         // there's only room for one light then, and that's down the picture
-        let down = 0.25 + (light[0] + light[1] + light[2] + light[3]).max(0.0).min(4.0).sqrt() / 4.0
-        let (a, b) = (mix(x0, x1, of.0).floor(), mix(x0, x1, of.2).floor())
-        return Cell { frame: f.frame, side: f.side, from: from, to: to, uv: (a + f.moves, mix(y0, y1, of.1).floor() + down, b + f.moves, mix(y0, y1, of.3).floor() + down) }
+        return Cell { frame: f.frame, side: f.side, from: from, to: to, uv: (even.0 + f.moves, even.1, even.2 + f.moves, even.3), even: even }
     }
     let left = hide(mix(x0, x1, of.0), 0, e[0] / 8 + e[2] / 8 * 8)
     let right = hide(mix(x0, x1, of.2), 1, e[1] / 8 + e[3] / 8 * 8)
     let up = hide(mix(y0, y1, of.1), 0, e[0] % 8 + e[1] % 8 * 8)
     let down = hide(mix(y0, y1, of.3), 1, e[2] % 8 + e[3] % 8 * 8)
-    return Cell { frame: f.frame, side: f.side, from: from, to: to, uv: (left, up, right, down) }
+    return Cell { frame: f.frame, side: f.side, from: from, to: to, uv: (left, up, right, down), even: even }
 }
 
 fn short(x: f64) -> f64 {
@@ -427,6 +464,11 @@ impl Cell {
         return (((self.to.0 - self.from.0) / 2.0, (self.to.1 - self.from.1) / 2.0, (self.to.2 - self.from.2) / 2.0), self.frame.place(along(self.from, self.to, 0.5)))
     }
 
+    /// How high up it is.
+    pub fn height(self) -> f64 {
+        return self.box_of().1.1
+    }
+
     /// How far it goes past what a model may have in it, which is a block more on each side.
     pub fn over(self) -> f64 {
         let (half, c) = self.box_of()
@@ -437,19 +479,41 @@ impl Cell {
         return most
     }
 
-    /// As an element of a model's file.
-    pub fn json(self) -> String {
+    /// As an element of a model's file. With `in_floors` it has a back too, for what a wet floor shows of it. It's upside down in there, so that's
+    /// the side one sees.
+    pub fn json(self, in_floors: bool = false) -> String? {
+        let shows = in_floors and self.mirrored
+        if not self.front and not shows {
+            return none
+        }
         let f = self.frame
         let uv = "\"{self.side}\": \{\"uv\": [{fine(self.uv.0 / ACROSS_UV)}, {fine(self.uv.1 / DOWN_UV)}, {fine(self.uv.2 / ACROSS_UV)}, {fine(self.uv.3 / DOWN_UV)}], \"texture\": \"#all\"\}"
-        let (half, c) = self.box_of()
+        var more = String()
+        if shows {
+            let (a, b, c, d) = (self.even.0 + MIRRORED, self.even.1, self.even.2 + MIRRORED, self.even.3)
+            // the picture goes the other way across there, or down on what lies
+            let (back, u0, v0, u1, v1) = match self.side {
+                "up" => ("down", a, d, c, b),
+                "down" => ("up", a, d, c, b),
+                "north" => ("south", c, b, a, d),
+                "south" => ("north", c, b, a, d),
+                "west" => ("east", c, b, a, d),
+                _ => ("west", c, b, a, d),
+            }
+            more = "{if self.front { ", " } else { "" }}\"{back}\": \{\"uv\": [{fine(u0 / ACROSS_UV)}, {fine(v0 / DOWN_UV)}, {fine(u1 / ACROSS_UV)}, {fine(v1 / DOWN_UV)}], \"texture\": \"#all\"\}"
+        }
+        let (half, at) = self.box_of()
+        // back to where a model may have it, if it's just past that: a pixel to the side isn't seen, and a hole is
+        let c: V = (at.0.max(half.0 - 16.0).min(32.0 - half.0), at.1.max(half.1 - 16.0).min(32.0 - half.1), at.2.max(half.2 - 16.0).min(32.0 - half.2))
         let a = f.angles()
         let turn = if f.is_still() { String() } else { ", \"rotation\": \{\"origin\": [{short(c.0)}, {short(c.1)}, {short(c.2)}], \"x\": {short(a.0)}, \"y\": {short(a.1)}, \"z\": {short(a.2)}\}" }
-        return "\{\"from\": [{short(c.0 - half.0)}, {short(c.1 - half.1)}, {short(c.2 - half.2)}], \"to\": [{short(c.0 + half.0)}, {short(c.1 + half.1)}, {short(c.2 + half.2)}]{turn}, \"faces\": \{{uv}\}\}"
+        let front = if self.front { uv } else { String() }
+        return some("\{\"from\": [{short(c.0 - half.0)}, {short(c.1 - half.1)}, {short(c.2 - half.2)}], \"to\": [{short(c.0 + half.0)}, {short(c.1 + half.1)}, {short(c.2 + half.2)}]{turn}, \"faces\": \{{front}{more}\}\}")
     }
 
     /// Its four corners in the order the game draws them, each with its place in the texture.
     pub fn drawn(self) -> [(V, (f64, f64)); 4] {
-        let f = Face { frame: self.frame, side: self.side, from: self.from, to: self.to, uv: self.uv, moves: STANDS }
+        let f = Face { frame: self.frame, side: self.side, from: self.from, to: self.to, uv: self.uv, moves: STANDS, part: 0, stuff: "" }
         let (u0, v0, u1, v1) = self.uv
         return [(self.frame.place(f.at(0.0, 0.0)), (u0, v0)), (self.frame.place(f.at(0.0, 1.0)), (u0, v1)), (self.frame.place(f.at(1.0, 1.0)), (u1, v1)), (self.frame.place(f.at(1.0, 0.0)), (u1, v0))]
     }
@@ -468,7 +532,7 @@ fn on_ring(axis: str, at: V, far: f64, a: f64) -> V {
 
 /// Something new, that stands on the floor or, `low` under 0, on a desk.
 pub fn thing(wall: f64?, low: f64) -> Thing {
-    return Thing { pictures: patches(), faces: [], solids: [], frame: STILL, base: STILL, wall: wall, ground: low, moves: STANDS }
+    return Thing { pictures: patches(), faces: [], solids: [], frame: STILL, base: STILL, wall: wall, ground: low, moves: STANDS, count: 0, ends: false }
 }
 
 impl Thing {
@@ -501,13 +565,19 @@ impl Thing {
     }
 
     fn side(mut self, side: str, from: V, to: V, uv: Part) {
-        self.faces.push(Face { frame: self.frame, side: side, from: from, to: to, uv: uv, moves: self.moves })
+        self.faces.push(Face { frame: self.frame, side: side, from: from, to: to, uv: uv, moves: self.moves, part: self.count, stuff: "" })
+    }
+
+    /// What the box of the last side is made of, whatever picture is on that side.
+    fn of_stuff(mut self, stuff: str) {
+        let last = self.faces.len() - 1
+        self.faces[last].stuff = stuff
     }
 
     /// A side of one material.
     fn bare(mut self, side: str, from: V, to: V, stuff: str, wide: f64, high: f64) {
         let uv = self.plain(stuff, wide, high)
-        self.side(side, from, to, uv)
+        self.faces.push(Face { frame: self.frame, side: side, from: from, to: to, uv: uv, moves: self.moves, part: self.count, stuff: stuff })
     }
 
     /// Only something in the way of light, like the half of it that's in another model.
@@ -515,7 +585,7 @@ impl Thing {
         // what's small only leaves blots
         let (w, h, d) = (to.0 - from.0, to.1 - from.1, to.2 - from.2)
         if w.max(h).max(d) > 1.2 and w * h + h * d + d * w > 1.4 {
-            self.solids.push(Solid { frame: self.frame, from: from, to: to })
+            self.solids.push(Solid { frame: self.frame, from: from, to: to, part: self.count })
         }
     }
 
@@ -553,6 +623,7 @@ impl Thing {
 
     /// Only the west and the east side of a box.
     pub fn band(mut self, from: V, to: V, stuff: str) {
+        self.count += 1
         for s in ["west", "east"] {
             self.bare(s, from, to, stuff, to.2 - from.2, to.1 - from.1)
         }
@@ -560,20 +631,23 @@ impl Thing {
 
     /// Only the front of something, with a part of a picture.
     pub fn front(mut self, x0: f64, y0: f64, x1: f64, y1: f64, z: f64, picture: str, part: Part) {
+        self.count += 1
         let uv = self.of(picture, part)
         self.side("south", (x0, y0, z - 0.01), (x1, y1, z), uv)
     }
 
     /// Only one side of a box, with a part of a picture.
     pub fn only(mut self, side: str, from: V, to: V, picture: str, part: Part) {
+        self.count += 1
         let uv = self.of(picture, part)
         self.side(side, from, to, uv)
     }
 
     /// A box of one material, with pictures of their own on some of its sides.
     pub fn made(mut self, from: V, to: V, stuff: str, pictures: List<Look>) {
+        self.count += 1
         for s in SIDES {
-            let (w, h) = Face { frame: self.frame, side: s, from: from, to: to, uv: (0.0, 0.0, 0.0, 0.0), moves: STANDS }.size()
+            let (w, h) = Face { frame: self.frame, side: s, from: from, to: to, uv: (0.0, 0.0, 0.0, 0.0), moves: STANDS, part: 0, stuff: "" }.size()
             var uv = self.plain(stuff, w, h)
             for (side, picture, part) in pictures {
                 if side == s {
@@ -581,6 +655,7 @@ impl Thing {
                 }
             }
             self.side(s, from, to, uv)
+            self.of_stuff(stuff)
         }
         self.shadow(from, to)
     }
@@ -597,6 +672,7 @@ impl Thing {
             self.made(from, to, stuff, pictures)
             return
         }
+        self.count += 1
         let (a, b) = ((from.0 + e, from.1 + e, from.2 + e), (to.0 - e, to.1 - e, to.2 - e))
         for s in SIDES {
             let (p, q) = match s {
@@ -604,7 +680,7 @@ impl Thing {
                 "west" | "east" => ((from.0, a.1, a.2), (to.0, b.1, b.2)),
                 _ => ((a.0, a.1, from.2), (b.0, b.1, to.2)),
             }
-            let (w, h) = Face { frame: self.frame, side: s, from: p, to: q, uv: (0.0, 0.0, 0.0, 0.0), moves: STANDS }.size()
+            let (w, h) = Face { frame: self.frame, side: s, from: p, to: q, uv: (0.0, 0.0, 0.0, 0.0), moves: STANDS, part: 0, stuff: "" }.size()
             var uv = self.plain(stuff, w, h)
             for (side, picture, part) in pictures {
                 if side == s {
@@ -614,6 +690,7 @@ impl Thing {
                 }
             }
             self.side(s, p, q, uv)
+            self.of_stuff(stuff)
         }
         // what's in the way of light is a little smaller, or the cuts would be in the dark
         let k = if e < 0.3 { 0.93 } else { 0.8 }
@@ -659,6 +736,7 @@ impl Thing {
     /// Cloth over something that's long from north to south. `over` has places along it and how high it is at each, and it hangs
     /// down both sides to `hem`.
     pub fn draped(mut self, x0: f64, x1: f64, over: List<(f64, f64)>, hem: f64, edge: f64, stuff: str) {
+        self.count += 1
         let kept = self.frame
         let (start, end) = (over[0].0, over[over.len() - 1].0)
         // the picture goes on from one part to the next
@@ -672,6 +750,7 @@ impl Thing {
             self.frame = along_it
             let uv = self.of(stuff, piece_of(p, k, (edge, za - start, x1 - x0 - edge, zb - start)))
             self.side("up", (x0 + edge, ya, za), (x1 - edge, ya, za + long), uv)
+            self.of_stuff(stuff)
             for way in [-1.0, 1.0] {
                 let (x, y) = (if way > 0.0 { x1 - edge / 2.0 } else { x0 + edge / 2.0 }, ya - edge / 2.0)
                 self.frame = along_it.turned("z", -45.0 * way, (x, y, 0.0))
@@ -689,6 +768,7 @@ impl Thing {
 
     /// Cloth that hangs in folds from west to east: where its folds are as (x, z), from `low` to `high`.
     pub fn hangs(mut self, folds: List<(f64, f64)>, low: f64, high: f64, stuff: str) {
+        self.count += 1
         let kept = self.frame
         let p = self.picture(stuff)
         var all = 0.0
@@ -707,7 +787,7 @@ impl Thing {
             let (front, back) = (self.of(stuff, (a, b, c, d)), self.of(stuff, (c, b, a, d)))
             self.side("south", (xa - 0.03, low, za), (xa + long + 0.03, high, za + 0.03), front)
             self.side("north", (xa - 0.03, low, za - 0.03), (xa + long + 0.03, high, za), back)
-            self.solids.push(Solid { frame: self.frame, from: (xa, low, za - 0.02), to: (xa + long, high, za + 0.02) })
+            self.solids.push(Solid { frame: self.frame, from: (xa, low, za - 0.02), to: (xa + long, high, za + 0.02), part: self.count })
             gone += long
         }
         self.frame = kept
@@ -724,6 +804,7 @@ impl Thing {
     /// A flat piece from the middle of its lower edge to the middle of its upper one, in a plane that faces away from the axis.
     /// `from` and `to` have the same x.
     pub fn panel(mut self, from: V, to: V, wide: f64, long: f64, stuff: str) {
+        self.count += 1
         let kept = self.frame
         self.frame = kept.turned("x", atan2(to.2 - from.2, to.1 - from.1) * 180.0 / PI, from)
         self.bare("south", (from.0 - wide, from.1, from.2 - 0.01), (from.0 + wide, from.1 + long, from.2), stuff, 2.0 * wide, long)
@@ -732,6 +813,7 @@ impl Thing {
 
     /// A whole photograph that lies on something, square or not.
     pub fn laid_flat(mut self, name: str, x: f64, z: f64, wide: f64, y: f64) {
+        self.count += 1
         let c = self.picture(name).crop
         let uv = self.of(name, ALL)
         self.side("up", (x, y - 0.01, z), (x + wide, y, z + wide * (c.3 - c.1) / (c.2 - c.0)), uv)
@@ -739,6 +821,7 @@ impl Thing {
 
     /// Something flat that's seen from above and from below.
     pub fn flat(mut self, x0: f64, z0: f64, x1: f64, z1: f64, y: f64, stuff: str) {
+        self.count += 1
         self.bare("up", (x0, y, z0), (x1, y + 0.01, z1), stuff, x1 - x0, z1 - z0)
         self.bare("down", (x0, y, z0), (x1, y + 0.01, z1), stuff, x1 - x0, z1 - z0)
     }
@@ -787,6 +870,7 @@ impl Thing {
 
     /// The same with another width at its far end, and a picture on it as seen from the south, if there's one.
     pub fn tapered(mut self, axis: str, at: V, r: f64, r2: f64, low: f64, high: f64, sides: i32, stuff: str, picture: str, part: Part) {
+        self.count += 1
         let kept = self.frame
         // built about y and then laid down
         var base = kept
@@ -874,6 +958,7 @@ impl Thing {
 
     /// A sheet of paper that lies there, turned.
     pub fn sheet(mut self, x: f64, y: f64, z: f64, degrees: f64) {
+        self.count += 1
         let kept = self.frame
         self.frame = kept.turned("y", degrees, (x, y, z))
         let uv = self.of("paper", (0.0, 0.0, 1.0, 1.0))
@@ -883,6 +968,7 @@ impl Thing {
 
     /// A sheet of paper on something upright that faces south, by its middle.
     pub fn note(mut self, x: f64, y: f64, z: f64, degrees: f64, wide: f64, stuff: str) {
+        self.count += 1
         let kept = self.frame
         self.frame = kept.turned("z", degrees, (x, y, z))
         let uv = if stuff == "paper" { self.of(stuff, ALL) } else { self.plain(stuff, wide, wide) }
@@ -893,6 +979,7 @@ impl Thing {
 
     /// Paper someone crumpled up.
     pub fn crumpled(mut self, x: f64, y: f64, z: f64, r: f64, seed: i32) {
+        self.count += 1
         let kept = self.frame
         let c: V = (x, y + r * 0.9, z)
         self.shadow((x - r * 0.6, c.1 - r * 0.6, z - r * 0.6), (x + r * 0.6, c.1 + r * 0.6, z + r * 0.6))
@@ -908,5 +995,462 @@ impl Thing {
             self.bare("south", (c.0 - a, c.1 - b, at.2 - 0.01), (c.0 + a, c.1 + b, at.2), "crumpled", 2.0 * a, 2.0 * b)
         }
         self.frame = kept
+    }
+}
+
+// ---- what cursed.calx does to a thing that's done
+
+fn of_axis(p: V, axis: usize) -> f64 {
+    return if axis == 0 { p.0 } else if axis == 1 { p.1 } else { p.2 }
+}
+
+fn less(a: V, b: V) -> V {
+    return (a.0 - b.0, a.1 - b.1, a.2 - b.2)
+}
+
+fn long_(a: V) -> f64 {
+    return dot(a, a).sqrt()
+}
+
+fn times(a: V, k: f64) -> V {
+    return (a.0 * k, a.1 * k, a.2 * k)
+}
+
+fn crossed(a: V, b: V) -> V {
+    return (a.1 * b.2 - a.2 * b.1, a.2 * b.0 - a.0 * b.2, a.0 * b.1 - a.1 * b.0)
+}
+
+/// As long as 1, or `other` if there's nothing of it.
+fn one_long(a: V, other: V) -> V {
+    let l = long_(a)
+    return if l < 0.000001 { other } else { times(a, 1.0 / l) }
+}
+
+/// The frame with these three ways as its axes.
+fn frame_of(x: V, y: V, z: V, t: V) -> Frame {
+    return Frame { m: [[x.0, y.0, z.0], [x.1, y.1, z.1], [x.2, y.2, z.2]], t: t }
+}
+
+/// A part of a face, from 0 to 1 across and down its picture.
+fn piece(f: Face, u0: f64, v0: f64, u1: f64, v1: f64) -> Face {
+    let (p, q) = (f.at(u0, v0), f.at(u1, v1))
+    var out = f
+    out.from = (p.0.min(q.0), p.1.min(q.1), p.2.min(q.2))
+    out.to = (p.0.max(q.0), p.1.max(q.1), p.2.max(q.2))
+    out.uv = (mix(f.uv.0, f.uv.2, u0), mix(f.uv.1, f.uv.3, v0), mix(f.uv.0, f.uv.2, u1), mix(f.uv.1, f.uv.3, v1))
+    return out
+}
+
+/// From how many sides a piece is looked at for where it's open.
+const LOOKS_FROM: i32 = 30
+
+/// A side as a place, the ways across it and down it, and the way it faces.
+type Sheet = (V, V, V, V)
+
+/// Whether a ray goes through a side that whoever it goes to would see.
+fn covers(s: Sheet, from: V, way: V) -> bool {
+    let faces = dot(s.3, way)
+    if faces < 0.0001 {
+        return false
+    }
+    let t = dot(less(s.0, from), s.3) / faces
+    if t < -0.02 {
+        return false
+    }
+    let at: V = (from.0 + way.0 * t - s.0.0, from.1 + way.1 * t - s.0.1, from.2 + way.2 * t - s.0.2)
+    let (u, v) = (dot(at, s.1), dot(at, s.2))
+    return u > -0.001 and v > -0.001 and u < dot(s.1, s.1) + 0.001 and v < dot(s.2, s.2) + 0.001
+}
+
+fn opposite(side: str) -> str {
+    return match side {
+        "up" => "down",
+        "down" => "up",
+        "north" => "south",
+        "south" => "north",
+        "west" => "east",
+        _ => "west",
+    }
+}
+
+/// Whether a part is one of some, or all are meant.
+fn takes(some_: List<i32>?, part: i32) -> bool {
+    return if let those = some_ { those.contains(part) } else { true }
+}
+
+/// Where a part begins and ends in the model.
+pub struct Extent {
+    pub part: i32
+    pub low: V
+    pub high: V
+}
+
+impl Extent {
+    pub fn middle(self) -> V {
+        return along(self.low, self.high, 0.5)
+    }
+
+    fn take(mut self, p: V) {
+        self.low = (self.low.0.min(p.0), self.low.1.min(p.1), self.low.2.min(p.2))
+        self.high = (self.high.0.max(p.0), self.high.1.max(p.1), self.high.2.max(p.2))
+    }
+}
+
+impl Thing {
+    /// Each part, by where it is.
+    pub fn extents(self) -> List<Extent> {
+        var out: List<Extent> = []
+        for f in self.faces {
+            let k = if let i = out.position(|e| e.part == f.part) { i } else {
+                out.push(Extent { part: f.part, low: (999.0, 999.0, 999.0), high: (-999.0, -999.0, -999.0) })
+                out.len() - 1
+            }
+            for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                out[k].take(f.frame.place(f.at(u, v)))
+            }
+        }
+        return out
+    }
+
+    /// Where all of it begins and ends.
+    pub fn extent(self) -> Extent {
+        var out = Extent { part: 0, low: (999.0, 999.0, 999.0), high: (-999.0, -999.0, -999.0) }
+        for e in self.extents() {
+            out.take(e.low)
+            out.take(e.high)
+        }
+        return out
+    }
+
+    /// The parts for which something holds.
+    pub fn those<F: Fn(Extent) -> bool>(self, holds: F) -> List<i32> {
+        var out: List<i32> = []
+        for e in self.extents() {
+            if holds(e) {
+                out.push(e.part)
+            }
+        }
+        return out
+    }
+
+    /// Turns some of the parts, or all of them if there's `none`, about a point, and moves them.
+    pub fn pose(mut self, some_: List<i32>?, axis: str, degrees: f64, at: V, move: V) {
+        var r = STILL.turned(axis, degrees, at)
+        r.t = (r.t.0 + move.0, r.t.1 + move.1, r.t.2 + move.2)
+        for f in mut self.faces {
+            if takes(some_, f.part) {
+                f.frame = r.after(f.frame)
+            }
+        }
+        for s in mut self.solids {
+            if takes(some_, s.part) {
+                s.frame = r.after(s.frame)
+            }
+        }
+    }
+
+    pub fn move_by(mut self, move: V) {
+        self.pose(none, "y", 0.0, (0.0, 0.0, 0.0), move)
+    }
+
+    /// How much of its surface doesn't go straight along an axis, from 0 to 1.
+    pub fn askew(self) -> f64 {
+        var (all, off) = (0.0, 0.0)
+        for f in self.faces {
+            let (wide, high) = f.size()
+            let n = f.frame.way(normal(f.side))
+            all += wide * high
+            off += if n.0.abs().max(n.1.abs()).max(n.2.abs()) < 0.999 { wide * high } else { 0.0 }
+        }
+        return off / all.max(0.001)
+    }
+
+    /// Puts a bottom under what has none, as nobody sees under it where it belongs. Turned over or in a mirror they do.
+    pub fn closed(mut self) {
+        let kept = (self.frame, self.count)
+        let before = self.faces.copy()
+        for s in self.solids.copy() {
+            let its = before.filter(|f| f.part == s.part)
+            let stuff = (its.find(|f| f.stuff != "")?.stuff) ?? ""
+            if stuff == "" or its.any(|f| f.side == "down") {
+                continue
+            }
+            // a round thing has its own ends, and a sheet that hangs has two sides
+            if its.all(|f| f.side == "south" or f.side == "north") {
+                continue
+            }
+            self.frame = s.frame
+            self.count = s.part
+            self.bare("down", s.from, (s.to.0, s.from.1, s.to.2), stuff, s.to.0 - s.from.0, s.to.2 - s.from.2)
+        }
+        self.frame = kept.0
+        self.count = kept.1
+    }
+
+    /// Gives a side a back wherever one could look at that, as the game draws only fronts and one would see right through. A piece that was cut or
+    /// pulled apart is open in places where the whole one wasn't.
+    pub fn backed(mut self) {
+        let sheets = self.faces.map(|f| {
+            let (a, b, d) = (f.frame.place(f.at(0.0, 0.0)), f.frame.place(f.at(0.0, 1.0)), f.frame.place(f.at(1.0, 1.0)))
+            (a, less(d, b), less(b, a), f.frame.way(normal(f.side)))
+        })
+        // what's of the level keeps one from looking in too
+        let level = Thing { pictures: [], faces: [], solids: self.solids.filter(|s| s.part < 0), frame: STILL, base: STILL, wall: none, ground: self.ground, moves: STANDS, count: 0, ends: false }
+        var more: List<Face> = []
+        for (i, f) in self.faces.enumerate() {
+            let n = sheets[i].3
+            var open = 0
+            for (u, v) in [(0.5, 0.5), (0.12, 0.15), (0.88, 0.85), (0.15, 0.88), (0.85, 0.12)] {
+                let p = f.frame.place(f.at(u, v))
+                if p.1 < self.ground - 0.05 or (level.blocked(p, n) and level.blocked(p, times(n, -1.0))) {
+                    continue
+                }
+                for k in 0..LOOKS_FROM {
+                    let way = ray(k * RAYS / LOOKS_FROM, 0.4 + u)
+                    if dot(way, n) > -0.12 or level.blocked(p, way) {
+                        continue
+                    }
+                    open += if sheets.any(|s| covers(s, p, way)) { 0 } else { 1 }
+                }
+            }
+            if open > 0 {
+                var b = f
+                b.side = opposite(f.side)
+                // the same picture as from the front
+                b.uv = if f.side == "up" or f.side == "down" { (f.uv.0, f.uv.3, f.uv.2, f.uv.1) } else { (f.uv.2, f.uv.1, f.uv.0, f.uv.3) }
+                more.push(b)
+            }
+        }
+        self.faces.extend(more)
+    }
+
+    /// Takes parts away.
+    pub fn lose(mut self, those_: List<i32>) {
+        self.faces = self.faces.filter(|f| not those_.contains(f.part))
+        self.solids = self.solids.filter(|s| not those_.contains(s.part))
+    }
+
+    /// Takes away all there is past a place on an axis but for these parts.
+    pub fn lose_past(mut self, axis: usize, at: f64, but: List<i32>) {
+        self.faces = self.faces.filter(|f| but.contains(f.part) or of_axis(f.frame.place(f.at(0.5, 0.5)), axis) < at + 0.02)
+        self.solids = self.solids.filter(|s| but.contains(s.part) or of_axis(s.frame.place(along(s.from, s.to, 0.5)), axis) < at)
+    }
+
+    /// Only these parts, as a thing of its own.
+    pub fn only_those(self, those_: List<i32>) -> Thing {
+        var out = self.copy()
+        out.faces = out.faces.filter(|f| those_.contains(f.part))
+        out.solids = out.solids.filter(|s| those_.contains(s.part))
+        return out
+    }
+
+    /// Adds another thing to it, where that one is.
+    pub fn join(mut self, other: Thing) {
+        for f in other.faces {
+            var g = f
+            g.part += self.count
+            self.faces.push(g)
+        }
+        for s in other.solids {
+            var g = s
+            g.part += self.count
+            self.solids.push(g)
+        }
+        self.count += other.count + 1
+    }
+
+    /// It stands in the open, whatever it stood at before.
+    pub fn freed(mut self) {
+        self.wall = none
+        self.ground = 0.0
+    }
+
+    /// Something of the level's own that goes through it, which hides what's inside and keeps the light away.
+    pub fn level_at(mut self, from: V, to: V) {
+        self.solids.push(Solid { frame: STILL, from: from, to: to, part: -1 })
+    }
+
+    /// Moves all of it, and the floor with it.
+    pub fn carried(mut self, by: V) {
+        self.move_by(by)
+        self.ground += by.1
+    }
+
+    /// Places all over its sides, less than a pixel from each other.
+    pub fn spots(self) -> List<V> {
+        var out: List<V> = []
+        for f in self.faces {
+            let (wide, high) = f.size()
+            let (nx, ny) = (i32.saturate(wide / 0.8) + 1, i32.saturate(high / 0.8) + 1)
+            for j in 0..ny + 1 {
+                for i in 0..nx + 1 {
+                    let p = f.frame.place(f.at(f64(i) / f64(nx), f64(j) / f64(ny)))
+                    // on the edge between two pixels as often as not
+                    let n = f.frame.way(normal(f.side))
+                    out.push((p.0 - n.0 * 0.05, p.1 - n.1 * 0.05, p.2 - n.2 * 0.05))
+                }
+            }
+        }
+        return out
+    }
+
+    pub fn floor_at(mut self, y: f64) {
+        self.ground = y
+    }
+
+    /// Cuts it in two straight across an axis, and closes both cuts. Gives the parts on the far side.
+    pub fn slice(mut self, axis: usize, at: f64) -> List<i32> {
+        let far_from = self.count + 1
+        var faces: List<Face> = []
+        // where each part that's a box is cut
+        var cuts: List<(Extent, str, List<str>)> = []
+        for f in self.faces {
+            let (a, b, d) = (of_axis(f.frame.place(f.at(0.0, 0.0)), axis), of_axis(f.frame.place(f.at(0.0, 1.0)), axis), of_axis(f.frame.place(f.at(1.0, 1.0)), axis))
+            if f.frame.is_still() {
+                let k = if let i = cuts.position(|c| c.0.part == f.part) { i } else {
+                    cuts.push((Extent { part: f.part, low: (999.0, 999.0, 999.0), high: (-999.0, -999.0, -999.0) }, "", []))
+                    cuts.len() - 1
+                }
+                cuts[k].0.take(f.frame.place(f.from))
+                cuts[k].0.take(f.frame.place(f.to))
+                if f.stuff != "" {
+                    cuts[k].1 = f.stuff
+                }
+                if not cuts[k].2.contains(f.side) {
+                    cuts[k].2.push(f.side)
+                }
+            }
+            let down = (b - a).abs() > 0.02 and (d - b).abs() < 0.0001
+            let across = (d - b).abs() > 0.02 and (b - a).abs() < 0.0001
+            let share = if down { (at - a) / (b - a) } else if across { (at - b) / (d - b) } else { -1.0 }
+            if share > 0.001 and share < 0.999 {
+                let (one, other) = if down { (piece(f, 0.0, 0.0, 1.0, share), piece(f, 0.0, share, 1.0, 1.0)) } else { (piece(f, 0.0, 0.0, share, 1.0), piece(f, share, 0.0, 1.0, 1.0)) }
+                let first_far = if down { a > at } else { b > at }
+                for (p, is_far) in [(one, first_far), (other, not first_far)] {
+                    var q = p
+                    q.part += if is_far { far_from } else { 0 }
+                    faces.push(q)
+                }
+            } else {
+                var q = f
+                q.part += if (a + d) / 2.0 > at { far_from } else { 0 }
+                faces.push(q)
+            }
+        }
+        self.faces = faces
+        var solids: List<Solid> = []
+        for s in self.solids {
+            let n = s.frame.back((if axis == 0 { 1.0 } else { 0.0 }, if axis == 1 { 1.0 } else { 0.0 }, if axis == 2 { 1.0 } else { 0.0 }))
+            let k = if n.0.abs() > 0.9999 { 0usize } else if n.1.abs() > 0.9999 { 1 } else { 2 }
+            let way = of_axis(n, k)
+            let there = (at - of_axis(s.frame.t, axis)) * way
+            let (low, high) = (of_axis(s.from, k), of_axis(s.to, k))
+            if way.abs() > 0.9999 and there > low and there < high {
+                var (one, other) = (s, s)
+                if k == 0 {
+                    one.to.0 = there
+                    other.from.0 = there
+                } else if k == 1 {
+                    one.to.1 = there
+                    other.from.1 = there
+                } else {
+                    one.to.2 = there
+                    other.from.2 = there
+                }
+                if way > 0.0 {
+                    other.part += far_from
+                } else {
+                    one.part += far_from
+                }
+                solids.push(one)
+                solids.push(other)
+            } else {
+                var q = s
+                q.part += if of_axis(s.frame.place(along(s.from, s.to, 0.5)), axis) > at { far_from } else { 0 }
+                solids.push(q)
+            }
+        }
+        self.solids = solids
+        let (near_side, far_side) = [("east", "west"), ("up", "down"), ("south", "north")][axis]
+        let kept = self.count
+        for (e, stuff, sides) in cuts {
+            if stuff == "" or sides.len() < 5 or of_axis(e.low, axis) > at - 0.05 or of_axis(e.high, axis) < at + 0.05 {
+                continue
+            }
+            var (from, to) = (e.low, e.high)
+            if axis == 0 {
+                from.0 = at
+                to.0 = at
+            } else if axis == 1 {
+                from.1 = at
+                to.1 = at
+            } else {
+                from.2 = at
+                to.2 = at
+            }
+            let (w, h) = if axis == 0 { (to.2 - from.2, to.1 - from.1) } else if axis == 1 { (to.0 - from.0, to.2 - from.2) } else { (to.0 - from.0, to.1 - from.1) }
+            if w < 0.02 or h < 0.02 {
+                continue
+            }
+            self.frame = STILL
+            for (side, more) in [(near_side, 0), (far_side, far_from)] {
+                self.count = e.part + more
+                self.bare(side, from, to, stuff, w, h)
+            }
+        }
+        self.count = kept + far_from
+        return self.those(|e| e.part >= far_from)
+    }
+
+    /// Puts every place of it somewhere else, with its sides as near to that as flat ones can be.
+    pub fn bend<F: Fn(V) -> V>(mut self, to_: F) {
+        for f in mut self.faces {
+            let (a, b, d) = (to_(f.frame.place(f.at(0.0, 0.0))), to_(f.frame.place(f.at(0.0, 1.0))), to_(f.frame.place(f.at(1.0, 1.0))))
+            let (up, over) = (less(a, b), less(d, b))
+            let (h, w) = (long_(up), long_(over))
+            // the longer way stays as it is, and the other goes straight off from it
+            let (x, y) = if w >= h {
+                let x = one_long(over, (1.0, 0.0, 0.0))
+                (x, one_long(less(up, times(x, dot(up, x))), (0.0, 1.0, 0.0)))
+            } else {
+                let y = one_long(up, (0.0, 1.0, 0.0))
+                (one_long(less(over, times(y, dot(over, y))), (1.0, 0.0, 0.0)), y)
+            }
+            f.frame = frame_of(x, y, crossed(x, y), along(a, d, 0.5))
+            f.side = "south"
+            f.from = (-w / 2.0, -h / 2.0, 0.0)
+            f.to = (w / 2.0, h / 2.0, 0.0)
+        }
+        for s in mut self.solids {
+            let c = along(s.from, s.to, 0.5)
+            let half: V = ((s.to.0 - s.from.0) / 2.0, (s.to.1 - s.from.1) / 2.0, (s.to.2 - s.from.2) / 2.0)
+            // the middle, and those of its sides
+            var ends: [V; 7] = [c; 7]
+            for (i, k) in [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.0, -1.0)].enumerate() {
+                ends[i] = to_(s.frame.place((c.0 + half.0 * k.0, c.1 + half.1 * k.1, c.2 + half.2 * k.2)))
+            }
+            let middle = ends[0]
+            let x_ = times(less(ends[1], ends[2]), 0.5)
+            let y_ = times(less(ends[3], ends[4]), 0.5)
+            let z_ = times(less(ends[5], ends[6]), 0.5)
+            let y = one_long(y_, (0.0, 1.0, 0.0))
+            let x = one_long(less(x_, times(y, dot(x_, y))), (1.0, 0.0, 0.0))
+            s.frame = frame_of(x, y, crossed(x, y), middle)
+            s.to = (long_(x_), long_(y_), long_(z_))
+            s.from = times(s.to, -1.0)
+        }
+    }
+
+    /// As big as this many times what it was, from a point.
+    pub fn sized(mut self, k: V, at: V) {
+        self.bend(|p| (at.0 + (p.0 - at.0) * k.0, at.1 + (p.1 - at.1) * k.1, at.2 + (p.2 - at.2) * k.2))
+    }
+
+    /// Makes what crosses a height this much longer, and what's over it stand that much higher.
+    pub fn grown(mut self, axis: usize, at: f64, much: f64) {
+        self.bend(|p| {
+            let more = if of_axis(p, axis) > at { much } else { 0.0 }
+            (p.0 + (if axis == 0 { more } else { 0.0 }), p.1 + (if axis == 1 { more } else { 0.0 }), p.2 + (if axis == 2 { more } else { 0.0 }))
+        })
     }
 }

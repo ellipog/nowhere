@@ -1,0 +1,4 @@
+{"multipart": [
+{"when": {"powered": "false"}, "apply": {"model": "backrooms:block/cursed_vending_walled_1"}},
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/cursed_vending_walled_0"}}
+]}

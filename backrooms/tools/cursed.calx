@@ -1,0 +1,704 @@
+/// Furniture that isn't quite right: the pieces there are, put through a wall, sunk into the carpet, cut and shifted, grown together or with
+/// the wrong parts.
+///
+/// Nothing is broken. What goes through a wall or a floor does so cleanly, as if whoever put it there knew what a chair looks like and not
+/// what it's for. How each turns out follows from a seed, and the game picks one by where the block is.
+module cursed
+
+import dice.{Dice, dice}
+import parts.{Layer, Thing, V}
+import things.{things}
+
+/// Where one can be.
+pub enum Where {
+    /// On the floor, wherever there's room.
+    Open
+    /// On the floor with its back to a wall, which it goes into.
+    Wall
+    /// On a wall, a block over the floor.
+    High
+    /// Under the ceiling.
+    Ceiling
+}
+
+pub struct Curse {
+    pub name: str
+    /// What it's instead of. What nothing stands for comes on top of what a room has.
+    pub of: str
+    pub place: Where
+    /// How many there are.
+    pub many: i32
+    /// One walks through it, as through any plant.
+    pub soft: bool = false
+    pub build: fn(i32) -> Thing
+}
+
+const MIDDLE: V = (8.0, 0.0, 8.0)
+const NO_MOVE: V = (0.0, 0.0, 0.0)
+
+/// A thing with all its layers.
+fn whole(name: str, seed: i32) -> Thing {
+    let all = things()
+    let k = all.position(|t| t.0 == name) ?? panic("there's no {name}")
+    var out: Thing? = none
+    for (i, (many, build)) in all[k].1.enumerate() {
+        let one = build((seed * 3 + i32.wrap(u32.wrap(i)) * 5 + 1) % many)
+        if out == none {
+            out = some(one)
+        } else if let t = mut out {
+            t.join(one)
+        }
+    }
+    var t = out ?? panic("{name} has no layers")
+    t.freed()
+    t.closed()
+    return t
+}
+
+/// One that's in two blocks, the second this far from the first.
+fn both(name: str, other: str, seed: i32, move: V) -> Thing {
+    var t = whole(name, seed)
+    var o = whole(other, seed)
+    o.move_by(move)
+    t.join(o)
+    return t
+}
+
+fn bed(seed: i32) -> Thing {
+    return both("bed", "bed_foot", seed, (0.0, 0.0, 16.0))
+}
+
+fn big_bed(seed: i32) -> Thing {
+    return both("big_bed", "big_bed_foot", seed, (0.0, 0.0, 16.0))
+}
+
+fn clock(seed: i32) -> Thing {
+    return both("tall_clock", "tall_clock_top", seed, NO_MOVE)
+}
+
+/// Either way, by chance.
+fn way(d: mut Dice) -> f64 {
+    return if d.chance(0.5) { 1.0 } else { -1.0 }
+}
+
+/// Takes off what a model can't have in it.
+pub fn fitted(t: own Thing) -> Thing {
+    var out = t
+    for axis in 0usize..3 {
+        let e = out.extent()
+        let (low, high) = [(e.low.0, e.high.0), (e.low.1, e.high.1), (e.low.2, e.high.2)][axis]
+        if high > 31.9 {
+            let far = out.slice(axis, 31.9)
+            out.lose(far)
+        }
+        if low < -15.9 {
+            let kept = out.slice(axis, -15.9)
+            let cut_off = out.those(|one| not kept.contains(one.part))
+            out.lose(cut_off)
+        }
+    }
+    return out
+}
+
+/// So its lowest place is this far under the floor.
+fn down_to(t: mut Thing, deep: f64) {
+    let e = t.extent()
+    t.move_by((0.0, -deep - e.low.1, 0.0))
+}
+
+/// What's built is cut to what its block can draw later, see footprint.calx.
+fn whole_of(t: own Thing) -> Thing {
+    return t
+}
+
+/// With the wall behind it, which hides what's in there.
+fn in_wall(t: own Thing) -> Thing {
+    var out = whole_of(t)
+    out.level_at((-40.0, -40.0, -16.0), (56.0, 90.0, 0.0))
+    return out
+}
+
+/// Turned to the wall by `yaw`, leaning by `lean`, with this share of it inside.
+fn walled(t: own Thing, yaw: f64, lean: f64, share: f64) -> Thing {
+    var out = t
+    out.pose(none, "y", yaw, MIDDLE, NO_MOVE)
+    out.pose(none, "z", lean, MIDDLE, NO_MOVE)
+    let e = out.extent()
+    out.move_by((8.0 - e.middle().0, 0.0, -e.low.2 - share * (e.high.2 - e.low.2)))
+    if lean != 0.0 {
+        down_to(mut out, 1.2)
+    }
+    return in_wall(out)
+}
+
+/// Standing on the wall as if that were the floor, a block up.
+fn on_wall(t: own Thing, turn: f64, deep: f64) -> Thing {
+    var out = t
+    out.pose(none, "y", turn, MIDDLE, NO_MOVE)
+    out.pose(none, "x", 90.0, (8.0, 8.0, 0.0), (0.0, 0.0, 0.0))
+    let e = out.extent()
+    out.move_by((8.0 - e.middle().0, 8.0 - e.middle().1, -deep - e.low.2))
+    out.floor_at(-16.0)
+    return in_wall(out)
+}
+
+/// Standing on the ceiling, this deep in it.
+fn on_ceiling(t: own Thing, turn: f64, deep: f64) -> Thing {
+    var out = t
+    out.pose(none, "y", turn, MIDDLE, NO_MOVE)
+    out.pose(none, "z", 180.0, (8.0, 8.0, 8.0), NO_MOVE)
+    let e = out.extent()
+    out.move_by((8.0 - e.middle().0, 16.0 + deep - e.high.1, 0.0))
+    return under_ceiling(out)
+}
+
+fn under_ceiling(t: own Thing) -> Thing {
+    var out = whole_of(t)
+    out.floor_at(-32.0)
+    out.level_at((-40.0, 16.0, -40.0), (56.0, 40.0, 56.0))
+    return out
+}
+
+/// Part of it under the carpet, and not level.
+fn sunk(t: own Thing, d: mut Dice, deep: f64, lean: f64) -> Thing {
+    var out = t
+    out.pose(none, "x", lean * d.between(0.6, 1.0) * way(mut d), (8.0, 4.0, 8.0), NO_MOVE)
+    out.pose(none, "z", lean * d.between(0.3, 0.9) * way(mut d), (8.0, 4.0, 8.0), NO_MOVE)
+    out.pose(none, "y", d.between(-35.0, 35.0), MIDDLE, NO_MOVE)
+    down_to(mut out, deep * d.between(0.85, 1.15))
+    return whole_of(out)
+}
+
+/// Cut straight through, with the far side of the cut somewhere else.
+fn slipped(t: own Thing, axis: usize, share: f64, move: V, twist: f64) -> Thing {
+    var out = t
+    let e = out.extent()
+    let at = if axis == 0 { e.low.0 + (e.high.0 - e.low.0) * share } else if axis == 1 { e.low.1 + (e.high.1 - e.low.1) * share } else { e.low.2 + (e.high.2 - e.low.2) * share }
+    let far = out.slice(axis, at)
+    out.pose(some(far), "y", twist, e.middle(), move)
+    return whole_of(out)
+}
+
+/// Only what's on one side of a cut.
+fn half(t: own Thing, axis: usize, at: f64, far: bool) -> Thing {
+    var out = t
+    let there = out.slice(axis, at)
+    if far {
+        return out.only_those(there)
+    }
+    out.lose(there)
+    return out
+}
+
+/// Two in one place.
+fn merged(t: own Thing, other: own Thing, turn: f64, move: V) -> Thing {
+    var out = t
+    var o = other
+    o.pose(none, "y", turn, MIDDLE, move)
+    out.join(o)
+    return whole_of(out)
+}
+
+fn sized(t: own Thing, k: V) -> Thing {
+    var out = t
+    out.sized(k, MIDDLE)
+    return whole_of(out)
+}
+
+/// This much taken out of the middle of it, and the rest pushed together.
+fn pinched(t: own Thing, axis: usize, much: f64) -> Thing {
+    var out = t
+    let e = out.extent()
+    let c = if axis == 0 { e.middle().0 } else { e.middle().2 }
+    _ = out.slice(axis, c - much / 2.0)
+    let far = out.slice(axis, c + much / 2.0)
+    out.lose_past(axis, c - much / 2.0, far)
+    out.pose(some(far), "y", 0.0, MIDDLE, if axis == 0 { (-much, 0.0, 0.0) } else { (0.0, 0.0, -much) })
+    out.move_by(if axis == 0 { (much / 2.0, 0.0, 0.0) } else { (0.0, 0.0, much / 2.0) })
+    return whole_of(out)
+}
+
+fn grown(t: own Thing, axis: usize, at: f64, much: f64) -> Thing {
+    var out = t
+    out.grown(axis, at, much)
+    return whole_of(out)
+}
+
+// ---- one by one
+
+fn many_legs(seed: i32) -> Thing {
+    var d = dice(501, seed)
+    var t = whole("chair", seed)
+    let legs = t.only_those(t.those(|e| e.high.1 < 7.6))
+    for k in 1..3 {
+        var more = legs.copy()
+        more.pose(none, "y", 60.0 * f64(k) + d.between(-9.0, 9.0), MIDDLE, (0.0, 0.0, 0.0))
+        t.join(more)
+    }
+    return whole_of(t)
+}
+
+/// A back on every side, so nobody can sit there.
+fn backs_around(seed: i32) -> Thing {
+    var t = whole("chair", 0)
+    let back = t.only_those(t.those(|e| e.middle().1 > 9.0))
+    for k in 1..(if seed == 1 { 3 } else { 4 }) {
+        var more = back.copy()
+        more.pose(none, "y", 90.0 * f64(k), MIDDLE, NO_MOVE)
+        t.join(more)
+    }
+    return whole_of(t)
+}
+
+fn no_back(seed: i32) -> Thing {
+    // the back is there, and isn't on the chair
+    var d = dice(502, seed)
+    var t = whole("chair", seed)
+    let back = t.those(|e| e.middle().1 > 9.0)
+    t.pose(some(back), "x", d.between(70.0, 95.0), (8.0, 11.0, 4.5), (d.between(-2.0, 2.0), [5.0, 1.5, 9.0][usize.wrap(seed)], [4.0, 9.0, 3.5][usize.wrap(seed)]))
+    return whole_of(t)
+}
+
+fn turned_seat(seed: i32) -> Thing {
+    // the foot is one way and the rest the other, and leans off it
+    var t = whole("office_chair", seed)
+    let top = t.those(|e| e.middle().1 > 5.5)
+    t.pose(some(top), "z", [58.0, -74.0, 180.0][usize.wrap(seed)], (8.0, [8.0, 8.0, 12.0][usize.wrap(seed)], 8.0), (0.0, [2.0, 3.0, 3.0][usize.wrap(seed)], 0.0))
+    return whole_of(t)
+}
+
+/// A few of them, each a step on from the last.
+fn trail(name: str, seed: i32, many: i32, turn: f64, step: V) -> Thing {
+    var t = whole(name, seed)
+    for k in 1..many {
+        var more = whole(name, seed)
+        let n = f64(k)
+        more.pose(none, "y", turn * n, MIDDLE, (step.0 * n, step.1 * n, step.2 * n))
+        t.join(more)
+    }
+    return whole_of(t)
+}
+
+fn cut_out(seed: i32) -> Thing {
+    // the middle of a cabinet is gone, and its top stays up
+    var t = whole("cabinet", seed)
+    let (low, high) = ([4.4, 6.0, 3.2][usize.wrap(seed)], [9.2, 11.0, 12.0][usize.wrap(seed)])
+    _ = t.slice(1usize, low)
+    let top = t.slice(1usize, high)
+    t.lose_past(1usize, low, top)
+    var d = dice(503, seed)
+    t.pose(some(top), "y", d.between(-14.0, 14.0), (8.0, 0.0, 5.0), NO_MOVE)
+    return whole_of(t)
+}
+
+fn stair_cabinet(seed: i32) -> Thing {
+    // sliced like bread, each slice further out than the one under it
+    var t = whole("cabinet", seed)
+    for k in 1..4 {
+        let above = t.slice(1usize, 14.8 - f64(k) * 3.7)
+        t.pose(some(above), "y", [0.0, 11.0, -7.0][usize.wrap(seed)], (8.0, 0.0, 5.0), ([1.3, 0.0, -0.9][usize.wrap(seed)], 0.0, [0.0, 0.6, 1.6][usize.wrap(seed)]))
+    }
+    return whole_of(t)
+}
+
+fn stood_bed(seed: i32) -> Thing {
+    // on its end, in the wall
+    var t = bed(seed)
+    t.pose(none, "x", -90.0, (8.0, 0.0, 16.0), NO_MOVE)
+    let e = t.extent()
+    t.pose(none, "z", [0.0, 7.0, -11.0][usize.wrap(seed)], (8.0, 0.0, 0.0), (0.0, -e.low.1 - 1.5, -e.low.2 - 7.0))
+    return in_wall(t)
+}
+
+fn hung_cabinet(seed: i32) -> Thing {
+    // out of the ceiling the right way up
+    var t = whole("cabinet", seed)
+    t.pose(none, "x", [0.0, 14.0, -10.0][usize.wrap(seed)], (8.0, 8.0, 8.0), (0.0, [8.0, 6.0, 10.0][usize.wrap(seed)], 3.0))
+    return under_ceiling(t)
+}
+
+fn chair_pile(seed: i32) -> Thing {
+    var d = dice(504, seed)
+    var t = whole("chair", seed)
+    for k in 1..4 {
+        var more = whole("chair", seed + k)
+        more.pose(none, "x", d.between(-70.0, 70.0), (8.0, 7.0, 8.0), NO_MOVE)
+        more.pose(none, "z", d.between(-80.0, 80.0), (8.0, 7.0, 8.0), NO_MOVE)
+        more.pose(none, "y", d.between(0.0, 360.0), MIDDLE, (d.between(-4.0, 4.0), 4.4 * f64(k), d.between(-4.0, 4.0)))
+        t.join(more)
+    }
+    return whole_of(t)
+}
+
+fn desk_with(seed: i32) -> Thing {
+    var t = whole("desk", seed)
+    var c = whole("computer", seed)
+    c.move_by((0.0, 16.0, 0.0))
+    t.join(c)
+    return t
+}
+
+// ---- what nobody would build
+
+/// Cut into slices from the floor up, each turned and moved on a little from the one under it.
+fn wrung(t: own Thing, slices: i32, turn: f64, step: V) -> Thing {
+    var out = t
+    let e = out.extent()
+    let c: V = (e.middle().0, 0.0, e.middle().2)
+    // from the top down, as only what isn't turned yet can be cut straight
+    for k in 1..slices {
+        let above = out.slice(1usize, e.high.1 - (e.high.1 - e.low.1) * f64(k) / f64(slices))
+        out.pose(some(above), "y", turn, c, step)
+    }
+    return whole_of(out)
+}
+
+/// One half of one thing and the other half of another.
+fn halves(a: own Thing, b: own Thing, axis: usize, at: f64) -> Thing {
+    var out = half(a, axis, at, false)
+    out.join(half(b, axis, at, true))
+    return whole_of(out)
+}
+
+/// The lower part of one thing with another one on it from there on.
+fn on_top_of(a: own Thing, at: f64, b: own Thing, move: V) -> Thing {
+    var out = half(a, 1usize, at, false)
+    var o = b
+    o.move_by(move)
+    out.join(o)
+    return whole_of(out)
+}
+
+fn spine(seed: i32) -> Thing {
+    // backs of chairs, one over the other up to the ceiling
+    let chair = whole("office_chair", seed)
+    let back = chair.only_those(chair.those(|e| e.middle().1 > 10.5 and e.high.0 - e.low.0 > 5.0))
+    var t = chair.copy()
+    for k in 1..9 {
+        var more = back.copy()
+        let n = f64(k)
+        more.pose(none, "y", [13.0, -24.0][usize.wrap(seed)] * n, MIDDLE, (0.0, 3.6 * n, 0.0))
+        t.join(more)
+    }
+    return whole_of(t)
+}
+
+fn flower(seed: i32) -> Thing {
+    // chairs around a point in the air, all with their feet to the middle
+    let one = whole("chair", seed)
+    var t: Thing? = none
+    for k in 0..6 {
+        var more = one.copy()
+        more.move_by((0.0, 3.0, 0.0))
+        if k < 4 {
+            more.pose(none, "x", 90.0, (8.0, 0.0, 8.0), NO_MOVE)
+            more.pose(none, "y", 90.0 * f64(k) + 45.0 * f64(seed), MIDDLE, (0.0, 22.0, 0.0))
+        } else {
+            more.pose(none, "x", 180.0 * f64(k - 4), (8.0, 0.0, 8.0), (0.0, 22.0, 0.0))
+        }
+        if t == none {
+            t = some(more)
+        } else if let all = mut t {
+            all.join(more)
+        }
+    }
+    return whole_of(t ?? panic("no chairs"))
+}
+
+fn folded_bed(seed: i32) -> Thing {
+    var t = bed(seed)
+    t.move_by((0.0, 0.0, -8.0))
+    let far = t.slice(2usize, [9.0, 7.0, 12.0][usize.wrap(seed)])
+    t.pose(some(far), "x", [-90.0, -62.0, -125.0][usize.wrap(seed)], (8.0, 6.0, [9.0, 7.0, 12.0][usize.wrap(seed)]), NO_MOVE)
+    return whole_of(t)
+}
+
+fn bed_heap(seed: i32) -> Thing {
+    var t = bed(seed)
+    t.move_by((0.0, 0.0, -8.0))
+    for k in 1..3 {
+        var more = bed(seed + k)
+        more.move_by((0.0, 0.0, -8.0))
+        more.pose(none, "y", [31.0, -55.0][usize.wrap(seed)] * f64(k), MIDDLE, (0.0, 7.0 * f64(k), 0.0))
+        t.join(more)
+    }
+    return whole_of(t)
+}
+
+fn nested(seed: i32) -> Thing {
+    // each on the seat of the one before, and smaller
+    var t = whole(["chair", "armchair"][usize.wrap(seed)], seed)
+    var (y, k) = (0.0, 1.0)
+    for _ in 0..3 {
+        y += [8.2, 7.6][usize.wrap(seed)] * k
+        k *= 0.62
+        var more = whole(["chair", "armchair"][usize.wrap(seed)], seed + 1)
+        more.sized((k, k, k), MIDDLE)
+        more.pose(none, "y", 20.0, MIDDLE, (0.0, y, 0.5))
+        t.join(more)
+    }
+    return whole_of(t)
+}
+
+fn column(name: str, seed: i32, high: f64, turn: f64) -> Thing {
+    // from the floor to the ceiling and on
+    return trail(name, seed, i32.saturate((48.0 / high).ceil()), turn, (0.0, high, 0.0))
+}
+
+/// A door by itself, as it stands on the floor.
+fn door(_seed: i32) -> Thing {
+    var t = whole("door_leaf", 0)
+    t.move_by((-6.5, 14.0, 0.0))
+    return t
+}
+
+fn door_down(seed: i32) -> Thing {
+    // a door in the floor
+    var t = door(seed)
+    t.pose(none, "x", 90.0, (8.0, 0.0, 8.0), NO_MOVE)
+    let e = t.extent()
+    t.pose(none, "y", [0.0, 21.0][usize.wrap(seed)], MIDDLE, (0.0, -e.high.1 + [1.0, 1.4][usize.wrap(seed)], 8.0 - e.middle().2))
+    return whole_of(t)
+}
+
+fn door_leaning(seed: i32) -> Thing {
+    var t = door(seed)
+    t.pose(none, "z", [13.0, -24.0][usize.wrap(seed)], (8.0, 0.0, 8.0), NO_MOVE)
+    t.pose(none, "y", [30.0, -50.0][usize.wrap(seed)], MIDDLE, NO_MOVE)
+    down_to(mut t, [5.0, 9.0][usize.wrap(seed)])
+    return whole_of(t)
+}
+
+fn doors_fan(seed: i32) -> Thing {
+    // the same door at every step of opening
+    var t = door(seed)
+    for k in 1..5 {
+        var more = door(seed)
+        more.pose(none, "y", [24.0, -36.0][usize.wrap(seed)] * f64(k), (1.5, 0.0, 8.3), NO_MOVE)
+        t.join(more)
+    }
+    return whole_of(t)
+}
+
+fn clocks(seed: i32) -> Thing {
+    // all over each other on the wall
+    var d = dice(541, seed)
+    var t: Thing? = none
+    for k in 0..7 {
+        var more = whole("clock", 0)
+        more.pose(none, "z", d.between(-180.0, 180.0), (8.0, 5.0, 0.0), (d.between(-7.0, 7.0), d.between(-4.0, 10.0), -16.0 + 0.55 * f64(k)))
+        if t == none {
+            t = some(more)
+        } else if let all = mut t {
+            all.join(more)
+        }
+    }
+    return in_wall(t ?? panic("no clocks"))
+}
+
+fn plant_big(seed: i32) -> Thing {
+    let k = [1.9, 2.3][usize.wrap(seed)]
+    return sized(whole("plant", seed), (k, k, k))
+}
+
+fn plant_over(seed: i32) -> Thing {
+    // it grows out of the carpet, and the pot is on top
+    var t = whole("plant", seed)
+    t.pose(none, "x", 180.0, (8.0, 0.0, 8.0), NO_MOVE)
+    down_to(mut t, [1.0, 5.0][usize.wrap(seed)])
+    return whole_of(t)
+}
+
+fn computers(seed: i32) -> Thing {
+    var t = whole("computer", seed)
+    for k in 1..5 {
+        var more = whole("computer", seed + k)
+        let n = f64(k)
+        more.pose(none, "y", [0.0, 28.0][usize.wrap(seed)] * n, MIDDLE, ([2.0, 0.0][usize.wrap(seed)] * n, [4.0, 6.5][usize.wrap(seed)] * n, [1.5, 0.0][usize.wrap(seed)] * n))
+        t.join(more)
+    }
+    down_to(mut t, 1.5)
+    return whole_of(t)
+}
+
+fn vending_down(seed: i32) -> Thing {
+    // on its back with only the glass out of the floor, or on its face
+    var t = whole("vending", seed)
+    t.pose(none, "x", -90.0, (8.0, 0.0, 8.0), NO_MOVE)
+    let e = t.extent()
+    t.pose(none, "y", [0.0, 14.0][usize.wrap(seed)], MIDDLE, (0.0, [2.5, 6.0][usize.wrap(seed)] - e.high.1, 8.0 - e.middle().2))
+    return whole_of(t)
+}
+
+fn vending_cross(seed: i32) -> Thing {
+    var other = whole("vending", seed)
+    other.pose(none, "z", [38.0, -90.0][usize.wrap(seed)], (8.0, 15.0, 7.0), (0.0, 0.0, 1.5))
+    return merged(whole("vending", seed), other, 0.0, NO_MOVE)
+}
+
+fn long_legs_down(seed: i32) -> Thing {
+    // hung from the ceiling by its own legs
+    let t = grown(whole("chair", seed), 1usize, 3.2, [16.0, 22.0][usize.wrap(seed)])
+    return on_ceiling(t, 25.0, 0.0)
+}
+
+fn weird() -> List<Curse> {
+    let wall = Where.Wall
+    let open = Where.Open
+    let ceiling = Where.Ceiling
+    return [
+        Curse { name: "cursed_vending_wrung", of: "vending", place: open, many: 2, build: |i| wrung(whole("vending", i), 12, [6.0, -11.0][usize.wrap(i)], NO_MOVE) },
+        Curse { name: "cursed_vending_leaned", of: "vending", place: open, many: 2, build: |i| wrung(whole("vending", i), 10, 0.0, [(0.9, 0.0, 0.0), (0.0, 0.0, 0.8)][usize.wrap(i)]) },
+        Curse { name: "cursed_vending_down", of: "", place: open, many: 2, build: vending_down },
+        Curse { name: "cursed_vending_cross", of: "", place: open, many: 2, build: vending_cross },
+        Curse { name: "cursed_cabinet_wrung", of: "cabinet", place: open, many: 2, build: |i| wrung(whole("cabinet", i), 9, [9.0, -14.0][usize.wrap(i)], NO_MOVE) },
+        Curse { name: "cursed_cabinet_column", of: "", place: open, many: 2, build: |i| column("cabinet", i, 15.1, [0.0, 23.0][usize.wrap(i)]) },
+        Curse { name: "cursed_clock_wrung", of: "", place: open, many: 2, build: |i| wrung(clock(i), 14, [7.0, -13.0][usize.wrap(i)], NO_MOVE) },
+        Curse { name: "cursed_copier_wrung", of: "copier", place: open, many: 2, build: |i| wrung(whole("copier", i), 8, [8.0, -5.0][usize.wrap(i)], [(0.0, 0.0, 0.0), (0.7, 0.0, 0.3)][usize.wrap(i)]) },
+        Curse { name: "cursed_desk_wrung", of: "desk", place: open, many: 1, build: |i| wrung(whole("desk", i), 7, 8.0, NO_MOVE) },
+        Curse { name: "cursed_chair_armchair", of: "armchair", place: open, many: 2, build: |i| if i == 0 { halves(whole("chair", 0), whole("armchair", i), 0usize, 8.0) } else { halves(whole("armchair", i), whole("chair", 0), 0usize, 7.0) } },
+        Curse { name: "cursed_desk_vending", of: "desk", place: open, many: 1, build: |i| halves(whole("desk", i), whole("vending", i), 0usize, 8.0) },
+        Curse { name: "cursed_cabinet_copier", of: "cabinet", place: open, many: 2, build: |i| halves(whole("cabinet", i), whole("copier", i), [0usize, 1][usize.wrap(i)], 8.0) },
+        Curse { name: "cursed_chair_plant", of: "office_chair", place: open, many: 2, build: |i| on_top_of(whole("office_chair", i), 6.0, whole("plant", i), (0.0, 5.0, 0.0)) },
+        Curse { name: "cursed_armchair_cabinet", of: "armchair", place: open, many: 1, build: |i| on_top_of(whole("cabinet", i), 7.5, whole("armchair", i), (0.0, 5.5, 0.0)) },
+        Curse { name: "cursed_chair_vending", of: "chair", place: open, many: 1, build: |i| on_top_of(whole("chair", i), 7.2, half(whole("vending", 0), 1usize, 14.0, true), (0.0, -6.8, 0.0)) },
+        Curse { name: "cursed_chair_spine", of: "", place: open, many: 2, build: spine },
+        Curse { name: "cursed_chair_flower", of: "", place: open, many: 2, build: flower },
+        Curse { name: "cursed_chair_nested", of: "", place: open, many: 2, build: nested },
+        Curse { name: "cursed_chair_column", of: "", place: open, many: 2, build: |i| column("chair", i, [8.0, 6.5][usize.wrap(i)], [0.0, 45.0][usize.wrap(i)]) },
+        Curse { name: "cursed_chair_stilts", of: "", place: open, many: 2, build: |i| grown(whole("chair", i), 1usize, 3.2, [22.0, 30.0][usize.wrap(i)]) },
+        Curse { name: "cursed_table_column", of: "", place: open, many: 2, build: |i| column("table", i, [12.0, 7.0][usize.wrap(i)], [0.0, 17.0][usize.wrap(i)]) },
+        Curse { name: "cursed_armchair_row", of: "armchair", place: open, many: 2, build: |i| trail("armchair", i, 3, [0.0, 16.0][usize.wrap(i)], [(5.6, 0.02, 0.05), (4.0, 0.3, 1.5)][usize.wrap(i)]) },
+        Curse { name: "cursed_bed_folded", of: "", place: open, many: 3, build: folded_bed },
+        Curse { name: "cursed_bed_heap", of: "", place: open, many: 2, build: bed_heap },
+        Curse { name: "cursed_door_down", of: "", place: open, many: 2, build: door_down },
+        Curse { name: "cursed_door_leaning", of: "", place: open, many: 2, build: door_leaning },
+        Curse { name: "cursed_door_fan", of: "", place: open, many: 2, build: doors_fan },
+        Curse { name: "cursed_clocks", of: "", place: Where.High, many: 2, build: clocks },
+        Curse { name: "cursed_plant_big", of: "", place: open, many: 2, soft: true, build: plant_big },
+        Curse { name: "cursed_plant_over", of: "", place: open, many: 2, soft: true, build: plant_over },
+        Curse { name: "cursed_computers", of: "", place: open, many: 2, build: computers },
+        Curse { name: "cursed_computers_walled", of: "", place: wall, many: 1, build: |_| walled(computers(0), 35.0, 0.0, 0.4) },
+        Curse { name: "cursed_chair_hung", of: "", place: ceiling, many: 2, build: long_legs_down },
+        Curse { name: "cursed_lamp_ceiling", of: "", place: ceiling, many: 1, build: |i| on_ceiling(whole("side_table", i), 0.0, 0.0) },
+    ]
+}
+
+pub fn curses() -> List<Curse> {
+    // no more than two of these, so there's room for the others
+    var out = plainer().map(|c| Curse { name: c.name, of: c.of, place: c.place, many: c.many.min(2), soft: c.soft, build: c.build })
+    out.extend(weird())
+    return out
+}
+
+/// The ones that are nearly right.
+fn plainer() -> List<Curse> {
+    let wall = Where.Wall
+    let open = Where.Open
+    let high = Where.High
+    let ceiling = Where.Ceiling
+    return [
+        // ---- in a wall
+        Curse { name: "cursed_chair_walled", of: "chair", place: wall, many: 3, build: |i| walled(whole("chair", i), [32.0, -38.0, 160.0][usize.wrap(i)], 0.0, [0.38, 0.45, 0.55][usize.wrap(i)]) },
+        Curse { name: "cursed_chair_beside", of: "chair", place: wall, many: 3, build: |i| walled(whole("chair", i), [90.0, -90.0, 97.0][usize.wrap(i)], [0.0, 0.0, 13.0][usize.wrap(i)], 0.5) },
+        Curse { name: "cursed_office_chair_walled", of: "office_chair", place: wall, many: 3, build: |i| walled(whole("office_chair", i), [150.0, -70.0, 35.0][usize.wrap(i)], [0.0, 9.0, -14.0][usize.wrap(i)], 0.48) },
+        Curse { name: "cursed_armchair_walled", of: "armchair", place: wall, many: 3, build: |i| walled(whole("armchair", i), [180.0, 75.0, -28.0][usize.wrap(i)], [0.0, 0.0, 8.0][usize.wrap(i)], [0.5, 0.45, 0.55][usize.wrap(i)]) },
+        Curse { name: "cursed_desk_walled", of: "desk", place: wall, many: 3, build: |i| walled(whole("desk", i), [90.0, -68.0, 180.0][usize.wrap(i)], 0.0, [0.5, 0.55, 0.45][usize.wrap(i)]) },
+        Curse { name: "cursed_cabinet_walled", of: "cabinet", place: wall, many: 3, build: |i| walled(whole("cabinet", i), [28.0, -40.0, 12.0][usize.wrap(i)], [0.0, 11.0, -17.0][usize.wrap(i)], 0.42) },
+        Curse { name: "cursed_cabinet_on_side", of: "cabinet", place: wall, many: 3, build: |i| walled(whole("cabinet", i), [0.0, 20.0, -30.0][usize.wrap(i)], [90.0, -90.0, 78.0][usize.wrap(i)], 0.4) },
+        Curse { name: "cursed_shelf_walled", of: "shelf", place: wall, many: 3, build: |i| walled(whole("shelf", i), [26.0, -35.0, 78.0][usize.wrap(i)], [0.0, 6.0, 0.0][usize.wrap(i)], 0.45) },
+        Curse { name: "cursed_copier_walled", of: "copier", place: wall, many: 3, build: |i| walled(whole("copier", i), [32.0, -60.0, 180.0][usize.wrap(i)], [0.0, 8.0, 0.0][usize.wrap(i)], 0.5) },
+        Curse { name: "cursed_cooler_walled", of: "cooler", place: wall, many: 3, build: |i| walled(whole("cooler", i), [90.0, 15.0, -45.0][usize.wrap(i)], [0.0, 17.0, -9.0][usize.wrap(i)], 0.48) },
+        Curse { name: "cursed_vending_walled", of: "vending", place: wall, many: 3, build: |i| walled(whole("vending", i), [18.0, -25.0, 40.0][usize.wrap(i)], [0.0, 7.0, -5.0][usize.wrap(i)], 0.4) },
+        Curse { name: "cursed_wheelchair_walled", of: "wheelchair", place: wall, many: 2, build: |i| walled(whole("wheelchair", i), [170.0, 80.0][usize.wrap(i)], 0.0, 0.5) },
+        Curse { name: "cursed_bed_walled", of: "", place: wall, many: 3, build: |i| walled(bed(i), [0.0, 12.0, -16.0][usize.wrap(i)], 0.0, [0.5, 0.45, 0.5][usize.wrap(i)]) },
+        Curse { name: "cursed_bed_stood", of: "", place: wall, many: 3, build: stood_bed },
+        Curse { name: "cursed_big_bed_walled", of: "", place: wall, many: 2, build: |i| walled(big_bed(i), [180.0, 14.0][usize.wrap(i)], 0.0, 0.5) },
+        Curse { name: "cursed_bedside_walled", of: "bedside", place: wall, many: 3, build: |i| walled(whole("bedside", i), [35.0, -80.0, 20.0][usize.wrap(i)], [0.0, 0.0, 15.0][usize.wrap(i)], 0.45) },
+        Curse { name: "cursed_side_table_walled", of: "side_table", place: wall, many: 2, build: |i| walled(whole("side_table", i), [15.0, 60.0][usize.wrap(i)], [0.0, 10.0][usize.wrap(i)], 0.5) },
+        Curse { name: "cursed_clock_walled", of: "", place: wall, many: 3, build: |i| walled(clock(i), [25.0, -35.0, 10.0][usize.wrap(i)], [0.0, -8.0, 14.0][usize.wrap(i)], 0.45) },
+        Curse { name: "cursed_locker_walled", of: "pool_locker", place: wall, many: 3, build: |i| walled(whole("pool_locker", i), [24.0, -30.0, 12.0][usize.wrap(i)], [0.0, 9.0, -13.0][usize.wrap(i)], 0.45) },
+        Curse { name: "cursed_crate_walled", of: "crate", place: wall, many: 3, build: |i| walled(whole("crate", i), [33.0, -20.0, 45.0][usize.wrap(i)], [12.0, 28.0, 0.0][usize.wrap(i)], 0.5) },
+        Curse { name: "cursed_barrel_walled", of: "barrel", place: wall, many: 3, build: |i| walled(whole("barrel", i), 0.0, [0.0, 90.0, 24.0][usize.wrap(i)], 0.5) },
+        Curse { name: "cursed_suitcase_walled", of: "", place: wall, many: 3, build: |i| walled(whole("suitcase", i), [80.0, 60.0, 100.0][usize.wrap(i)], [0.0, 0.0, 12.0][usize.wrap(i)], 0.5) },
+        // ---- standing on a wall
+        Curse { name: "cursed_chair_high", of: "", place: high, many: 3, build: |i| on_wall(whole("chair", i), [0.0, 15.0, 90.0][usize.wrap(i)], [0.0, 3.0, 5.0][usize.wrap(i)]) },
+        Curse { name: "cursed_office_chair_high", of: "", place: high, many: 3, build: |i| on_wall(whole("office_chair", i), [0.0, 40.0, -90.0][usize.wrap(i)], [0.0, 4.0, 7.0][usize.wrap(i)]) },
+        Curse { name: "cursed_plant_high", of: "", place: high, many: 3, soft: true, build: |i| on_wall(whole("plant", i), f64(i) * 50.0, [0.0, 2.0, 3.0][usize.wrap(i)]) },
+        Curse { name: "cursed_desk_high", of: "", place: high, many: 2, build: |i| on_wall(desk_with(i), [0.0, 90.0][usize.wrap(i)], [0.0, 5.0][usize.wrap(i)]) },
+        Curse { name: "cursed_armchair_high", of: "", place: high, many: 2, build: |i| on_wall(whole("armchair", i), [0.0, 160.0][usize.wrap(i)], [1.0, 5.0][usize.wrap(i)]) },
+        // ---- on the ceiling
+        Curse { name: "cursed_chair_ceiling", of: "", place: ceiling, many: 3, build: |i| on_ceiling(whole("chair", i), f64(i) * 37.0, [0.0, 2.5, 5.0][usize.wrap(i)]) },
+        Curse { name: "cursed_office_chair_ceiling", of: "", place: ceiling, many: 3, build: |i| on_ceiling(whole("office_chair", i), f64(i) * 51.0, [0.0, 0.0, 5.0][usize.wrap(i)]) },
+        Curse { name: "cursed_desk_ceiling", of: "", place: ceiling, many: 2, build: |i| on_ceiling(desk_with(i), [0.0, 17.0][usize.wrap(i)], [0.0, 4.0][usize.wrap(i)]) },
+        Curse { name: "cursed_bed_ceiling", of: "", place: ceiling, many: 2, build: |i| on_ceiling(bed(i), [0.0, 9.0][usize.wrap(i)], [0.0, 4.0][usize.wrap(i)]) },
+        Curse { name: "cursed_plant_ceiling", of: "", place: ceiling, many: 3, soft: true, build: |i| on_ceiling(whole("plant", i), f64(i) * 70.0, [0.0, 2.0, 4.0][usize.wrap(i)]) },
+        Curse { name: "cursed_armchair_ceiling", of: "", place: ceiling, many: 2, build: |i| on_ceiling(whole("armchair", i), f64(i) * 28.0, [0.0, 6.0][usize.wrap(i)]) },
+        Curse { name: "cursed_cabinet_ceiling", of: "", place: ceiling, many: 3, build: hung_cabinet },
+        // ---- in the floor
+        Curse { name: "cursed_chair_sunk", of: "chair", place: open, many: 3, build: |i| { var d = dice(521, i); sunk(whole("chair", i), mut d, 5.0, 16.0) } },
+        Curse { name: "cursed_office_chair_sunk", of: "office_chair", place: open, many: 3, build: |i| { var d = dice(522, i); sunk(whole("office_chair", i), mut d, 6.5, 20.0) } },
+        Curse { name: "cursed_armchair_sunk", of: "armchair", place: open, many: 3, build: |i| { var d = dice(523, i); sunk(whole("armchair", i), mut d, 6.0, 18.0) } },
+        Curse { name: "cursed_desk_sunk", of: "desk", place: open, many: 3, build: |i| { var d = dice(524, i); sunk(desk_with(i), mut d, 5.0, 14.0) } },
+        Curse { name: "cursed_cabinet_sunk", of: "cabinet", place: open, many: 3, build: |i| { var d = dice(525, i); sunk(whole("cabinet", i), mut d, 6.0, 20.0) } },
+        Curse { name: "cursed_copier_sunk", of: "copier", place: open, many: 3, build: |i| { var d = dice(526, i); sunk(whole("copier", i), mut d, 6.0, 16.0) } },
+        Curse { name: "cursed_vending_sunk", of: "vending", place: open, many: 3, build: |i| { var d = dice(527, i); sunk(whole("vending", i), mut d, 11.0, 12.0) } },
+        Curse { name: "cursed_cooler_sunk", of: "cooler", place: open, many: 3, build: |i| { var d = dice(528, i); sunk(whole("cooler", i), mut d, 8.0, 20.0) } },
+        Curse { name: "cursed_table_sunk", of: "table", place: open, many: 3, build: |i| { var d = dice(529, i); sunk(whole("table", i), mut d, 6.0, 17.0) } },
+        Curse { name: "cursed_wheelchair_sunk", of: "wheelchair", place: open, many: 2, build: |i| { var d = dice(530, i); sunk(whole("wheelchair", i), mut d, 6.5, 18.0) } },
+        Curse { name: "cursed_side_table_sunk", of: "side_table", place: open, many: 2, build: |i| { var d = dice(531, i); sunk(whole("side_table", i), mut d, 7.0, 14.0) } },
+        Curse { name: "cursed_clock_sunk", of: "", place: open, many: 3, build: |i| { var d = dice(532, i); sunk(clock(i), mut d, 11.0, 15.0) } },
+        Curse { name: "cursed_cart_sunk", of: "luggage_cart", place: open, many: 2, build: |i| { var d = dice(533, i); sunk(whole("luggage_cart", i), mut d, 8.0, 14.0) } },
+        Curse { name: "cursed_bed_sunk", of: "", place: open, many: 3, build: |i| { var t = bed(i); t.pose(none, "x", [-24.0, 21.0, -33.0][usize.wrap(i)], (8.0, 6.0, 16.0), (0.0, 0.0, -8.0)); down_to(mut t, 7.0); whole_of(t) } },
+        Curse { name: "cursed_trolley_sunk", of: "trolley", place: open, many: 2, build: |i| { var d = dice(534, i); sunk(whole("trolley", i), mut d, 6.0, 17.0) } },
+        // ---- in pieces that don't meet
+        Curse { name: "cursed_chair_split", of: "chair", place: open, many: 3, build: |i| slipped(whole("chair", i), 0usize, 0.5, [(1.6, 2.6, 0.0), (0.0, 0.0, 4.2), (2.8, 0.0, -1.5)][usize.wrap(i)], [0.0, 0.0, 14.0][usize.wrap(i)]) },
+        Curse { name: "cursed_chair_half", of: "chair", place: open, many: 3, build: |i| half(whole("chair", i), [0usize, 0, 2][usize.wrap(i)], [8.0, 9.5, 8.5][usize.wrap(i)], i == 1) },
+        Curse { name: "cursed_armchair_split", of: "armchair", place: open, many: 3, build: |i| slipped(whole("armchair", i), [0usize, 1, 0][usize.wrap(i)], [0.5, 0.5, 0.35][usize.wrap(i)], [(0.0, 0.0, 4.0), (2.6, 0.0, 1.4), (1.8, 3.0, 0.0)][usize.wrap(i)], [0.0, 22.0, 0.0][usize.wrap(i)]) },
+        Curse { name: "cursed_cabinet_split", of: "cabinet", place: open, many: 3, build: |i| slipped(whole("cabinet", i), [0usize, 1, 0][usize.wrap(i)], [0.5, 0.52, 0.3][usize.wrap(i)], [(0.0, 3.2, 0.0), (3.0, 0.0, 2.0), (0.0, 0.0, 5.0)][usize.wrap(i)], [0.0, 25.0, 0.0][usize.wrap(i)]) },
+        Curse { name: "cursed_cabinet_cut", of: "cabinet", place: open, many: 3, build: cut_out },
+        Curse { name: "cursed_cabinet_stairs", of: "cabinet", place: open, many: 3, build: stair_cabinet },
+        Curse { name: "cursed_copier_split", of: "copier", place: open, many: 3, build: |i| slipped(whole("copier", i), [0usize, 1, 0][usize.wrap(i)], [0.4, 0.55, 0.6][usize.wrap(i)], [(0.0, 2.8, 1.0), (-2.6, 0.0, 2.0), (1.6, 0.0, 4.0)][usize.wrap(i)], [0.0, 20.0, 0.0][usize.wrap(i)]) },
+        Curse { name: "cursed_vending_split", of: "vending", place: open, many: 3, build: |i| slipped(whole("vending", i), 1usize, [0.55, 0.35, 0.7][usize.wrap(i)], [(3.2, 0.0, 1.0), (-2.4, 0.0, 2.5), (0.0, 0.0, 4.0)][usize.wrap(i)], [0.0, 16.0, 180.0][usize.wrap(i)]) },
+        Curse { name: "cursed_desk_split", of: "desk", place: open, many: 3, build: |i| slipped(whole("desk", i), 0usize, [0.5, 0.35, 0.62][usize.wrap(i)], [(0.0, 4.0, 0.0), (0.0, 0.0, 5.0), (3.0, -3.0, 0.0)][usize.wrap(i)], 0.0) },
+        Curse { name: "cursed_desk_half", of: "desk", place: open, many: 3, build: |i| half(whole("desk", i), 0usize, [8.0, 10.0, 6.0][usize.wrap(i)], i == 1) },
+        Curse { name: "cursed_locker_split", of: "pool_locker", place: open, many: 3, build: |i| slipped(whole("pool_locker", i), [1usize, 0, 1][usize.wrap(i)], [0.6, 0.5, 0.3][usize.wrap(i)], [(3.0, 0.0, 1.5), (0.0, 0.0, 4.0), (-2.0, 0.0, 2.0)][usize.wrap(i)], [0.0, 0.0, 24.0][usize.wrap(i)]) },
+        Curse { name: "cursed_shelf_split", of: "shelf", place: open, many: 3, build: |i| slipped(whole("shelf", i), 0usize, [0.5, 0.3, 0.65][usize.wrap(i)], [(0.0, 4.0, 0.0), (0.0, 0.0, 4.0), (1.5, -3.5, 1.5)][usize.wrap(i)], 0.0) },
+        // ---- wrong parts
+        Curse { name: "cursed_chair_legs", of: "chair", place: open, many: 3, build: many_legs },
+        Curse { name: "cursed_chair_backs", of: "chair", place: open, many: 3, build: backs_around },
+        Curse { name: "cursed_chair_apart", of: "chair", place: open, many: 3, build: no_back },
+        Curse { name: "cursed_office_chair_turned", of: "office_chair", place: open, many: 3, build: turned_seat },
+        // ---- too long, too small
+        Curse { name: "cursed_chair_tall", of: "chair", place: open, many: 3, build: |i| grown(whole("chair", i), 1usize, [3.2, 9.6, 3.2][usize.wrap(i)], [12.0, 14.0, 6.0][usize.wrap(i)]) },
+        Curse { name: "cursed_chair_wide", of: "chair", place: open, many: 2, build: |i| if i == 0 { var t = whole("chair", 0); t.move_by((-5.0, 0.0, 0.0)); grown(t, 0usize, 3.0, 13.0) } else { pinched(whole("chair", 0), 0usize, 6.0) } },
+        Curse { name: "cursed_chair_small", of: "chair", place: open, many: 3, build: |i| { let k = [0.4, 0.5, 0.3][usize.wrap(i)]; sized(whole("chair", i), (k, k, k)) } },
+        Curse { name: "cursed_chair_big", of: "", place: open, many: 2, build: |i| { let k = [1.75, 2.0][usize.wrap(i)]; sized(whole("chair", i), (k, k, k)) } },
+        Curse { name: "cursed_office_chair_tall", of: "office_chair", place: open, many: 3, build: |i| grown(whole("office_chair", i), 1usize, [4.2, 4.2, 10.5][usize.wrap(i)], [13.0, 7.0, 11.0][usize.wrap(i)]) },
+        Curse { name: "cursed_armchair_wide", of: "armchair", place: open, many: 3, build: |i| if i == 0 { pinched(whole("armchair", i), 0usize, 6.5) } else if i == 1 { var t = whole("armchair", i); t.move_by((-6.0, 0.0, 0.0)); grown(t, 0usize, 2.0, 14.0) } else { sized(whole("armchair", i), (0.45, 0.45, 0.45)) } },
+        Curse { name: "cursed_desk_tall", of: "desk", place: open, many: 3, build: |i| if i == 1 { sized(whole("desk", i), (0.45, 0.45, 0.45)) } else { grown(whole("desk", i), 1usize, 2.6, [12.0, 0.0, 16.0][usize.wrap(i)]) } },
+        Curse { name: "cursed_cabinet_thin", of: "cabinet", place: open, many: 3, build: |i| sized(whole("cabinet", i), [(0.4, 1.9, 1.0), (1.0, 0.45, 1.0), (0.45, 1.0, 1.0)][usize.wrap(i)]) },
+        Curse { name: "cursed_side_table_tall", of: "side_table", place: open, many: 2, build: |i| if i == 0 { sized(whole("side_table", i), (0.5, 1.3, 0.5)) } else { sized(whole("side_table", i), (1.0, 0.5, 1.0)) } },
+        // ---- grown together
+        Curse { name: "cursed_chair_double", of: "chair", place: open, many: 3, build: |i| merged(whole("chair", i), whole("chair", i + 3), [38.0, 180.0, 74.0][usize.wrap(i)], [(1.0, 0.6, 1.5), (0.0, 0.3, 2.0), (3.0, 2.0, 0.0)][usize.wrap(i)]) },
+        Curse { name: "cursed_chair_trail", of: "chair", place: open, many: 3, build: |i| trail("chair", i, [4, 5, 4][usize.wrap(i)], [0.0, 12.0, 0.0][usize.wrap(i)], [(0.0, 0.0, 3.1), (0.0, 1.9, 2.0), (3.0, 0.0, 0.9)][usize.wrap(i)]) },
+        Curse { name: "cursed_chair_pile", of: "", place: open, many: 3, build: chair_pile },
+        Curse { name: "cursed_office_chair_double", of: "office_chair", place: open, many: 3, build: |i| merged(whole("office_chair", i), whole("office_chair", i + 1), [180.0, 65.0, 120.0][usize.wrap(i)], [(0.0, 0.4, 0.0), (2.0, 3.0, 1.0), (0.0, 8.0, 0.0)][usize.wrap(i)]) },
+        Curse { name: "cursed_armchair_double", of: "armchair", place: open, many: 3, build: |i| merged(whole("armchair", i), whole("armchair", i + 1), [180.0, 50.0, 90.0][usize.wrap(i)], [(0.0, 0.2, 5.0), (3.0, 1.5, 2.0), (4.5, 0.3, 0.0)][usize.wrap(i)]) },
+        Curse { name: "cursed_desk_chair", of: "desk", place: open, many: 3, build: |i| merged(whole("desk", i), whole("office_chair", i), [150.0, 20.0, 200.0][usize.wrap(i)], [(1.0, 2.0, 2.0), (-3.0, 5.0, 0.0), (3.0, 0.0, 5.0)][usize.wrap(i)]) },
+        Curse { name: "cursed_cabinet_chair", of: "cabinet", place: open, many: 3, build: |i| merged(whole("cabinet", i), whole("chair", i), [0.0, 70.0, 25.0][usize.wrap(i)], [(0.0, 0.0, 5.5), (5.0, 2.5, 2.0), (-3.0, 7.0, 3.0)][usize.wrap(i)]) },
+        Curse { name: "cursed_armchair_lamp", of: "armchair", place: open, many: 2, build: |i| merged(whole("armchair", i), whole("side_table", i), [0.0, 30.0][usize.wrap(i)], [(0.0, 1.0, 2.0), (4.0, 3.0, 0.0)][usize.wrap(i)]) },
+        Curse { name: "cursed_copier_plant", of: "copier", place: open, many: 3, build: |i| merged(whole("copier", i), whole("plant", i), 40.0 * f64(i), [(0.0, 8.0, 0.0), (4.0, 5.0, 1.0), (-3.0, 9.0, 1.0)][usize.wrap(i)]) },
+        Curse { name: "cursed_table_chairs", of: "table", place: open, many: 3, build: |i| merged(whole("table", i), whole("chair", i), [0.0, 130.0, 45.0][usize.wrap(i)], [(0.0, 5.0, 2.0), (4.0, 3.0, 0.0), (0.0, 7.5, 0.0)][usize.wrap(i)]) },
+        Curse { name: "cursed_cooler_chair", of: "cooler", place: open, many: 3, build: |i| merged(whole("cooler", i), whole("office_chair", i), [0.0, 80.0, 180.0][usize.wrap(i)], [(0.0, 0.0, 3.0), (3.0, 1.0, 0.0), (0.0, 4.0, 1.0)][usize.wrap(i)]) },
+    ]
+}
+
+/// All of them the way things.calx has its own.
+pub fn cursed_things() -> List<(str, List<Layer>)> {
+    var out: List<(str, List<Layer>)> = []
+    for c in curses() {
+        out.push((c.name, [(c.many, c.build)]))
+    }
+    return out
+}

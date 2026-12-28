@@ -16,8 +16,8 @@ The resource pack for the Backrooms, for Minecraft 26.4.1, and the tools that ma
 
 From this folder:
 
-- `calx run --release tools/build.calx` makes the level, its blocks, their models and the light. The rooms are in `tools/level.calx`, what's in them in `tools/furnish.calx` and the furniture itself in `tools/things.calx`. With `-- furniture` at the end it leaves the light as it is, which is quicker, and with `-- models` the whole texture.
-- `calx run --release tools/look.calx -- desk phone` draws furniture by itself, eight variations of each, into `shots/look.png`. `-- all` draws everything.
+- `calx run --release tools/build.calx` makes the level, its blocks, their models and the light. The rooms are in `tools/level.calx`, what's in them in `tools/furnish.calx`, the furniture itself in `tools/things.calx` and what's wrong with some of it in `tools/cursed.calx`. With `-- furniture` at the end it leaves the light as it is, which is quicker, and with `-- models` the whole texture.
+- `calx run --release tools/look.calx -- desk phone` draws furniture by itself, eight variations of each, into `shots/look.png`. `-- all` draws everything, and `-- cursed` all of the furniture that isn't right.
 - `calx run --release tools/view.calx` draws the rooms as they are in the pack, from the places in `tools/views.txt`. `-- near desk shelf:2` finds the first desk and the second shelf and draws those, into `shots/near.png`, and `-- at X Y Z YAW PITCH` draws a place, or several after each other. What else it can do is at the top of the file: film, put the lamps out, move a lift, say how long the graphics card takes, and draw it as it looks without the pack's shaders.
 - `calx run --release tools/compile.calx` builds every shader with the game's own compiler, for each set of features the game does. It takes two seconds and finds what the game would refuse.
 - `calx run --release tools/find.calx -- desk 20 30` lists the nearest desks to a place in the level.

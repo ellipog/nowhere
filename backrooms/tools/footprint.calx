@@ -1,0 +1,261 @@
+/// How the cursed furniture is laid as blocks: which one has the model, and what fills the room it takes up.
+///
+/// A player's game only knows the shapes of its own blocks. So a piece is drawn by a block one walks through, and in every block it's in there's
+/// one that's shown as a state of the game's own with about that shape: layers of 2 pixels, a slab, stairs, 4 or 12 pixels along a side, or a
+/// post. Those aren't drawn. One only bumps into them.
+module footprint
+
+import cursed.{Curse, Where, curses, fitted}
+import odd.{Odd}
+import parts.{Thing}
+import vanilla.{BLANK, SOLID}
+
+/// A place among the blocks around the one a piece stands in: how far east, up and south.
+pub type Cell = (i32, i32, i32)
+
+/// One of the cursed pieces, the way it's turned.
+pub struct Made {
+    pub name: String
+    pub of: str
+    pub place: Where
+    /// Which way it faces: north, east, south or west.
+    pub facing: usize
+    /// The block that draws it.
+    pub at: Cell
+    /// What one bumps into: where, and which of the fillers.
+    pub fills: List<(Cell, usize)>
+    /// How many pixels there are of it, and how many of those one walks through or that are solid with nothing there.
+    pub size: i32
+    pub off: i32
+    /// As the model of its block has it.
+    pub thing: Thing
+}
+
+impl Made {
+    /// Whether a wet floor shows it as it is: what stands on that, and not what's so far up that it's hardly seen in there.
+    pub fn in_floors(self) -> bool {
+        return self.place == Where.Open or self.place == Where.Wall
+    }
+}
+
+/// Pixels along each side of the three blocks by three that a piece can be in, which begin a block to the north and west.
+const N: i32 = 48
+/// How much less a pixel that's solid with nothing there counts than one that isn't solid with something there.
+const AIR: f64 = 0.35
+/// Fewer pixels than this in a block don't stop anyone.
+const LEAST: i32 = 150
+/// How far from the edge of what a model reaches a piece stays, as what is turned has to fit in there before it is turned too.
+const SLACK: f64 = 1.5
+/// How far each way is turned from the south, as turns go here, and which way is ahead.
+const TURNS: [f64; 4] = [180.0, 90.0, 0.0, -90.0]
+const AHEAD: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+
+fn index(x: i32, y: i32, z: i32) -> usize {
+    return usize.wrap((y * N + z) * N + x)
+}
+
+/// `0 0 0 16 8 16;...` as boxes.
+pub fn boxes_of(text: str) -> List<[f64; 6]> {
+    var out: List<[f64; 6]> = []
+    for one in String(text).split(";") {
+        var box = [0.0; 6]
+        for (i, n) in one.split_whitespace().enumerate() {
+            box[i] = f64.parse(n) ?? 0.0
+        }
+        if one != "" {
+            out.push(box)
+        }
+    }
+    return out
+}
+
+/// The same as a block's definition has them.
+fn written(text: str) -> String {
+    let all = boxes_of(text).map(|b| "[{b.map(|n| "{n}d").to_list().join(",")}]")
+    return "[{all.join(",")}]"
+}
+
+fn odd_of(state: str, hard: str) -> Odd {
+    let (name, rest) = String(state).split_once("[") ?? (String(state), String())
+    return Odd { block: name, props: rest.trim_suffix("]"), hard: hard }
+}
+
+/// The state the piece with this number is shown as.
+pub fn blank(n: usize) -> Odd {
+    assert(n < BLANK.len())
+    return odd_of(BLANK[n].0, BLANK[n].2)
+}
+
+/// And those of the fillers. After them comes one that's a whole block.
+pub fn fillers() -> List<Odd> {
+    return SOLID.to_list().map(|s| odd_of(s.0, s.3))
+}
+
+pub fn filler_name(k: usize) -> String {
+    return if k < SOLID.len() { "filler_{k}" } else { String("filler") }
+}
+
+/// Each of the pieces: which curse, its seed and which way it faces. Those that are instead of the same thing go around all four ways.
+fn variants() -> List<(String, Curse, i32, usize)> {
+    var out: List<(String, Curse, i32, usize)> = []
+    for c in curses() {
+        for seed in 0..c.many {
+            let before = out.filter(|o| o.1.of == c.of and o.1.place == c.place).len()
+            out.push(("{c.name}_{seed}", c, seed, before % 4))
+        }
+    }
+    return out
+}
+
+/// The blocks for them, by name.
+pub fn cursed_blocks() -> List<(String, String)> {
+    var out: List<(String, String)> = []
+    for (i, (name, _, _, _)) in variants().enumerate() {
+        out.push((name.copy(), "\{template:\"minecraft:structure_void\",hardness:{BLANK[i].2},replaceable:{if BLANK[i].3 { "1b" } else { "0b" }},outline:{written(BLANK[i].1)},shown:\"{blank(i).state()}\"\}"))
+    }
+    for (k, s) in SOLID.enumerate() {
+        out.push((filler_name(k), "\{template:\"minecraft:mushroom_stem\",hardness:{s.3},opacity:{s.4},replaceable:{if s.5 { "1b" } else { "0b" }},collision:{written(s.1)},outline:{written(s.2)},shown:\"minecraft:{s.0}\"\}"))
+    }
+    return out
+}
+
+/// Which pixels of a block each filler is in.
+fn shapes() -> List<List<bool>> {
+    var out: List<List<bool>> = []
+    for k in 0usize..SOLID.len() + 1 {
+        let boxes = if k < SOLID.len() { boxes_of(SOLID[k].1) } else { [[0.0, 0.0, 0.0, 16.0, 16.0, 16.0]] }
+        var those: List<bool> = []
+        for i in 0..4096 {
+            let (x, y, z) = (f64(i % 16) + 0.5, f64(i / 256) + 0.5, f64(i / 16 % 16) + 0.5)
+            those.push(boxes.any(|b| x > b[0] and y > b[1] and z > b[2] and x < b[3] and y < b[4] and z < b[5]))
+        }
+        out.push(those)
+    }
+    return out
+}
+
+/// Which pixels there's something of it in. What stands on the floor is solid down to that, as nobody can get under it.
+fn room(t: Thing, place: Where) -> List<bool> {
+    var there: List<bool> = []
+    for _ in 0..N * N * N {
+        there.push(false)
+    }
+    for p in t.spots() {
+        let (x, y, z) = (i32.saturate(p.0.floor()) + 16, i32.saturate(p.1.floor()), i32.saturate(p.2.floor()) + 16)
+        if x >= 0 and y >= 0 and z >= 0 and x < N and y < N and z < N {
+            there[index(x, y, z)] = true
+        }
+    }
+    for z in 0..N {
+        for x in 0..N {
+            var (low, high) = (N, -1)
+            for y in 0..N {
+                if there[index(x, y, z)] {
+                    low = low.min(y)
+                    high = y
+                }
+            }
+            if place == Where.Open or place == Where.Wall {
+                low = if high < 0 { N } else if low < 28 { 0 } else { low }
+            }
+            for y in low..high + 1 {
+                there[index(x, y, z)] = true
+            }
+        }
+    }
+    return there
+}
+
+fn made_of(name: String, c: Curse, seed: i32, facing: usize, all: List<List<bool>>) -> Made {
+    var t = (c.build)(seed)
+    // these are built for the block they hang in, and the room is counted from the floor
+    let up = match c.place { Where.High => 16.0, Where.Ceiling => 32.0, _ => 0.0 }
+    t.carried((0.0, up, 0.0))
+    t.pose(none, "y", TURNS[facing], (8.0, 0.0, 8.0), (0.0, 0.0, 0.0))
+    let there = if c.soft { room(t.only_those([]), c.place) } else { room(t, c.place) }
+    var many: List<i32> = []
+    for _ in 0..27 {
+        many.push(0)
+    }
+    let cell = |x: i32, y: i32, z: i32| usize.wrap((y * 3 + z) * 3 + x)
+    for y in 0..N {
+        for z in 0..N {
+            for x in 0..N {
+                many[cell(x / 16, y / 16, z / 16)] += if there[index(x, y, z)] { 1 } else { 0 }
+            }
+        }
+    }
+
+    // drawn from where there's the least of it to bump into, of the blocks whose model reaches all of it
+    let e = t.extent()
+    let slack = if t.askew() > 0.1 { SLACK } else { 0.0 }
+    let (fx, fz) = AHEAD[facing]
+    var best: (f64, Cell) = (1.0e9, (0, 1, 0))
+    for (x, y, z) in [(0, 1, 0), (0, 2, 0), (0, 0, 0), (fx, 1, fz), (fz, 1, -fx), (-fz, 1, fx), (fx, 2, fz), (fx, 0, fz)] {
+        var past = 0.0
+        for (low, high, at) in [(e.low.0, e.high.0, x), (e.low.1.max(slack), e.high.1.min(48.0 - slack), y), (e.low.2, e.high.2, z)] {
+            past += (f64(at * 16 - 16) + slack - low - 0.2).max(0.0) + (high - f64(at * 16 + 32) + slack - 0.2).max(0.0)
+        }
+        // what's in the wall isn't seen
+        let cost = f64(many[cell(x + 1, y, z + 1)]) + past * 3000.0 + f64(x.abs() + z.abs()) * 60.0 + (if y == 1 { 0.0 } else { 20.0 })
+        if cost < best.0 {
+            best = (cost, (x, y, z))
+        }
+    }
+    let at = best.1
+
+    var fills: List<(Cell, usize)> = []
+    var wrong = 0.0
+    for y in 0..3 {
+        for z in 0..3 {
+            for x in 0..3 {
+                if (x - 1, y, z - 1) == at or many[cell(x, y, z)] < LEAST {
+                    wrong += f64(many[cell(x, y, z)])
+                    continue
+                }
+                var closest: (f64, usize?) = (f64(many[cell(x, y, z)]), none)
+                for (k, shape) in all.enumerate() {
+                    var off = 0.0
+                    for i in 0..4096 {
+                        let is_ = there[index(x * 16 + i % 16, y * 16 + i / 256, z * 16 + i / 16 % 16)]
+                        let has = shape[usize.wrap(i)]
+                        off += if is_ and not has { 1.0 } else if has and not is_ { AIR } else { 0.0 }
+                    }
+                    if off < closest.0 {
+                        closest = (off, some(k))
+                    }
+                }
+                wrong += closest.0
+                if let k = closest.1 {
+                    fills.push(((x - 1, y, z - 1), k))
+                }
+            }
+        }
+    }
+    t.ends = true
+    t.carried((f64(at.0) * -16.0, f64(at.1) * -16.0, f64(at.2) * -16.0))
+    var whole = fitted(t)
+    whole.backed()
+    return Made { name: name.copy(), of: c.of, place: c.place, facing: facing, at: at, fills: fills, size: many.sum(), off: i32.saturate(wrong), thing: whole }
+}
+
+/// All of them.
+pub fn all_made() -> List<Made> {
+    let all = variants()
+    let those = shapes()
+    var out: List<Made?> = []
+    for _ in all {
+        out.push(none)
+    }
+    parallel for i in 0usize..all.len() {
+        let (name, c, seed, facing) = all[i]
+        out[i] = some(made_of(name, c, seed, facing, those))
+    }
+    var done: List<Made> = []
+    for m in out {
+        if let one = m {
+            done.push(one.copy())
+        }
+    }
+    return done
+}

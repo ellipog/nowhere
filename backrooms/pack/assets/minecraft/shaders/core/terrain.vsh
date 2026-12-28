@@ -16,6 +16,7 @@
 #include <backrooms:cables.glsl>
 #include <backrooms:sparks.glsl>
 #include <backrooms:moves.glsl>
+#include <backrooms:swell.glsl>
 #define CORNERS_ONLY
 #include <backrooms:sheet.glsl>
 #ifdef ALPHA_CUTOUT
@@ -97,6 +98,16 @@ void main() {
     // only what's drawn with the furniture has any of this
     vec2 off = fract(pixel);
     bool moves = inside && is_moving(off);
+    bool mirrored = is_mirrored(off);
+    if (mirrored) {
+        // a dry floor, or too far off to make it out. That's most of them, so nothing else is worked out for those
+        vec3 far = vec3(block - CameraBlockPos);
+        int kind = !inside || dot(far, far) > 900.0 ? 0 : int(area_at(block.xz, vec2(0.5)).x + 0.5);
+        if (kind < 2 || kind == 5) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+        }
+    }
     if (moves) {
         float time = GameTime * 1200.0;
         if (abs(off.x - SWAYS) < 0.02) {
@@ -129,6 +140,23 @@ void main() {
 #endif
     vec3 eye = place + vec3(ChunkPosition - CameraBlockPos) + CameraOffset;
     gl_Position = ProjMat * ModelViewMat * vec4(eye, 1.0);
+#ifdef ALPHA_CUTOUT
+    if (mirrored) {
+        // how high the camera is over the floor, and where in there one sees it
+        float up = float(CameraBlockPos.y - GROUND) - CameraOffset.y;
+        vec3 seen = vec3(eye.x, -eye.y - 2.0 * up, eye.z);
+        float t = min(up / max(-seen.y, 0.01), 1.0);
+        vec2 on = seen.xz * t;
+        vec2 lean = swell(vec2(CameraBlockPos.xz - (CameraBlockPos.xz + REPEAT * 200000) / REPEAT * REPEAT + REPEAT * 200000) - CameraOffset.xz + on, GameTime * 1200.0);
+        seen.xz -= 2.0 * lean * abs(seen.y) * (1.0 - t);
+        gl_Position = ProjMat * ModelViewMat * vec4(seen, 1.0);
+        // The rest goes on as if one looked at the piece itself from as far under the floor as the camera is over it
+        eye = vec3(seen.x, -seen.y, seen.z);
+        if (up < 0.0) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        }
+    }
+#endif
     if (inside ? !ours && as_ever(point.xyz) : ours) {
         // the other look of a state that has two
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -175,7 +203,7 @@ void main() {
     level_base = ((ChunkPosition.xz + REPEAT * 200000) / REPEAT - 200000) * REPEAT;
     level_place = place + vec3(ChunkPosition - ivec3(level_base.x, GROUND, level_base.y));
 #ifdef ALPHA_CUTOUT
-    level_lit = moves ? pow((off.y - 0.25) * 2.0, 2.0) : hidden_light(pixel);
+    level_lit = moves || mirrored ? pow((off.y - 0.25) * 2.0, 2.0) : hidden_light(pixel);
 #endif
     level_area = area_at(block.xz, place.xz + vec2(ChunkPosition.xz - block.xz));
     level_sets = sets_around(block.xz);
@@ -183,5 +211,9 @@ void main() {
 #ifndef OIT_ALPHA_ONLY
     // which lightmap.fsh left there
     level_dark = texelFetch(Sampler2, ivec2(0, 8), 0).rg;
+#ifdef ALPHA_CUTOUT
+    // and whether it's what a wet floor shows of a piece, as there's no room for more
+    level_dark.x += mirrored ? 2.0 : 0.0;
+#endif
 #endif
 }
