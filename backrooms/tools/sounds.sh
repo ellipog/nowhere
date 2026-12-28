@@ -66,6 +66,10 @@ ff -i "$work/t.wav" -af "afade=t=in:d=2:curve=qsin,afade=t=out:st=22:d=2:curve=q
 
 # ---- what stands in there, near
 (cd "$root" && calx run --release tools/synth.calx)
+(cd "$root" && calx run --release tools/scuttle.calx)
+for n in scuttle1 scuttle2 scuttle3 draw_breath clench slam1 slam2 slam3 lash; do
+    ff -i "$work/$n.wav" -af "highpass=f=36,aecho=0.8:0.65:28|59|101:0.26|0.15|0.09" $ogg "$room/$n.ogg"
+done
 near() { # recording, from, how long, filter, how loud its loudest is, how long it fades at its end, out
     ff -ss "$2" -t "$3" -i "$1" -af "aformat=channel_layouts=mono,$4" -ar 44100 "$work/near.wav"
     ff -i "$work/near.wav" -af "volume=$(sum "$5 - ($(peak "$work/near.wav"))")dB,afade=t=in:d=0.003,afade=t=out:st=$(sum "$3 - $6"):d=$6" -ac 1 $ogg "$room/$7.ogg"

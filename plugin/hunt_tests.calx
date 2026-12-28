@@ -1,0 +1,637 @@
+// The Stitcher's mind, in a made-up level.
+//
+//   calx test --release plugin/hunt_tests.calx
+import calcite.kit.{from_bytes, to_bytes}
+import crawl.{Crawler, Limb, Part, Room, Spot, Stance, Want}
+import hunt.{FLEES, FREEZES, Hunt, Prey, RUSHES, SCUTTLES, STRIKES, face_of, sees, spot}
+import std.math.{cos, sin}
+import stride.{Bone, Point}
+
+/// Two rooms with a door between them, a pillar in the first and a corridor out of the second.
+fn rooms() -> Room {
+    let plan = [
+        "########################",
+        "#..........#...........#",
+        "#..........#...........#",
+        "#..........#...........#",
+        "#....##................#",
+        "#....##....#...........#",
+        "#..........#...........#",
+        "#..........#######..####",
+        "#..........#    #..#    ",
+        "############    #..#####",
+        "                #......#",
+        "                ########",
+    ]
+    var cells: List<u8> = []
+    for y in 0..3 {
+        for line in plan {
+            for c in line.to_bytes() {
+                // the doorway is two high
+                cells.push(if c == 46 { 0u8 } else { 1u8 })
+            }
+        }
+        if y == 2 {
+            cells[usize.wrap((2 * 12 + 4) * 24 + 11)] = 1
+        }
+    }
+    return Room { w: 24, d: 12, cells: cells }
+}
+
+fn toward(a: Point, b: Point) -> Point {
+    let to = b - a
+    return to * (1.0 / to.length().max(0.001))
+}
+
+/// Runs one visit, with something that goes where it's told at the pace it's told. How long it took, the faces it was on and its moods.
+fn visit(seed: u32, staring: bool) -> (i32, List<i32>, List<i32>) {
+    let room = rooms()
+    var h = Hunt { seed: seed }
+    let eyes = Point { x: 3.5, y: 1.62, z: 6.5 }
+    let first = Prey { eyes: eyes, gaze: Point { x: 1.0 }, speed: 0.0 }
+    var at = h.lair(room, first) ?? panic("nowhere to come from")
+    assert(not sees(room, eyes, at.at + at.out * 0.4))
+    var ways: List<i32> = []
+    var moods: List<i32> = []
+    for step in 0..900 {
+        let turn = f64(step) * 0.05
+        let gaze = if staring { toward(eyes, at.at) } else { toward(Point {}, Point { x: 1.0 - (turn % 2.0), z: (turn % 1.4) - 0.7 }) }
+        let want = h.think(room, at, [at.at + at.out * 0.4], Prey { eyes: eyes, gaze: gaze, speed: 0.0 })
+        if not moods.contains(h.mood) {
+            moods.push(h.mood)
+        }
+        if h.is_gone() {
+            assert(not sees(room, eyes, at.at + at.out * 0.4), "it went while it could be seen")
+            return (step, ways, moods)
+        }
+        if want.stance == Stance.Walk {
+            let to = want.way[0].at - at.at
+            let far = to.length()
+            assert(far < 2.3, "its way begins {far} off")
+            at = Spot { at: at.at + to * (want.pace * 0.1 / far.max(0.001)).min(1.0), out: want.way[0].out }
+        } else {
+            assert(want.way.is_empty() or want.stance != Stance.Still)
+        }
+        let face = face_of(room, at) ?? panic("it's in the air")
+        if not ways.contains(face % 6) {
+            ways.push(face % 6)
+        }
+    }
+    panic("it never left")
+}
+
+@test
+fn it_comes_and_goes_out_of_sight() {
+    for seed in 1u32..60u32 {
+        for staring in [false, true] {
+            let (long, _, _) = visit(seed * 7919, staring)
+            assert(long > 20, "gone after {long}")
+        }
+    }
+}
+
+@test
+fn it_uses_the_floor_the_walls_and_the_ceiling() {
+    var floor = 0
+    var walls = 0
+    var ceiling = 0
+    for seed in 1u32..60u32 {
+        let (_, ways, _) = visit(seed * 104729, seed % 2 == 0)
+        floor += if ways.contains(0) { 1 } else { 0 }
+        ceiling += if ways.contains(1) { 1 } else { 0 }
+        walls += if ways.any(|w| w > 1) { 1 } else { 0 }
+    }
+    assert(floor > 15 and walls > 30 and ceiling > 15, "floor {floor}, walls {walls}, ceiling {ceiling} of 59")
+}
+
+@test
+fn no_two_visits_are_the_same() {
+    var lengths: List<i32> = []
+    var moods: List<i32> = []
+    for seed in 1u32..40u32 {
+        let (long, _, had) = visit(seed * 6151, true)
+        if not lengths.contains(long) {
+            lengths.push(long)
+        }
+        moods.extend(had)
+    }
+    assert(lengths.len() > 25, "only {lengths.len()} lengths")
+    for mood in [FREEZES, SCUTTLES, RUSHES, STRIKES, FLEES] {
+        assert(moods.contains(mood), "it's never in mood {mood}")
+    }
+}
+
+@test
+fn it_stands_still_while_someone_looks() {
+    let room = rooms()
+    let eyes = Point { x: 2.5, y: 1.62, z: 2.5 }
+    let at = spot(room, face_of(room, Spot { at: Point { x: 9.5, y: 0.0, z: 2.5 }, out: Point { y: 1.0 } }) ?? panic("no floor"))
+    var h = Hunt { seed: 5 }
+    for _ in 0..4 {
+        _ = h.think(room, at, [at.at], Prey { eyes: eyes, gaze: toward(eyes, at.at), speed: 0.0 })
+    }
+    assert(h.mood == FREEZES)
+    for _ in 0..20 {
+        _ = h.think(room, at, [at.at], Prey { eyes: eyes, gaze: Point { x: -1.0 }, speed: 0.0 })
+    }
+    assert(h.mood != FREEZES)
+}
+
+fn check_crawl(room: Room, c: Crawler, rest: List<Bone>, old: List<Bone>, step: i32) {
+    let bones = c.bones()
+    assert(c.ready and bones.len() == 60 and bones[59].model == "mouth")
+    assert((c.jaw - c.ribs[5]).length() <= 0.820001, "neck straightened at {step}")
+    for (i, b) in bones.enumerate() {
+        assert(b.model == rest[i].model and b.width > 0.0)
+        let axis = b.end - b.start
+        assert((axis.length() - (rest[i].end - rest[i].start).length()).abs() < 0.000001, "stretch at step {step}: {b}")
+        if step > 0 {
+            let limit = if c.coil > 0 and i >= 37 { 1.65 } else if not c.sharp() { 1.0 } else if c.airborne or c.stepped().len() > 5 { 5.2 } else { 1.6 }
+            assert((b.end - old[i].end).length() < limit, "jump at step {step}: {i} {old[i].end} to {b.end} sharp {c.sharp()}")
+        }
+        // Don't classify the actual contact point as inside the adjacent solid block.
+        for j in 1..10 {
+            let p = b.start + axis * (0.1 * f64(j))
+            assert(room.at(i32.saturate(p.x.floor()), i32.saturate(p.y.floor()), i32.saturate(p.z.floor())) == 0, "collision at step {step}: {i} {p}")
+        }
+    }
+    var lifted = 0
+    for (i, leg) in c.feet.enumerate() {
+        let shin = 2 + 5 * (i / 2) + 2 * (i % 2)
+        assert((bones[shin - 1].end - bones[shin].start).length() == 0.0)
+        assert((bones[shin].end - bones[25 + i].start).length() == 0.0)
+        if leg.phase < 1.0 {
+            lifted += 1
+            if c.airborne { continue }
+            if i >= 2 { assert(c.feet[i - 2].phase == 1.0) }
+            assert(c.feet[i ^ 1].phase == 1.0)
+        } else if leg.part >= 0 {
+            assert(c.airborne)
+            let piece = c.doll()[usize.wrap(leg.part)]
+            assert(piece.shown and (doll_at(piece, leg.local) - leg.toe.at).length() < 0.000001, "slipped on {leg.part} at {step} stage {c.meal.stage}")
+        } else {
+            let solid = leg.toe.at - leg.toe.out * 0.05
+            assert(room.at(i32.saturate(solid.x.floor()), i32.saturate(solid.y.floor()), i32.saturate(solid.z.floor())) == 1, "miss at {step} {i} {leg} {c.spot()}")
+            if step > 0 and not c.stepped().any(|p| (p - leg.toe.at).length() == 0.0) {
+                assert((old[shin].end - leg.toe.at).length() == 0.0, "foot {i} slipped at step {step}")
+            }
+        }
+    }
+    assert(c.airborne or lifted <= 5)
+}
+
+@test
+fn the_stitcher_follows_the_hunt_with_a_moving_player() {
+    let room = rooms()
+    for seed in 1u32..13u32 {
+        var hunt = Hunt { seed: seed * 7919 }
+        let first = Prey { eyes: Point { x: 3.5, y: 1.62, z: 6.5 }, gaze: Point { x: 1.0 }, speed: 0.0 }
+        let spawn = hunt.lair(room, first) ?? panic("no lair")
+        var c = Crawler.start(spawn, first.eyes - spawn.at, hunt.seed)
+        let rest = c.bones()
+        var old = rest.copy()
+        for step in 0..650 {
+            let t = f64(step) * 0.086
+            let eyes = Point { x: 3.5 + 1.2 * sin(t), y: 1.62, z: 5.5 + 2.4 * cos(t) }
+            let prey = Prey { eyes: eyes, gaze: Point { x: cos(t * 0.45), z: sin(t * 0.45) }, speed: 1.7 }
+            let want = hunt.think(room, c.spot(), old.map(|b| (b.start + b.end) * 0.5), prey)
+            if hunt.is_gone() { break }
+            c.step(room, want)
+            check_crawl(room, c, rest, old, step)
+            old = c.bones()
+        }
+    }
+}
+
+/// How many steps it takes to get at someone who stands still, once it has made up its mind to.
+fn rush(seed: u32) -> i32 {
+    let room = rooms()
+    var h = Hunt { seed: seed }
+    let prey = Prey { eyes: Point { x: 3.5, y: 1.62, z: 6.5 }, gaze: Point { x: 1.0 }, speed: 0.0 }
+    let from = h.lair(room, prey) ?? panic("nowhere to come from")
+    var c = Crawler.start(from, prey.eyes - from.at, seed)
+    for step in 0..400 {
+        if h.mood != RUSHES {
+            h.mood = RUSHES
+            h.way = []
+        }
+        h.left = 100
+        let want = h.think(room, c.spot(), c.bones().map(|b| (b.start + b.end) * 0.5), prey)
+        if h.mood != RUSHES {
+            return step
+        }
+        c.step(room, want)
+    }
+    return 400
+}
+
+@test
+fn it_gets_to_someone_who_stands_still() {
+    var slow: List<i32> = []
+    var sum = 0
+    for seed in 1u32..41u32 {
+        let long = rush(seed * 7919)
+        sum += long
+        if long > 110 {
+            slow.push(long)
+        }
+    }
+    assert(slow.is_empty(), "{slow.len()} of 40 are slow: {slow}, {sum / 40} on average")
+}
+
+@test
+fn the_stitcher_squeezes_through_the_door_and_reverses() {
+    let room = rooms()
+    let up = Point { y: 1.0 }
+    let origin = Spot { at: Point { x: 8.5, z: 4.5 }, out: up }
+    var c = Crawler.start(origin, up, 73)
+    let rest = c.bones()
+    var old = rest.copy()
+    for x in [14.5, 8.5] {
+        let goal = Spot { at: Point { x: x, z: 4.5 }, out: up }
+        for step in 0..160 {
+            c.step(room, Want { stance: Stance.Walk, way: [goal], pace: 3.4, look: goal.at + up * 1.62 })
+            check_crawl(room, c, rest, old, step)
+            old = c.bones()
+            if (c.spot().at - goal.at).length() < 0.75 { break }
+        }
+        assert((c.spot().at - goal.at).length() < 0.75, "stalled at {c.spot()}")
+    }
+}
+
+@test
+fn the_stitcher_can_cross_a_single_block_gap() {
+    var room = Room { w: 12, d: 11 }
+    for y in 0..3 {
+        for z in 0..11 {
+            for x in 0..12 {
+                room.cells.push(if x == 6 and (z != 5 or y == 2) { 1u8 } else { 0u8 })
+            }
+        }
+    }
+    let up = Point { y: 1.0 }
+    var c = Crawler.start(Spot { at: Point { x: 3.5, z: 5.5 }, out: up }, Point { x: 1.0 }, 782)
+    let rest = c.bones()
+    var old = rest.copy()
+    var way: List<Spot> = []
+    for x in 4..10 { way.push(Spot { at: Point { x: f64(x) + 0.5, z: 5.5 }, out: up }) }
+    for step in 0..100 {
+        while not way.is_empty() and (c.spot().at - way[0].at).length() < 0.75 { _ = way.remove(0) }
+        if way.is_empty() { break }
+        c.step(room, Want { stance: Stance.Walk, way: way.copy(), pace: 2.6, fear: 0.23, look: Point { x: 3.1, y: 1.6, z: 2.5 } })
+        check_crawl(room, c, rest, old, step)
+        old = c.bones()
+    }
+    assert(way.is_empty(), "stalled at {c.spot()}")
+}
+
+@test
+fn the_stitcher_resumes_mid_step_after_saving() {
+    let room = rooms()
+    let up = Point { y: 1.0 }
+    let start = Spot { at: Point { x: 2.5, z: 2.5 }, out: up }
+    var c = Crawler.start(start, up, 0)
+    assert(c.forward.dot(up) == 0.0 and c.bones().len() == 60)
+    let ahead = Spot { at: Point { x: 9.5, z: 2.5 }, out: up }
+    let want = Want { stance: Stance.Walk, way: [ahead], look: ahead.at + up, pace: 2.1 }
+    for _ in 0..20 {
+        c.step(room, want)
+        if c.feet.any(|f| f.phase < 1.0) { break }
+    }
+    assert(c.feet.any(|f| f.phase < 1.0))
+    let ok(saved) = from_bytes(to_bytes(c.to_nbt())) else panic("invalid save")
+    let ok(state) = Crawler.from_nbt(saved) else panic("could not restore crawler")
+    var restored = state
+    for _ in 0..16 {
+        c.step(room, want)
+        restored.step(room, want)
+        assert(to_bytes(c.to_nbt()) == to_bytes(restored.to_nbt()))
+    }
+}
+
+@test
+fn the_stitcher_reverses_and_changes_its_mind_around_furniture() {
+    var room = rooms()
+    for y in 0..3 { room.cells[usize.wrap((y * room.d + 3) * room.w + 8)] = 2 }
+    let up = Point { y: 1.0 }
+    let start = Spot { at: Point { x: 3.5, z: 2.5 }, out: up }
+    var rng = Hunt { seed: 481516 }
+    var c = Crawler.start(start, up, 71)
+    let rest = c.bones()
+    var old = rest.copy()
+    let goals = [
+        Spot { at: Point { x: 8.5, z: 3.5 }, out: up },
+        Spot { at: Point { x: 9.5, z: 4.5 }, out: up },
+        Spot { at: Point { x: 4.5, y: 1.5, z: 1.0 }, out: Point { z: 1.0 } },
+        Spot { at: Point { x: 4.5, y: 3.0, z: 2.5 }, out: Point { y: -1.0 } },
+        start,
+    ]
+    var want = Want {}
+    var travelled = 0.0
+    for step in 0..2400 {
+        if step == 0 or rng.roll() < 0.082 {
+            let index = usize.wrap(i32.saturate(rng.roll() * 5.0))
+            let stance = [Stance.Walk, Stance.Walk, Stance.Walk, Stance.Still, Stance.Rear, Stance.Strike][usize.wrap(i32.saturate(rng.roll() * 6.0))]
+            want = Want { way: [goals[index]], stance: stance, pace: 0.7 + 3.9 * rng.roll(), fear: rng.roll(),
+                look: Point { x: 2.0 + rng.roll() * 8.0, y: 1.6, z: 2.0 + rng.roll() * 5.0 } }
+        }
+        let before = c.centre
+        c.step(room, want)
+        check_crawl(room, c, rest, old, step)
+        travelled += (c.centre - before).length()
+        old = c.bones()
+    }
+    assert(travelled > 40.0, "only crawled {travelled} blocks")
+}
+
+@test
+fn the_stitcher_plants_on_the_lamp_glass_and_grille() {
+    let down = Point { y: -1.0 }
+    for bump in [1u8, 2u8] {
+        var room = rooms()
+        for _ in room.cells { room.bumps.push(bump) }
+        let start = Spot { at: Point { x: 2.5, y: 3.0, z: 2.5 }, out: down }
+        let goal = Spot { at: Point { x: 9.5, y: 3.0, z: 2.5 }, out: down }
+        var c = Crawler.start(start, goal.at - start.at, 11)
+        var touched = false
+        for _ in 0..70 {
+            c.step(room, Want { way: [goal], stance: Stance.Walk, pace: 1.5, look: Point { x: 8.0, y: 1.6, z: 3.0 } })
+            for foot in c.feet {
+                if foot.phase < 1.0 or foot.toe.out.y != -1.0 { continue }
+                let p = foot.toe.at
+                let west = p.x - p.x.floor() < 0.5
+                let north = p.z - p.z.floor() < 0.5
+                let lift = if bump == 1 and west { 0.42 } else if bump == 2 and west and north { -0.18 } else { 0.0 }
+                assert((p.y - (3.0 + lift / 16.0)).abs() < 0.000001)
+                if lift != 0.0 { touched = true }
+            }
+        }
+        assert(touched)
+    }
+}
+
+@test
+fn the_stitcher_rounds_the_pillar_and_climbs_to_the_ceiling() {
+    let room = rooms()
+    let west = Point { x: -1.0 }
+    let north = Point { z: -1.0 }
+    let down = Point { y: -1.0 }
+    var c = Crawler.start(Spot { at: Point { x: 5.0, y: 1.5, z: 5.5 }, out: west }, north, 782)
+    let rest = c.bones()
+    var old = rest.copy()
+    var way: List<Spot> = [
+        Spot { at: Point { x: 5.0, y: 1.5, z: 4.5 }, out: west },
+        Spot { at: Point { x: 5.5, y: 1.5, z: 4.0 }, out: north },
+        Spot { at: Point { x: 6.5, y: 1.5, z: 4.0 }, out: north },
+        Spot { at: Point { x: 6.5, y: 2.5, z: 4.0 }, out: north },
+        Spot { at: Point { x: 6.5, y: 3.0, z: 3.5 }, out: down },
+        Spot { at: Point { x: 6.5, y: 3.0, z: 2.5 }, out: down },
+    ]
+    var straddled = false
+    for step in 0..180 {
+        while not way.is_empty() and (c.spot().at - way[0].at).length() < 0.75 { _ = way.remove(0) }
+        if way.is_empty() { break }
+        c.step(room, Want { way: way.copy(), pace: 2.6, fear: 0.23, stance: Stance.Walk, look: Point { x: 3.1, y: 1.6, z: 2.5 } })
+        check_crawl(room, c, rest, old, step)
+        old = c.bones()
+        if c.feet.any(|f| f.phase == 1.0 and f.toe.out.x == -1.0) and c.feet.any(|f| f.phase == 1.0 and f.toe.out.z == -1.0) {
+            straddled = true
+        }
+    }
+    assert(straddled and way.is_empty(), "corner at {c.spot()}, straddled {straddled}")
+}
+
+@test
+fn the_stitcher_keeps_wall_contacts_clear_of_trim() {
+    let out = Point { z: 1.0 }
+    for bump in [3u8, 4u8] {
+        var room = rooms()
+        for _ in room.cells { room.bumps.push(0) }
+        for x in 1usize..11usize { room.bumps[x] = bump }
+        var touched = false
+        for height in [0.9, 1.12, 1.3] {
+            let start = Spot { at: Point { x: 2.5, y: height, z: 1.0 }, out: out }
+            let goal = Spot { at: Point { x: 9.5, y: height, z: 1.0 }, out: out }
+            var c = Crawler.start(start, Point { x: 1.0 }, 18)
+            for _ in 0..60 {
+                c.step(room, Want { way: [goal], stance: Stance.Walk, pace: 1.7, look: Point { x: 8.0, y: 1.6, z: 3.0 } })
+                for foot in c.feet {
+                    let p = foot.toe.at
+                    if foot.phase < 1.0 or foot.toe.out.z != 1.0 or p.z > 1.1 { continue }
+                    let trim = bump == 3 and p.y < 1.45 / 16.0
+                    let socket = bump == 4 and p.y >= 4.6 / 16.0 and p.y <= 6.8 / 16.0 and (p.x - p.x.floor() - 0.5).abs() <= 0.75 / 16.0
+                    let depth = if trim { 0.36 } else if socket { 0.14 } else { 0.0 }
+                    assert((p.z - 1.0 - depth / 16.0).abs() < 0.000001, "bad wall contact {p}")
+                    if depth > 0.0 { touched = true }
+                }
+            }
+        }
+        assert(touched, "missed bump {bump}")
+    }
+}
+
+fn doll_at(limb: Limb, local: Point) -> Point {
+    let q = limb.turn
+    let a = Point { x: q[0], y: q[1], z: q[2] }
+    return limb.at + local + a.cross(local * q[3] + a.cross(local)) * 2.0
+}
+
+/// Test the transforms sent to the client, independently of the solver's internal pivots.
+fn check_doll(room: Room, parts: List<Limb>, before: List<Limb>, sharp: bool) {
+    let up = Point { y: 1.0 }
+    let right = Point { x: 1.0 }
+    let unit = 0.9375 / 16.0
+    let order = [Part.Head, Part.Trunk, Part.RightArm, Part.LeftArm, Part.RightLeg, Part.LeftLeg,
+        Part.RightForearm, Part.LeftForearm, Part.RightShin, Part.LeftShin]
+    assert(parts.len() == order.len())
+    for (i, b) in parts.enumerate() {
+        assert(b.part == order[i] and b.cut >= before[i].cut and b.cut <= 12)
+        assert(b.shown == (b.cut < 12))
+        if not b.shown { continue }
+        assert((b.at - before[i].at).length() < (if sharp { 3.1 } else { 0.81 }))
+        let w = if i < 2 { unit * 4.0 } else { unit * 2.0 }
+        let h = if i == 0 { w } else if i == 1 { unit * 6.0 } else { unit * 3.0 }
+        let d = if i == 0 { w } else { unit * 2.0 }
+        for x in [-w, w] {
+            for y in [-h, h] {
+                for z in [-d, d] {
+                    let p = doll_at(b, Point { x: x, y: y, z: z } * 0.999999)
+                    assert(room.at(i32.saturate(p.x.floor()), i32.saturate(p.y.floor()), i32.saturate(p.z.floor())) == 0, "doll {i} through wall at {p}")
+                }
+            }
+        }
+        let side = if i % 2 == 0 { -1.0 } else { 1.0 }
+        if i == 0 {
+            assert((doll_at(b, up * -h) - doll_at(parts[1], up * (6.0 * unit))).length() < 0.000001)
+        } else if i >= 6 {
+            assert((doll_at(b, up * h) - doll_at(parts[i - 4], up * -h)).length() < 0.000001)
+        } else if i >= 2 {
+            let shoulder = i < 4
+            let local = up * h - right * (if shoulder { side * w } else { 0.0 })
+            let socket = Point { x: side * (if shoulder { 4.0 } else { 2.0 }), y: if shoulder { 6.0 } else { -6.0 } }
+            assert((doll_at(b, local) - doll_at(parts[1], socket * unit)).length() < 0.000001)
+        }
+    }
+}
+
+@test
+fn the_stitcher_grips_and_swallows_from_every_surface() {
+    let up = Point { y: 1.0 }
+    let east = Point { x: 1.0 }
+    let south = Point { z: 1.0 }
+    var room = Room { w: 9, d: 9 }
+    for _ in 0..243 { room.cells.push(0) }
+    for n in [up, east, south, east * -1.0, south * -1.0, up * -1.0] {
+        let start = Point { x: 4.5, y: 1.5, z: 4.5 } - n * (if n.y == 0.0 { 4.5 } else { 1.5 })
+        let along = if n.z == 0.0 { south } else { east }
+        for seed in 1..9 {
+            let p = start + along * (1.3 + f64(seed) * 0.11) + n * 1.2
+            let feet = Point { x: p.x, z: p.z }
+            var c = Crawler.start(Spot { at: start, out: n }, along, u32.wrap(seed * 6719))
+            let lengths = c.bones()
+            var last = lengths.copy()
+            var coil = 0
+            for step in 0..5 {
+                let jaw = c.jaw
+                c.step(room, Want { stance: Stance.Strike, look: feet + up * 1.62 })
+                check_crawl(room, c, lengths, last, step)
+                if c.sharp() {
+                    assert(c.airborne and c.feet.all(|leg| leg.phase < 1.0))
+                    assert((jaw - c.jaw).length() >= 1.2)
+                    break
+                }
+                assert(c.gape < 0.03)
+                if coil > 0 { assert(c.bones() == last) }
+                coil += 1
+                last = c.bones()
+            }
+            assert(coil >= 2 and coil <= 4 and c.airborne)
+            assert(c.doll().is_empty() and c.view() == none)
+            c.catch(feet, f64(seed) * 45.0)
+            var old = c.bones()
+            var before = c.doll()
+            var (eyes, target) = c.view()!
+            assert((eyes - feet - up * 1.62).length() < 0.000001)
+            assert((doll_at(before[0], south) - before[0].at - (target - eyes)).length() < 0.000001)
+            var bites = 0
+            var first = 0
+            var stare = 0
+            var fastest = 0.0
+            var hits = 0
+            var planted = 0
+            var deaths = 0
+            var held = 0
+            var bent = false
+            var partial = false
+            var dark = 0.0
+            for tick in 1..81 {
+                let jaw = c.jaw
+                c.step(room, Want { stance: Stance.Still, look: start + n })
+                check_crawl(room, c, lengths, old, tick)
+                if tick <= 2 { fastest = fastest.max((c.jaw - jaw).length()) }
+                if c.slammed() {
+                    assert(c.sharp() and c.meal.chest.y < 0.32)
+                    hits += 1
+                }
+                if c.meal.stage == 3 {
+                    if stare > 0 { assert((c.jaw - jaw).length() == 0.0) }
+                    stare += 1
+                }
+                if c.feet.any(|leg| leg.part >= 0) { planted += 1 }
+                old = c.bones()
+                let parts = c.doll()
+                if parts.is_empty() {
+                    assert(tick >= 50 and tick <= 70 and c.view() == none and c.darkness() == 0.0)
+                    break
+                }
+                check_doll(room, parts, before, c.sharp())
+                let (eye, to) = c.view()!
+                assert(((to - eye).length() - 1.0).abs() < 0.000001)
+                if c.meal.stage == 3 and stare > 1 {
+                    assert((eye - eyes).length() < 0.001 and (target - eyes).dot(to - eye) > 0.99)
+                }
+                assert(c.darkness() >= dark and c.darkness() <= 1.0)
+                dark = c.darkness()
+                eyes = eye
+                target = to
+                if c.crunched() {
+                    if bites == 0 { first = tick }
+                    assert(c.sharp() and c.gape < 0.03 and dark == 1.0)
+                    bites += 1
+                }
+                if c.swallowed() {
+                    deaths += 1
+                    assert(dark == 1.0 and not parts[0].shown and tick - first <= 10)
+                }
+                if parts.any(|part| part.shown and part.cut > 0) { partial = true }
+                if (doll_at(parts[2], up) - parts[2].at).dot(doll_at(parts[6], up) - parts[6].at) < 0.8 { bent = true }
+                if parts.any(|part| part.shown) {
+                    held += 1
+                    assert(c.meal.locked)
+                    for palm in [old[45].end, old[52].end] {
+                        var touching = false
+                        for (i, part) in parts.enumerate() {
+                            if not part.shown { continue }
+                            let delta = palm - part.at
+                            let w = if i < 2 { 0.234376 } else { 0.117188 }
+                            let h = if i == 1 { 0.351563 } else { 0.175782 }
+                            if delta.dot(doll_at(part, east) - part.at).abs() <= w and delta.dot(doll_at(part, up) - part.at).abs() <= h and
+                                (delta.dot(doll_at(part, south) - part.at) - 0.1171875).abs() < 0.000001 { touching = true }
+                        }
+                        assert(touching, "grip missed at {tick}")
+                    }
+                }
+                before = parts
+            }
+            assert(c.doll().is_empty() and held > 16 and bent and partial)
+            assert(bites >= 4 and bites <= 5 and deaths == 1 and not c.crunched() and not c.swallowed())
+            assert(planted > 15 and stare >= 5 and stare <= 8 and hits <= 2 and fastest >= 0.8, "grabs {planted} stare {stare} hits {hits} yank {fastest}")
+        }
+    }
+}
+
+@test
+fn the_stitcher_resumes_a_bite_in_a_low_doorway() {
+    var room = Room { w: 5, d: 10 }
+    for y in 0..3 {
+        for _ in 0..10 {
+            for x in 0..5 { room.cells.push(if y == 2 or x != 2 { 1u8 } else { 0u8 }) }
+        }
+    }
+    let at = Spot { at: Point { x: 2.5, z: 3.5 }, out: Point { y: 1.0 } }
+    let feet = Point { x: 2.5, z: 5.4 }
+    var c = Crawler.start(at, feet - at.at, 4219)
+    let want = Want { stance: Stance.Strike, look: feet + Point { y: 1.62 } }
+    for _ in 0..5 { c.step(room, want) }
+    c.catch(feet, 180.0)
+    var old = c.doll()
+    for _ in 0..42 {
+        c.step(room, want)
+        let parts = c.doll()
+        check_doll(room, parts, old, c.sharp())
+        old = parts
+        if c.crunched() { break }
+    }
+    assert(c.crunched() and c.meal.tight)
+    let ok(saved) = from_bytes(to_bytes(c.to_nbt())) else panic("invalid save")
+    let ok(state) = Crawler.from_nbt(saved) else panic("could not restore catch")
+    var restored = state
+    assert(c == restored)
+    for _ in 0..55 {
+        c.step(room, want)
+        restored.step(room, Want {})
+        assert(c == restored and c.bones() == restored.bones() and c.doll() == restored.doll())
+        if c.doll().is_empty() { break }
+        let parts = c.doll()
+        check_doll(room, parts, old, c.sharp())
+        old = parts
+    }
+    assert(c.doll().is_empty())
+    c.step(room, want)
+    restored.step(room, Want {})
+    assert(c.coil > 0 and restored.coil == 0)
+}
+
+fn main() {
+    println("calx test --release plugin/hunt_tests.calx")
+}

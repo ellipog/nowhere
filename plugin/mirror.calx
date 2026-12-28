@@ -283,7 +283,16 @@ fn add(ctx: RegionCtx, to: Player, p: Player, which: usize, at: (f64, f64, f64),
     varint(mut data, NUMBER + which)
     put_pose(mut data, low)
     // its right hand is on the left, and all of the skin's outer parts show
-    data.extend([15u8, 42, 0, 16, 0, 127, 17, 41, 1])
+    data.extend([15u8, 42, 0, 16, 0, 127, 17, 41])
+    try put_profile(ctx, mut data, p)
+    // and nothing written over it
+    data.extend([19u8, 6, 0, 255])
+    try send(ctx, to, DATA, data)
+}
+
+/// Who a player is and what they look like, as a game takes it.
+pub fn put_profile(ctx: RegionCtx, data: mut List<u8>, p: Player) ! AbiError {
+    data.push(1)
     let who = try ctx.player_uuid(p)
     for n in [who.most, who.least] {
         for shift in [56u32, 48, 40, 32, 24, 16, 8, 0] {
@@ -302,9 +311,8 @@ fn add(ctx: RegionCtx, to: Player, p: Player, which: usize, at: (f64, f64, f64),
             put_text(mut data, signature)
         }
     }
-    // nothing of its own in place of the skin, the cape and the wings, nor how wide its arms are, and nothing written over it
-    data.extend([0u8, 0, 0, 0, 19, 6, 0, 255])
-    try send(ctx, to, DATA, data)
+    // nothing of its own in place of the skin, the cape and the wings, nor how wide its arms are
+    data.extend([0u8, 0, 0, 0])
 }
 
 /// How many can be in a car's mirror while their lift is another one.

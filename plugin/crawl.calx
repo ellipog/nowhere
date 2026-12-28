@@ -1,0 +1,1661 @@
+/// Two server ticks per step. Positions are in room coordinates, pace in blocks per second.
+module crawl
+
+import calcite.attrs.{nbt}
+import std.math.{PI, atan2, cos, sin}
+import stride.{Bone, Point}
+
+const UP: Point = Point { y: 1.0 }
+const X: Point = Point { x: 1.0 }
+const Z: Point = Point { z: 1.0 }
+const AXES: [Point; 6] = [UP, Point { y: -1.0 }, X, Point { x: -1.0 }, Z, Point { z: -1.0 }]
+const LEGS: [(f64, f64, f64); 10] = [
+    (0.82, 0.82, -1.23), (0.83, 0.86, -1.32),
+    (0.70, 0.98, -0.39), (0.84, 0.82, -0.73),
+    (0.84, 0.83, 0.26), (0.72, 0.96, -0.16),
+    (0.78, 0.87, -0.64), (0.92, 0.78, 1.31),
+    (0.74, 0.95, 0.22), (0.93, 0.86, 1.67),
+]
+
+fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    return v.max(lo).min(hi)
+}
+
+fn limited(v: Point, max_len: f64) -> Point {
+    return v * (max_len / v.length().max(max_len))
+}
+
+fn direction(v: Point, fallback: Point) -> Point {
+    return if v.dot(v) < 0.000001 { fallback } else { v.unit() }
+}
+
+fn tangent(v: Point, n: Point) -> Point {
+    return v - n * v.dot(n)
+}
+
+fn perpendicular(n: Point) -> Point {
+    return tangent(if n.x.abs() < 0.8 { X } else { Z }, n).unit()
+}
+
+fn block(v: f64) -> i32 {
+    return i32.saturate(v.floor())
+}
+
+fn random(seed: mut u32) -> f64 {
+    seed = u32.wrap(u64(seed) * 1664525 + 1013904223)
+    return f64(seed >> 8) / 16777216.0
+}
+
+/// Three layers counted from the floor, X fastest, then Z, then Y.
+/// Air (0), solid (1) or furniture (2). Furniture blocks movement but offers no holds.
+pub struct Room {
+    pub w: i32 = 0
+    pub d: i32 = 0
+    pub cells: List<u8> = []
+    /// Indexed like cells. Lamp (1) or grille (2) in the top air cell;
+    /// skirting (3) or socket (4) in the solid wall cell.
+    pub bumps: List<u8> = []
+}
+
+impl Room {
+    pub fn at(self, x: i32, y: i32, z: i32) -> u8 {
+        if x < 0 or x >= self.w or y < 0 or y >= 3 or z < 0 or z >= self.d {
+            return 1
+        }
+        return self.cells[usize.wrap((y * self.d + z) * self.w + x)]
+    }
+
+    fn cell(self, p: Point) -> u8 {
+        return self.at(block(p.x), block(p.y), block(p.z))
+    }
+
+    fn bump(self, p: Point) -> u8 {
+        let (x, y, z) = (block(p.x), block(p.y), block(p.z))
+        if self.bumps.is_empty() or x < 0 or x >= self.w or z < 0 or z >= self.d or y < 0 or y >= 3 {
+            return 0
+        }
+        return self.bumps[usize.wrap((y * self.d + z) * self.w + x)]
+    }
+
+    /// Sweep a conservative box around a joint. A chair blocks the sweep but never supplies a hold.
+    fn free(self, p: Point, r: f64) -> bool {
+        // start() has only the spawning plane. The first step fits it to the room.
+        if self.w == 0 { return true }
+        for y in block(p.y - r)..block(p.y + r) + 1 {
+            for z in block(p.z - r)..block(p.z + r) + 1 {
+                for x in block(p.x - r)..block(p.x + r) + 1 {
+                    if self.at(x, y, z) != 0 { return false }
+                }
+            }
+        }
+        return true
+    }
+
+    /// Start inside a free cell and slide along the faces touched by the swept box.
+    fn fit(self, from: Point, goal: Point, r: f64) -> Point {
+        var p = from
+        if not self.free(p, r) {
+            let cell = Point { x: p.x.floor() + 0.5, y: p.y.floor() + 0.5, z: p.z.floor() + 0.5 }
+            for axis in [X, UP, Z] {
+                let offset = (cell - p).dot(axis)
+                if self.cell(cell - axis * (if offset < 0.0 { -1.0 } else { 1.0 })) != 0 {
+                    p += axis * (offset - clamp(offset, r - 0.499, 0.499 - r))
+                }
+            }
+            if not self.free(p, r) { p = cell }
+        }
+        for axis in [X, UP, Z] {
+            let dist = (goal - p).dot(axis)
+            let q = p + axis * dist
+            if self.free(q, r) {
+                p = q
+            } else {
+                let coord = p.dot(axis)
+                let edge = if dist > 0.0 { coord.floor() + 1.0 - r - 0.001 } else { coord.floor() + r + 0.001 }
+                let slide = p + axis * (edge - coord)
+                if self.free(slide, r) { p = slide }
+            }
+        }
+        return p
+    }
+
+    /// Sliding along X before Z can trap a wrist at the far side of an
+    /// outside corner. Pull it clear of the edge before trying to pass it.
+    fn around(self, from: Point, goal: Point, r: f64) -> Point {
+        var best = self.fit(from, goal, r)
+        if (goal - best).length() < 0.09 or (best - from).length() > 0.22 { return best }
+        var cost = (goal - best).length()
+        for axis in AXES {
+            let clear = from + axis * 0.17
+            if not self.free(clear, r) { continue }
+            let via = self.fit(clear, goal, r)
+            let distance = (goal - via).length()
+            if distance < cost and self.free((from + via) * 0.5, r - 0.09) {
+                best = via
+                cost = distance
+            }
+        }
+        return best
+    }
+
+    fn segment(self, a: Point, b: Point, r: f64) -> bool {
+        let v = b - a
+        return self.free(a + v * 0.25, r) and self.free(a + v * 0.5, r) and self.free(a + v * 0.75, r) and
+            self.free(a + v * 0.125, r) and self.free(a + v * 0.375, r) and self.free(a + v * 0.625, r) and self.free(a + v * 0.875, r)
+    }
+
+    /// Find the supporting plane below a probe, staying clear of the edges of a tile.
+    fn hold(self, probe: Point, out: Point) -> Spot? {
+        let cell = Point { x: probe.x.floor(), y: probe.y.floor(), z: probe.z.floor() }
+        let mid = cell + Point { x: 0.5, y: 0.5, z: 0.5 }
+        if self.cell(mid) != 0 or self.cell(mid - out) != 1 { return none }
+        let rel = probe - mid
+        let inset = Point { x: clamp(rel.x, -0.37, 0.37), y: clamp(rel.y, -0.37, 0.37), z: clamp(rel.z, -0.37, 0.37) }
+        var p = mid + tangent(inset, out) - out * 0.5
+        if out.y < 0.0 {
+            let bump = self.bump(mid)
+            if bump == 1 or bump == 2 {
+                let a = p.x - cell.x
+                let b = p.z - cell.z
+                p.x = cell.x + (if a < 0.5 { clamp(a, 0.18, 0.32) } else { a.max(0.63) })
+                if bump == 2 { p.z = cell.z + (if b < 0.5 { b.min(0.37) } else { b.max(0.63) }) }
+                if a < 0.5 {
+                    if bump == 1 { p.y += 0.42 / 16.0 }
+                    if bump == 2 and b < 0.5 { p.y -= 0.18 / 16.0 }
+                }
+            }
+        } else if out.y == 0.0 {
+            let bump = self.bump(mid - out)
+            if bump == 3 and probe.y < 0.095 {
+                p.y = 0.05
+                p += out * (0.36 / 16.0)
+            } else if bump == 4 and (p.y - 0.36).abs() < 0.17 and tangent(p - mid, out).length() < 0.31 {
+                p = mid - out * (0.5 - 0.14 / 16.0)
+                p.y = 0.36
+            } else if bump == 4 and p.y < 0.54 {
+                p.y = 0.55
+            }
+        }
+        return some(Spot { at: p, out: out })
+    }
+
+    /// Search from the intended landing back toward the hip. The last probe
+    /// finds side walls and lintels when there's no room to spread the legs.
+    fn purchase(self, hip: Point, target: Point, n: Point, reach: f64) -> Spot? {
+        var best: Spot? = none
+        var score = 100.0
+        for probe in [target + n * 0.22, (target + hip) * 0.5, hip, hip - n * 0.65,
+            hip - UP * 0.65, hip + UP * 0.65, hip - X * 0.65, hip + X * 0.65, hip - Z * 0.65, hip + Z * 0.65] {
+            if self.cell(probe) != 0 { continue }
+            for out in AXES {
+                let spot = self.hold(probe, out) else continue
+                let v = spot.at - hip
+                let dist = v.length()
+                let cost = (spot.at - target).length() + 0.18 * (1.0 - n.dot(out)) + (0.72 - dist).max(0.0)
+                if cost >= score or dist > reach or dist < 0.38 or v.dot(out) > -0.13 { continue }
+                if not self.segment(hip, spot.at + out * 0.14, 0.11) { continue }
+                score = cost
+                best = some(spot)
+            }
+            if score < 0.18 { break }
+        }
+        return best
+    }
+
+    /// A rigid vertebra can turn away from a wall but can't shorten.
+    fn link(self, root: Point, aim: Point, length: f64, r: f64) -> Point {
+        let v = direction(aim, Z)
+        let p = root + v * length
+        if self.free(p, r) { return p }
+        let slide = self.fit(root, p, r) - root
+        let q = root + slide.unit() * length
+        if slide.length() > 0.03 and self.free(q, r) { return q }
+        var best = root
+        var score = -2.0
+        for axis in AXES {
+            let d = axis.dot(v)
+            if d > score and self.free(root + axis * length, r) {
+                score = d
+                best = root + axis * length
+            }
+        }
+        return best
+    }
+
+    fn follow(self, root: Point, aim: Point, old: Point, length: f64, r: f64) -> Point {
+        let p = self.link(root, aim, length, r)
+        let travel = (p - old).length()
+        if travel < 0.48 { return p }
+        let prior = self.link(root, old - root, length, r)
+        let blended = self.link(root, (prior - root) * 0.64 + (p - root) * 0.36, length, r)
+        return if (blended - old).length() < travel { blended } else { p }
+    }
+
+    /// Intersect two spheres and search the resulting circle, nearest bend first.
+    /// Continuing from the last knee matters when crossing a corner or reversing.
+    fn joint(self, a: Point, b: Point, upper: f64, lower: f64, pole: Point, old: Point, pad: Point) -> Point? {
+        let chord = b - a
+        let span = chord.length()
+        if span < (upper - lower).abs() + 0.003 or span > upper + lower - 0.002 { return none }
+        let axis = chord.unit()
+        let d = (upper * upper - lower * lower + span * span) / (2.0 * span)
+        let pivot = a + axis * d
+        let radius = (upper * upper - d * d).max(0.0).sqrt()
+        let preferred = direction(tangent(pole, axis), perpendicular(axis))
+        let prior = if old.length() > 0.0 { tangent(old - pivot, axis) } else { Point {} }
+        let u = direction(prior + preferred * radius.min(0.21), preferred) * radius
+        let v = axis.cross(u)
+        for i in 0..16 {
+            let angle = f64((i + 1) / 2) * (PI / 8.0) * (if i % 2 == 0 { 1.0 } else { -1.0 })
+            let p = if i == 0 { pivot + u } else { pivot + u * cos(angle) + v * sin(angle) }
+            if (p - b).dot(pad) < 0.36 and pad.dot(pad) > 0.5 { continue }
+            if old.length() > 0.0 and (p - old).length() > 0.755 { continue }
+            if self.free(p, 0.15) and self.segment(a, p, 0.13) and self.segment(p, b + pad * 0.096, 0.092) {
+                return some(p)
+            }
+        }
+        let stay = pivot + direction(prior, preferred) * radius
+        if (pad.dot(pad) == 0.0 or (stay - b).dot(pad) >= 0.36) and self.free(stay, 0.14) and self.segment(a, stay, 0.118) and self.segment(stay, b + pad * 0.096, 0.085) {
+            return some(stay)
+        }
+        return none
+    }
+
+    /// If the intended foothold has passed behind a corner, try planting on
+    /// the nearest reachable face instead of holding the other nine legs up.
+    fn catch(self, hip: Point, previous: Point, foot: Foot, i: usize, pole: Point) -> Foot? {
+        let (thigh, shin, _) = LEGS[i]
+        for probe in [previous, hip, (previous + hip) * 0.5, foot.knee, (previous + foot.knee) * 0.5,
+            hip - UP * 0.55, hip + UP * 0.55, hip - X * 0.55, hip + X * 0.55, hip - Z * 0.55, hip + Z * 0.55] {
+            for out in AXES {
+                let contact = self.hold(probe, out) else continue
+                if (contact.at - previous).length() > 0.74 { continue }
+                let joint = self.joint(hip, contact.at, thigh, shin, pole, foot.knee, out) else continue
+                if foot.knee.length() == 0.0 or (joint - foot.knee).length() < 0.78 {
+                    return some(Foot { toe: contact, goal: contact, knee: joint })
+                }
+            }
+        }
+        return none
+    }
+}
+
+@nbt
+pub struct Spot {
+    pub at: Point = Point {}
+    pub out: Point = Point {}
+}
+
+@nbt
+pub struct Foot {
+    /// Room contact (-1) or a material point on a moving doll piece.
+    pub part: i32 = -1
+    pub local: Point = Point {}
+    pub toe: Spot = Spot {}
+    pub goal: Spot = Spot {}
+    pub lift: Spot = Spot {}
+    pub knee: Point = Point {}
+    pub phase: f64 = 1.0
+    pub rate: f64 = 0.0
+    pub height: f64 = 0.0
+    pub miss: f64 = 0.0
+    pub rest: f64 = 0.0
+}
+
+impl Foot {
+    fn swing(mut self, room: Room) -> bool {
+        self.phase = (self.phase + self.rate).min(1.0)
+        if self.phase == 1.0 {
+            self.toe = self.goal
+            self.rest = 0.0
+            return true
+        }
+        let f = self.phase
+        let arch = 4.0 * f * (1.0 - f)
+        let pad = direction(self.lift.out * (1.0 - f) + self.goal.out * f, self.goal.out)
+        let lateral = perpendicular(self.goal.out) * (self.miss * arch * sin(f * PI * 2.0))
+        let p = self.lift.at * (1.0 - f) + self.goal.at * f + lateral + pad * (self.height * arch)
+        let from = self.toe.at + self.toe.out * 0.12
+        self.toe = Spot { at: room.fit(from, p, 0.105), out: pad }
+        return false
+    }
+}
+
+fn side_of(i: usize) -> f64 {
+    return if i % 2 == 0 { -1.0 } else { 1.0 }
+}
+
+fn rib_width(i: usize, breath: f64) -> f64 {
+    return [0.16, 0.32, 0.41, 0.24, 0.31][i] + 0.027 * breath
+}
+
+fn hip_at(ribs: List<Point>, i: usize, side: Point) -> Point {
+    return (ribs[i / 2] + ribs[i / 2 + 1]) * 0.5 + side * (side_of(i) * 0.21 * rib_width(i / 2, 0.0))
+}
+
+@nbt
+pub struct Arm {
+    pub elbow: Point = Point {}
+    pub wrist: Point = Point {}
+    pub speed: Point = Point {}
+    pub fingers: Point = Point {}
+    pub grip: Spot = Spot {}
+}
+
+impl Arm {
+    fn knuckle(self, facing: Point, i: usize, j: usize) -> (Point, Point) {
+        let fan = direction(facing.cross(self.fingers), perpendicular(self.fingers))
+        let spread = (f64.nearest(j) - 1.5) * side_of(i)
+        let offset = if j == 0 { 0.067 } else { 0.121 }
+        return (self.wrist + self.fingers * offset + fan * (spread * 0.026), fan)
+    }
+}
+
+pub enum Stance {
+    Walk
+    Still
+    Rear
+    Strike
+}
+
+pub struct Want {
+    pub way: List<Spot> = []
+    pub pace: f64 = 0.0
+    pub look: Point = Point {}
+    pub stance: Stance = Stance.Still
+    pub fear: f64 = 0.0
+}
+
+/// The first six slots stay in skin order. Arm and Leg end at the elbow and knee.
+pub enum Part {
+    Head, Trunk, RightArm, LeftArm, RightLeg, LeftLeg,
+    RightForearm, LeftForearm, RightShin, LeftShin
+}
+
+/// World-space centre and (x,y,z,w) rotation. The unrotated doll faces +Z.
+pub struct Limb {
+    pub part: Part
+    pub at: Point
+    pub turn: [f64; 4]
+    pub shown: bool
+    /// How far the teeth have gone through this piece, in twelfths.
+    pub cut: usize = 0
+}
+
+const HALF: f64 = 0.3515625
+const HEAD: f64 = 0.234375
+const HIP: f64 = 0.1171875
+const SEGMENT: f64 = 0.17578125
+const SEIZE: i32 = 1
+const HAUL: i32 = 2
+const STARE: i32 = 3
+const DRAW: i32 = 4
+const GULP: i32 = 5
+const EXHALE: i32 = 6
+const CLIMB: i32 = 7
+const PIN: i32 = 1
+const CLING: i32 = 2
+const SNATCH: i32 = 3
+const DRAG: i32 = 4
+
+fn abs_point(p: Point) -> Point {
+    return Point { x: p.x.abs(), y: p.y.abs(), z: p.z.abs() }
+}
+
+/// Swing local Y to the bone, then twist its local Z toward the front.
+fn orientation(up: Point, front: Point) -> [f64; 4] {
+    // The ceiling hold passes through the antipode of +Y. Use the actual
+    // rotation axis even when the angle is too close to pi for Point.turn.
+    let axis = UP.cross(up)
+    let angle = atan2(axis.length(), up.y) * 0.5
+    let v = if axis.length() < 0.000000001 { X * sin(angle) } else { axis * (sin(angle) / axis.length()) }
+    let q = [v.x, v.y, v.z, cos(angle)]
+    let z = Point { x: 2.0 * q[0] * q[2], y: -2.0 * q[0] * q[3], z: 1.0 - 2.0 * q[0] * q[0] }
+    let half = 0.5 * atan2(up.cross(z).dot(front), z.dot(front))
+    let (s, c) = (sin(half), cos(half))
+    return [q[0] * c - q[2] * s, q[3] * s, q[2] * c + q[0] * s, q[3] * c]
+}
+
+@nbt
+pub struct Meal {
+    pub stage: i32 = 0
+    pub hold: i32 = 0
+    pub rest: i32 = 0
+    pub remaining: i32 = 0
+    pub side: f64 = 1.0
+    pub age: i32 = 0
+    pub height: f64 = 0.0
+    pub fall: bool = false
+    pub floor: Point = Point {}
+    pub strikes: i32 = 0
+    pub portions: i32 = 5
+    pub chest: Point = Point {}
+    pub velocity: Point = Point {}
+    pub up: Point = UP
+    pub front: Point = Z
+    pub bearing: Point = Z
+    pub line: Point = Z
+    pub roll: f64 = 0.0
+    pub lean: f64 = 0.0
+    pub head: Point = UP
+    pub face: Point = Z
+    pub axes: List<Point> = []
+    pub swings: List<Point> = []
+    pub flex: List<f64> = []
+    pub recoil: List<f64> = []
+    pub strength: f64 = 1.0
+    pub twist: f64 = 0.0
+    pub pull: f64 = 0.0
+    pub bites: i32 = 0
+    pub closure: f64 = 0.0
+    pub bulge: f64 = 0.0
+    pub tight: bool = false
+    pub locked: bool = false
+    pub eyes: Point = Point {}
+    pub gaze: Point = Z
+    pub dark: f64 = 0.0
+    pub died: bool = false
+    pub bite: bool = false
+}
+
+impl Meal {
+    fn shown(self, i: usize) -> bool {
+        if i == 0 { return self.bites < 1 }
+        if i == 1 { return self.bites < 3 }
+        let first = side_of(i) == self.twist
+        if i < 4 { return self.bites < 3 }
+        if i < 6 { return self.bites < 4 }
+        if i < 8 { return self.bites < 3 }
+        return self.bites < (if first { 4 } else { 5 })
+    }
+
+    /// The same pivots drive the visible mesh, collision volumes and hand targets.
+    fn joint(self, i: usize) -> Point {
+        if i == 0 { return self.chest + self.up * HALF }
+        if i == 1 { return self.chest }
+        let side = self.up.cross(self.front) * side_of(i)
+        if i < 4 { return self.chest + self.up * HALF + side * HEAD }
+        return self.chest - self.up * HALF + side * HIP
+    }
+
+    fn frame(self, i: usize) -> (Point, Point, Point) {
+        if i == 0 { return (self.joint(0) + self.head * HEAD, self.head, self.face) }
+        if i == 1 { return (self.chest, self.up, self.front) }
+        let root = if i >= 6 { i - 4 } else { i }
+        let axis = self.axes[root - 2]
+        let front = direction(tangent(self.front, axis), perpendicular(axis))
+        let edge = if root < 4 { axis.cross(front) * (side_of(i) * HIP) } else { Point {} }
+        let top = self.joint(root) + edge
+        if i < 6 { return (top - axis * SEGMENT, axis, front) }
+        let angle = self.flex[root - 2] * (if root < 4 { 1.0 } else { -1.0 })
+        let lower = axis * cos(angle) - front * sin(angle)
+        let face = front * cos(angle) + axis * sin(angle)
+        return (top - axis * HALF - lower * SEGMENT, lower, face)
+    }
+
+    /// The two jaws take the face first, then the shoulders and waist.
+    /// A closure can span several pieces, or leave one shin kicking alone.
+    fn cut(self, i: usize) -> usize {
+        if not self.shown(i) { return 12 }
+        let bite = f64(self.bites) + self.closure
+        let first = side_of(i) == self.twist
+        let extent = if i == 0 { bite }
+            else if i == 1 { (bite - 1.0) * 0.5 }
+            else if i < 4 { (bite - 1.0) * 0.72 }
+            else if i < 6 { (bite - (if first { 2.6 } else { 3.0 })) * (if first { 0.84 } else { 1.0 }) }
+            else if i < 8 { (bite - 2.15) / 0.85 }
+            else if first { (bite - 3.64) / 0.36 }
+            else { bite - 4.0 }
+        return usize.wrap(i32.saturate(clamp(extent * 12.0 + 0.5, 0.0, 11.0)))
+    }
+
+    fn limb(self, i: usize) -> Limb {
+        let (p, axis, front) = self.frame(i)
+        let part = [Part.Head, Part.Trunk, Part.RightArm, Part.LeftArm, Part.RightLeg, Part.LeftLeg,
+            Part.RightForearm, Part.LeftForearm, Part.RightShin, Part.LeftShin][i]
+        return Limb { part: part, at: p, turn: orientation(axis, front), shown: self.shown(i), cut: self.cut(i) }
+    }
+
+    /// Depenetrate the whole skeleton, not independent boxes. Rotating a
+    /// shoulder into a wall must also push its owner back out of the wall.
+    fn fit(mut self, room: Room) -> bool {
+        for _ in 0..5 {
+            var moved = false
+            for i in 0usize..10usize {
+                if not self.shown(i) { continue }
+                let (p, axis, front) = self.frame(i)
+                let radius = abs_point(axis.cross(front)) * (if i < 2 { HEAD } else { HIP }) +
+                    abs_point(axis) * (if i == 0 { HEAD } else if i == 1 { HALF } else { SEGMENT }) + abs_point(front) * (if i == 0 { HEAD } else { HIP })
+                let lo = p - radius
+                let hi = p + radius
+                for y in block(lo.y)..block(hi.y) + 1 {
+                    for z in block(lo.z)..block(hi.z) + 1 {
+                        for x in block(lo.x)..block(hi.x) + 1 {
+                            if room.at(x, y, z) == 0 { continue }
+                            let offset = p - Point { x: f64(x) + 0.5, y: f64(y) + 0.5, z: f64(z) + 0.5 }
+                            var dist = 2.0
+                            var push = Point {}
+                            for n in [UP, X, Z] {
+                                let d = offset.dot(n)
+                                let overlap = radius.dot(n) + 0.502 - d.abs()
+                                if overlap < dist {
+                                    push = n * (if d > 0.0 { overlap } else { -overlap })
+                                    dist = overlap
+                                }
+                            }
+                            self.chest += push
+                            moved = true
+                            break
+                        }
+                        if moved { break }
+                    }
+                    if moved { break }
+                }
+                if moved { break }
+            }
+            if not moved { return true }
+        }
+        return false
+    }
+
+    fn swing(mut self, seed: mut u32, impulse: Point) {
+        for i in 0usize..4usize {
+            let arm = i < 2
+            let old = self.axes[i]
+            let outward = self.up.cross(self.front) * side_of(i)
+            let folded = if arm { 0.62 } else { 1.25 }
+            let brace = if arm and self.stage == STARE { 0.42 + self.twist * side_of(i) * 0.13 } else { 0.0 }
+            let tuck = if arm { clamp((self.pull - 0.14) * 2.8, 0.0, 1.0) } else { 0.0 }
+            let hang = UP * 0.28 + self.up * (folded + self.pull * 2.0) - outward * (if arm { 0.22 } else { 0.08 }) - self.front * brace
+            let feed = direction(self.up + outward * 0.46, self.up)
+            var force = (hang.unit() * (1.0 - tuck) + feed * tuck - old) * 0.35 + impulse * 1.3
+            if random(mut seed) < (if arm { 0.28 } else { 0.21 }) {
+                let kick = self.front * (random(mut seed) - 0.66) - outward * random(mut seed) * 0.57
+                force += kick * (0.052 + self.strength * 0.82)
+                self.recoil[i] += (random(mut seed) - 0.29) * (0.18 + self.strength * 0.81)
+            }
+            let speed = limited(tangent(self.swings[i] * 0.48 + force, old), 0.46 + impulse.length().min(1.0))
+            self.swings[i] = speed
+            self.axes[i] = (old + speed).unit()
+            // Elbows fold toward the face, knees away. The free ends lag
+            // behind the impulse on the shoulder or hip, then fall back.
+            let rest = if self.tight { 0.04 } else if arm { 0.32 + brace * 2.33 - 0.24 * tuck } else { 0.19 }
+            let tug = (speed + impulse).dot(self.front) * (if arm { 0.71 } else { -0.71 })
+            let torque = (rest - self.flex[i]) * 0.32 + tug
+            self.recoil[i] = clamp(self.recoil[i] * 0.64 + torque, -0.36, 0.36)
+            self.flex[i] = clamp(self.flex[i] + self.recoil[i], 0.0, if arm { 1.95 } else { 1.53 })
+        }
+    }
+
+    fn contact(self, part: usize, local: Point) -> Spot {
+        let (p, axis, face) = self.frame(part)
+        return Spot { at: p + axis.cross(face) * local.x + axis * local.y + face * local.z, out: face }
+    }
+
+    fn grip(self, i: usize) -> (usize, Point) {
+        let sign = side_of(i)
+        if self.height < -0.32 or self.bites >= 3 {
+            let leg = if self.bites == 4 and sign == self.twist { i ^ 1 } else { i }
+            let lower = self.height < -0.66 or self.bites >= 4
+            return (leg + (if lower { 8 } else { 4 }), Point { x: sign * 0.055, y: sign * 0.083, z: HIP })
+        }
+        return (1, Point { x: sign * 0.188, y: clamp(self.height - 0.22 + sign * 0.092 * self.side, -0.32, 0.3), z: HIP })
+    }
+
+    fn mark(self) -> Point {
+        if self.height >= 0.5 { return self.frame(0).0 }
+        if self.height < -0.38 {
+            let i = if self.height < -0.68 { 8usize } else { 4usize }
+            if self.bites == 4 { return self.frame(if self.twist > 0.0 { 8 } else { 9 }).0 }
+            return (self.frame(i).0 + self.frame(i + 1).0) * 0.5
+        }
+        return self.chest + self.up * self.height
+    }
+
+    /// A stop holds the load still. Only the unsupported joints keep going.
+    fn action(mut self, room: Room, seed: mut u32) -> bool {
+        self.age += 1
+        self.died = false
+        self.bite = false
+        self.bulge = (self.bulge - 0.17).max(0.0)
+        self.strength *= if self.dark == 1.0 { 0.76 } else { 0.975 }
+        if self.rest > 0 {
+            self.rest -= 1
+            return false
+        }
+        let across = UP.cross(self.line)
+        if self.stage == SEIZE {
+            self.tight = not room.free(self.floor + UP * 1.85, 0.32)
+            if self.tight { self.hold = PIN }
+            self.bearing = self.line * -1.0
+            self.lean = -0.41
+            self.roll = if self.tight { 0.0 } else { self.side * 0.47 }
+            self.chest = self.floor + (if self.tight { UP * 1.07 - self.line * 0.76 }
+                else { UP * 1.46 + self.line * 0.52 + across * (self.side * 0.53) })
+            self.remaining = 4 + i32.saturate(random(mut seed) * 3.0)
+            self.height = if self.hold == DRAG { -0.84 } else { 0.16 }
+            self.stage = HAUL
+        } else if self.stage == HAUL and self.remaining > 0 {
+            self.side = -self.side
+            self.remaining -= 1
+            self.rest = if self.tight { 1 } else { 1 + i32.saturate(random(mut seed) * 2.0) }
+            let force = self.side * (0.35 + random(mut seed) * 0.25)
+            if self.hold == DRAG {
+                self.fall = true
+                let to = self.floor + UP * 0.48 - self.line * 0.74 + across * force * 0.36
+                let next = room.fit(self.floor + UP * 0.48, to, 0.42)
+                if room.free(next - self.line * 0.99, 0.4) { self.floor = next - UP * 0.48 }
+                self.height = -0.87 + force * 0.19
+            } else if self.hold == PIN and (self.remaining == 0 or (if self.tight { self.age == 2 } else { self.remaining == 2 })) {
+                self.fall = true
+                self.floor += self.line * 0.19
+                self.height = 0.22
+            } else {
+                self.fall = false
+                self.roll = force * 1.52 + (if self.hold == SNATCH { PI * self.twist } else { 0.0 })
+                self.lean = force * 0.74
+                self.height = force * 0.61
+                let rise = if self.hold == SNATCH { 1.91 } else if self.hold == CLING { 1.06 } else { 1.54 }
+                self.chest = self.floor + UP * rise + (if self.tight { self.line * force } else { across * force + self.line * 0.34 })
+            }
+        } else if self.stage == HAUL {
+            self.stage = CLIMB
+            self.remaining = 4 + i32.saturate(random(mut seed) * 2.0)
+            self.fall = self.hold == DRAG or self.hold == PIN
+            self.roll = if self.hold == SNATCH { self.twist * PI } else { 0.0 }
+            self.lean = -0.13
+        } else if self.stage == CLIMB and self.remaining > 0 {
+            self.remaining -= 1
+            self.side = -self.side
+            self.height += (0.586 - self.height) / f64(self.remaining + 1)
+            self.rest = 1
+            if not self.fall {
+                self.lean = -0.16 + self.side * 0.17
+                self.chest += across * self.side * 0.19 - UP * 0.056
+            }
+        } else if self.stage == CLIMB {
+            self.stage = STARE
+            self.height = HALF + HEAD
+            self.rest = 4 + i32.saturate(random(mut seed) * 4.0)
+        } else if self.stage == STARE {
+            self.stage = DRAW
+            self.dark = 0.12
+        } else if self.stage == DRAW {
+            self.stage = GULP
+            self.strikes += 1
+            self.bite = true
+            self.dark = 1.0
+            self.closure = 0.74
+            self.bulge = 1.0
+            self.rest = 1 + i32.saturate(random(mut seed) * 3.0)
+            self.chest -= self.front * 0.17
+            if self.hold == CLING and self.strikes == 2 { self.fall = true }
+        } else if self.stage == GULP {
+            self.died = self.strikes == 1
+            self.bites = if self.strikes == self.portions { 5 } else { self.strikes }
+            self.closure = 0.0
+            self.side = -self.side
+            if self.bites == 5 {
+                self.stage = EXHALE
+                self.rest = 2
+            } else {
+                self.stage = DRAW
+                self.height = [0.26, -0.09, -0.51, -0.87][usize.wrap(self.bites - 1)]
+                self.pull = 0.59 - self.height
+                self.chest += self.front * 0.12 + across * self.side * 0.068
+            }
+        }
+        if self.fall {
+            self.roll = 0.0
+            self.lean = -PI * 0.5
+            self.chest = self.floor + UP * (HEAD + 0.003) + across * (if self.bite { self.side * 0.105 } else { 0.0 })
+        }
+        return true
+    }
+
+    fn pose(mut self, room: Room, seed: mut u32) -> (bool, bool) {
+        let old = self.copy()
+        let snap = self.action(room, mut seed)
+        let vertical = UP * cos(self.roll) + self.bearing.cross(UP) * sin(self.roll)
+        self.up = vertical * cos(self.lean) + self.bearing * sin(self.lean)
+        self.front = self.bearing * cos(self.lean) - vertical * sin(self.lean)
+        let pitch = if self.stage == HAUL and not self.fall { -self.side * 0.83 } else { 0.0 }
+        self.head = self.up * cos(pitch) - self.front * sin(pitch)
+        self.face = self.front * cos(pitch) + self.up * sin(pitch)
+        let impulse = self.chest - old.chest - old.velocity
+        self.swing(mut seed, impulse)
+        for i in 0usize..4usize {
+            if self.tight or self.fall or self.hold == SNATCH or self.dark > 0.0 {
+                let kick = if self.tight { 0.02 } else if self.fall { 0.29 } else { 0.39 }
+                let spread = tangent(self.axes[i], self.up) * kick
+                self.axes[i] = direction(self.up + spread - self.front * (if self.fall { 0.32 } else { 0.0 }), self.up)
+                self.flex[i] = self.flex[i].min(if self.tight { 0.07 } else if i < 2 { 1.4 } else { 0.46 })
+            }
+        }
+        let goal = self.chest
+        if not self.fit(room) or (self.chest - goal).length() > 0.62 {
+            self.tight = true
+            self.chest = goal
+            for i in 0usize..4usize { self.axes[i] = self.up; self.flex[i] = 0.0 }
+            if not self.fit(room) {
+                self.chest = old.chest
+                self.front = old.front
+                self.up = old.up
+                self.head = old.head
+                self.face = old.face
+                self.axes = old.axes.copy()
+                self.flex = old.flex.copy()
+            }
+        }
+        if not snap and (self.chest - old.chest).length() > 0.000001 {
+            self.chest = old.chest
+            self.axes = old.axes.copy()
+            self.flex = old.flex.copy()
+        }
+        self.velocity = self.chest - old.chest
+        let hit = self.fall and not old.fall and self.chest.y - self.floor.y < 0.32
+        return (snap, hit)
+    }
+
+    fn camera(mut self, jaw: Point) {
+        self.eyes = self.frame(0).0 - self.head * 0.020625 + self.face * 0.11
+        let toward = direction(jaw - self.eyes, self.face)
+        let whip = if self.stage == STARE or self.stage == DRAW { Point {} } else { self.velocity * -0.54 + self.face * 0.34 }
+        self.gaze = direction(toward + whip, toward)
+    }
+}
+
+@nbt
+pub struct Crawler {
+    pub snap: bool = false
+    pub impact: bool = false
+    pub coil: i32 = 0
+    pub burst: i32 = 0
+    pub launch: Point = UP
+    pub airborne: bool = false
+    pub meal: Meal = Meal {}
+    pub seed: u32 = 0
+    pub centre: Point = Point {}
+    pub normal: Point = Point {}
+    pub forward: Point = Point {}
+    pub support: Spot = Spot {}
+    pub velocity: Point = Point {}
+    pub blocked: i32 = 0
+    pub ribs: List<Point> = []
+    pub tail: List<Point> = []
+    pub feet: List<Foot> = []
+    pub neck: List<Point> = []
+    pub arms: List<Arm> = []
+    pub tips: List<Point> = []
+    pub jaw: Point = Point {}
+    pub thrust: Point = Point {}
+    pub facing: Point = Point {}
+    pub twitch: Point = Point {}
+    pub breath: f64 = 0.0
+    pub inhale: f64 = 0.0
+    pub weight: Point = Point {}
+    pub gape: f64 = 0.03
+    pub opening: f64 = 0.0
+    pub tilt: f64 = 0.0
+    pub cover: f64 = 0.0
+    pub lunge: f64 = 0.0
+    pub ready: bool = false
+    pub landed: List<Point> = []
+}
+
+impl Crawler {
+    /// Feet in room coordinates, Minecraft yaw in degrees.
+    pub fn catch(mut self, feet: Point, yaw: f64) {
+        if self.meal.stage != 0 { return }
+        let angle = yaw * PI / 180.0
+        let front = Point { x: -sin(angle), z: cos(angle) }
+        let source = if self.airborne { self.launch } else { self.normal }
+        let line = direction(tangent(feet - self.centre, UP), direction(tangent(source, UP), direction(tangent(self.forward, UP), Z)))
+        let twist = if random(mut self.seed) < 0.5 { -1.0 } else { 1.0 }
+        let choice = random(mut self.seed)
+        let hold = if source.y < -0.6 or (source.y.abs() < 0.6 and choice < 0.48) { SNATCH }
+            else if choice < 0.32 { DRAG } else if choice > 0.76 + 0.14 * front.dot(line) { CLING } else { PIN }
+        self.meal = Meal { stage: SEIZE, chest: feet + UP * (3.0 * HALF), front: front, bearing: front,
+            face: front, eyes: feet + UP * 1.62, gaze: front, twist: twist, side: twist, line: line, floor: feet, hold: hold,
+            axes: [UP, UP, UP, UP],
+            swings: [Point {}, Point {}, Point {}, Point {}], flex: [0.0, 0.0, 0.0, 0.0],
+            recoil: [0.0, 0.0, 0.0, 0.0], portions: if random(mut self.seed) < 0.36 { 4 } else { 5 } }
+        self.coil = 0
+        self.snap = true
+    }
+
+    pub fn doll(self) -> List<Limb> {
+        var parts: List<Limb> = []
+        if self.meal.stage != 0 {
+            for i in 0usize..10usize { parts.push(self.meal.limb(i)) }
+        }
+        return parts
+    }
+
+    /// Eye and target positions, not a direction.
+    pub fn view(self) -> (Point, Point)? {
+        if self.meal.stage == 0 { return none }
+        return some((self.meal.eyes, self.meal.eyes + self.meal.gaze))
+    }
+
+    pub fn darkness(self) -> f64 { return self.meal.dark }
+    pub fn swallowed(self) -> bool { return self.meal.died }
+    pub fn crunched(self) -> bool { return self.meal.bite }
+    /// Use one tick of client interpolation on a ballistic move, two otherwise.
+    pub fn sharp(self) -> bool { return self.snap }
+    /// Contact with a surface, not a shake in open air.
+    pub fn slammed(self) -> bool { return self.impact }
+
+    pub fn start(at: Spot, ahead: Point, seed: u32) -> Crawler {
+        let n = direction(at.out, UP)
+        let f = direction(tangent(ahead, n), perpendicular(n))
+        let p = at.at + n * 0.43
+        var c = Crawler { centre: p, normal: n, forward: f, support: at, facing: f, seed: seed, jaw: p + f * 0.97 + n * 0.15 }
+        for i in 0..6 {
+            c.ribs.push(p + f * (0.26 * (f64(i) - 2.5)))
+            c.neck.push(p + f * (0.65 + 0.06 * f64(i + 1)))
+        }
+        for side in [-1.0, 1.0] {
+            c.tail.push(p - f * (0.92 + side * 0.09))
+            c.arms.push(Arm { wrist: p + f * 0.85 + n * 0.5 + n.cross(f) * (side * 0.48), fingers: f })
+            for _ in 0..4 { c.tips.push(p) }
+        }
+        for i in 0..10 {
+            let side = if i % 2 == 0 { -1.0 } else { 1.0 }
+            let toe = Spot { at: at.at + f * (0.32 * f64(i / 2 - 2)) + n.cross(f) * (side * 0.89), out: n }
+            c.feet.push(Foot { toe: toe, goal: toe, knee: (toe.at + p) * 0.5 + n * 0.62 })
+        }
+        _ = c.footing(Room {}, 0.0)
+        _ = c.upper(Room {}, Want { look: p + f * 3.0 }, 0.0)
+        return c
+    }
+
+    fn travel(mut self, room: Room, want: Want, fear: f64, fraction: f64) {
+        let walking = want.stance == Stance.Walk and not want.way.is_empty()
+        let next = if walking { want.way[0] } else { self.support }
+        let moving = walking and room.cell(next.at + next.out * 0.05) == 0 and room.cell(next.at - next.out * 0.05) == 1
+        let next_normal = direction(next.out, self.normal)
+        let target = next.at + next_normal * 0.43
+        let delta_to_face = target - self.centre
+        // At a convex edge the new face is on the back of a solid block.
+        // Keep walking on the old face until the chest clears that block.
+        let edge = next_normal.dot(self.normal) < 0.2 and delta_to_face.dot(next_normal) > 0.57 and delta_to_face.dot(self.normal) < -0.35
+        var guide = next_normal
+        var to = delta_to_face
+        if edge {
+            // The pose normal lags a turn. Across a one-block jamb it can
+            // point directly away from the goal, leaving no tangent at all.
+            // Steer along the actual exposed side of the destination block.
+            let block_centre = next.at - next_normal * 0.5
+            var best = 0.0
+            guide = self.normal
+            for axis in AXES {
+                let distance = (self.centre - block_centre).dot(axis)
+                if distance > best and axis.dot(next_normal) == 0.0 and room.cell(block_centre + axis) == 0 {
+                    best = distance
+                    guide = axis
+                }
+            }
+            to = tangent(delta_to_face, guide) + guide * (0.93 - (self.centre - block_centre).dot(guide)).max(0.0)
+        }
+        let speed = if moving { clamp(want.pace * 0.1, 0.0, 0.41) } else { 0.0 }
+        var desired = limited(to, speed.max(0.001)) * (if moving { 1.0 } else { 0.0 })
+        // The next spot may already be past a jamb. Don't spend the whole
+        // stride pushing into its side when we can slide clear of the lip.
+        if moving and not room.free(self.centre + desired, 0.35) {
+            let slide = room.fit(self.centre, self.centre + desired, 0.35) - self.centre
+            if slide.dot(desired) > 0.0 { desired = limited(slide.unit() * speed, to.length().max(0.001)) }
+        }
+        self.velocity += limited((desired - self.velocity) * (0.45 + fear * 0.26), 0.085 + fear * 0.078)
+        if not moving and self.velocity.length() < 0.009 { self.velocity = Point {} }
+        let last = self.centre
+        // Back out of a wedged stance rather than retrying the same impossible
+        // joint angles until the brain happens to pick a different route.
+        let retreat = self.blocked >= 4 and moving and fraction == 0.16
+        let delta = if retreat {
+            let side = self.normal.cross(self.forward)
+            let lateral = side * (random(mut self.seed) - 0.5) + self.forward * (random(mut self.seed) - 0.5)
+            limited(lateral - self.velocity, 0.085)
+        } else { self.velocity * fraction }
+        // Split the sweep to round projecting corners instead of cutting across
+        // the solid cell. On an outside edge the leading tangent has to clear it first.
+        var centre = last
+        for _ in 0..2 {
+            centre = room.fit(centre, centre + delta * 0.5, 0.35)
+        }
+        let n = if not moving { self.normal } else { direction(self.normal + limited(guide - self.normal, 0.23 + self.velocity.length() * 0.38) * fraction, guide) }
+        let f = direction(tangent(self.forward, n), perpendicular(n))
+        let right = n.cross(f)
+        let goal = tangent(to, n)
+        let turn = if retreat { random(mut self.seed) - 0.5 } else if moving and goal.length() > 0.08 { clamp(atan2(goal.dot(right), goal.dot(f)), -0.33, 0.33) } else { 0.0 }
+        self.normal = n
+        self.forward = f * cos(turn * fraction) + right * sin(turn * fraction)
+        self.centre = centre
+        self.velocity = centre - last
+        self.support = Spot { at: centre - n * 0.43, out: n }
+    }
+
+    fn spine(mut self, room: Room, fraction: f64) {
+        var load = Point {}
+        var raised = 0.0
+        for foot in self.feet {
+            if foot.phase < 1.0 {
+                load += limited(self.centre - foot.toe.at, 1.0)
+                raised += 1.0
+            }
+        }
+        let sag = UP * (-0.032 - 0.009 * raised)
+        self.weight += (sag + load * 0.022 + self.normal * (self.breath * 0.024 + self.cover * 0.105) - self.weight) * 0.43
+        let p = room.fit(self.centre, self.centre + self.weight, 0.396)
+        for sign in [-1, 1] {
+            var last = p
+            for j in 0..3 {
+                let i = usize.wrap(if sign < 0 { 2 - j } else { 3 + j })
+                let ahead = self.forward * f64(sign)
+                let follow = if sign < 0 { 0.59 } else { 0.28 }
+                let trail = (self.ribs[i] - last).unit()
+                let aim = trail + (ahead - trail) * ((1.0 - follow) * fraction)
+                let length = if j == 0 { 0.13 } else { 0.26 }
+                self.ribs[i] = if j == 0 { last + ahead * length } else { room.follow(last, aim, self.ribs[i], length, 0.24) }
+                last = self.ribs[i]
+            }
+        }
+        var tail = self.ribs[0]
+        for i in 0usize..2usize {
+            let aim = self.tail[i] - tail - self.forward * 0.065 - UP * 0.018
+            tail = room.follow(tail, aim, self.tail[i], 0.18, 0.13)
+            self.tail[i] = tail
+        }
+    }
+
+    /// Return the leg that would have to move first, or none for a viable pose.
+    fn footing(mut self, room: Room, fear: f64, settle: bool = false, release: usize = 10) -> usize? {
+        let side = self.normal.cross(self.forward)
+        let pace = self.velocity.length()
+        var urgency = [0.0; 10]
+        var targets = [Point {}; 10]
+        for i in 0usize..10usize {
+            let hip = hip_at(self.ribs, i, side)
+            let row = f64.nearest(i / 2) - 2.0
+            let wide = 0.91 - row.abs() * 0.054 + 0.061 * LEGS[i].2
+            let aim = hip + side * (side_of(i) * wide) + self.forward * (row * 0.092) - self.normal * 0.43
+            let foot = self.feet[i]
+            let dist = (hip - foot.toe.at).length()
+            let strain = (foot.toe.at - aim).length() + (dist - 1.1).max(0.0) + (0.58 - dist).max(0.0)
+            urgency[i] = strain - 0.47 + pace * 0.75 + foot.rest * 0.04
+            targets[i] = aim + limited(self.velocity * 2.7, 0.56)
+        }
+        // Most strained foot first. Neither the foot opposite it nor either
+        // neighbour on the same side may leave until it has found purchase.
+        var busy = [false; 10]
+        var down = [false; 10]
+        for (i, foot) in self.feet.enumerate() {
+            busy[i] = foot.phase < 1.0
+        }
+        // On a shorter retry, put down any swinging feet already in reach.
+        // Otherwise a neighbour can pin a leg even on its landing step.
+        if settle {
+            for i in 0usize..10usize {
+                if not busy[i] { continue }
+                let hip = hip_at(self.ribs, i, side)
+                let foot = self.feet[i]
+                let (thigh, shin, bias) = LEGS[i]
+                if (foot.toe.at - foot.goal.at).length() > 0.65 { continue }
+                let knee = room.joint(hip, foot.goal.at, thigh, shin, self.normal + self.forward * bias, foot.knee, foot.goal.out) else continue
+                if (knee - foot.knee).length() > 0.75 { continue }
+                self.feet[i] = Foot { toe: foot.goal, goal: foot.goal, knee: knee }
+                self.landed.push(foot.goal.at)
+                busy[i] = false
+                down[i] = true
+            }
+        }
+        for _ in 0..10 {
+            var index = 0usize
+            var best = 0.0
+            for (i, u) in urgency.enumerate() {
+                if u > best { best = u; index = i }
+            }
+            if best == 0.0 or not self.ready or settle { break }
+            let i = index
+            urgency[i] = 0.0
+            if busy[i] or busy[i ^ 1] or (i >= 2 and busy[i - 2]) or (i < 8 and busy[i + 2]) { continue }
+            let hip = hip_at(self.ribs, i, side)
+            let goal = room.purchase(hip, targets[i], self.normal, 1.36) else continue
+            var foot = self.feet[i]
+            let distance = (goal.at - foot.toe.at).length()
+            if distance < 0.24 or (pace < 0.015 and distance < 0.5) { continue }
+            if room.joint(hip, goal.at, LEGS[i].0, LEGS[i].1, self.normal, foot.knee, goal.out) == none { continue }
+            foot.lift = foot.toe
+            foot.goal = goal
+            foot.phase = 0.0
+            foot.miss = if pace < 0.19 and random(mut self.seed) < 0.09 { 0.13 } else { 0.0 }
+            foot.height = 0.14 + 0.08 * distance + random(mut self.seed) * 0.075
+            foot.rate = 1.0 / clamp(2.45 + distance * 1.29 - 4.1 * pace - fear + foot.miss * 11.0, (distance / 0.62).max(2.0), 5.0)
+            self.feet[i] = foot
+            busy[i] = true
+        }
+        for i in 0usize..10usize {
+            if down[i] { continue }
+            let hip = hip_at(self.ribs, i, side)
+            let (thigh, shin, bias) = LEGS[i]
+            let pole = self.normal + self.forward * bias
+            var foot = self.feet[i]
+            let previous = foot.toe
+            var landed = false
+            if not self.ready {
+                let spawn = room.hold(self.centre, self.normal) ?? foot.toe
+                foot.toe = room.purchase(hip, targets[i], self.normal, 1.39) ?? spawn
+                foot.goal = foot.toe
+                foot.knee = Point {}
+            } else if foot.phase < 1.0 {
+                landed = foot.swing(room)
+            } else {
+                foot.rest = (foot.rest + 0.1).min(1.5)
+            }
+            let pad = if foot.phase == 1.0 { foot.toe.out } else { Point {} }
+            let joint = room.joint(hip, foot.toe.at, thigh, shin, pole, foot.knee, pad)
+            let bend = joint ?? Point {}
+            let blocked = busy[i ^ 1] or (i >= 2 and busy[i - 2]) or (i < 8 and busy[i + 2])
+            let unhook = release == i and not busy[i] and not blocked
+            if not unhook and joint != none and (not self.ready or ((bend - foot.knee).length() < 0.78 and (foot.toe.at - previous.at).length() < 0.8)) {
+                foot.knee = bend
+            } else {
+                // A fast turn can put a planted foot behind an edge. Draw it
+                // toward the body first, then probe again from the new side.
+                if not self.ready or self.feet[i].phase < 1.0 {
+                    if let safe = room.catch(hip, if self.ready { previous.at } else { hip }, foot, i, pole) {
+                        self.feet[i] = safe
+                        if self.ready { self.landed.push(safe.toe.at) }
+                        continue
+                    }
+                }
+                let goal = room.purchase(hip, targets[i], self.normal, 1.31) ?? foot.goal
+                if self.ready and not busy[i] and blocked { return some(i) }
+                busy[i] = true
+                let from = if self.ready { previous.at + previous.out * 0.13 } else { hip }
+                let toward = room.fit(from, from + limited(goal.at + goal.out * 0.2 - from, 0.46), 0.11)
+                var found = false
+                // A hip can be around the corner already. Lift from the toe's
+                // side of the edge and use the clear shin as a way back out.
+                let retract = previous.at + limited(foot.knee - previous.at, 0.37)
+                for probe in [toward, retract, from, (toward + hip) * 0.5, (from + hip) * 0.5, hip + side * (side_of(i) * 0.55), previous.at] {
+                    let toe = room.fit(from, probe, 0.11)
+                    if self.ready and (previous.at - toe).length() > 0.78 { continue }
+                    let next = room.joint(hip, toe, thigh, shin, pole, foot.knee, Point {}) else continue
+                    if self.ready and (next - foot.knee).length() > 0.81 { continue }
+                    foot.goal = goal
+                    foot.toe = Spot { at: toe, out: goal.out }
+                    foot.knee = next
+                    foot.lift = foot.toe
+                    foot.phase = 0.0
+                    foot.rate = 1.0 / ((goal.at - toe).length() / 0.6).max(1.0)
+                    foot.height = 0.14
+                    found = true
+                    break
+                }
+                if not found { return some(i) }
+                landed = false
+            }
+            if landed { self.landed.push(foot.toe.at) }
+            self.feet[i] = foot
+        }
+        return none
+    }
+
+    fn upper(mut self, room: Room, want: Want, fear: f64, tuck: bool = false) -> bool {
+        let base = self.ribs[5]
+        let n = self.normal
+        let side = n.cross(self.forward)
+        let coil = want.stance == Stance.Strike
+        let rear = want.stance == Stance.Rear
+        let close = (want.look - base).length()
+        if random(mut self.seed) < 0.11 + fear * 0.25 {
+            self.twitch = (side * (random(mut self.seed) - 0.5) + UP * (random(mut self.seed) - 0.5)) * (0.17 + fear * 0.28)
+        }
+        self.twitch = self.twitch * 0.69
+        self.cover = clamp(self.cover + (if rear { 0.22 } else { -0.32 }), 0.0, 1.0)
+        self.lunge = 0.0
+        let open = 0.045 + self.cover * 0.55 + self.breath * 0.03
+        self.opening = self.opening * 0.44 + (open - self.gape) * 0.39
+        self.gape = if coil { 0.012 } else { clamp(self.gape + self.opening, 0.012, 0.69) }
+        self.tilt += (side.dot(UP) * 0.64 + self.cover * 0.38 + self.twitch.x - self.tilt) * 0.27
+        let attention = if want.stance == Stance.Walk { clamp(1.0 - close * 0.096, 0.25, 0.74) } else { 1.0 }
+        let look = direction(want.look - self.jaw, self.forward)
+        let aim = direction(look * attention + self.forward * (1.0 - attention) + self.twitch, self.forward)
+        if self.ready and not coil and self.facing.dot(aim) < 0.91 { self.snap = true }
+        self.facing = if coil { look } else { aim }
+        let hang = (0.13 - n.y * 0.24).max(0.0)
+        let rest = self.forward * 0.28 + n * (0.24 + self.cover * 0.38) - UP * hang + self.facing * 0.19
+        let goal = if coil { base - self.forward * 0.43 + n * 0.08 } else { base + rest }
+        self.thrust = if coil { limited(goal - self.jaw, 0.56) } else { limited(self.thrust * 0.42 + (goal - self.jaw) * 0.33, 0.46) }
+        let from = if self.ready { self.jaw } else { self.centre }
+        let target = if tuck { self.jaw + limited(self.centre - self.jaw, 0.35) } else { base + limited(self.jaw + self.thrust - base, 0.78) }
+        let proposed_jaw = room.around(from, target, 0.437)
+        var reached = false
+        for candidate in [proposed_jaw, from + limited(base - from, 0.36), from, base] {
+            let p = if room.free(candidate, 0.437) { candidate } else { room.fit(from, candidate, 0.437) }
+            if self.ready and (p - from).length() > 0.57 { continue }
+            if (p - base).length() <= 0.82 and room.segment(base, p, 0.23) {
+                self.jaw = p
+                reached = true
+                break
+            }
+        }
+        if not reached { return false }
+        if not self.bend_neck(room) { return false }
+        for i in 0usize..2usize {
+            let outward = side * side_of(i)
+            let shoulder = base + outward * 0.045
+            var arm = self.arms[i]
+            let climbing = want.stance == Stance.Walk and n.y.abs() < 0.78
+            let free = arm.grip.out.length() == 0.0 or (arm.grip.at - shoulder).length() > 1.28
+            if not climbing {
+                arm.grip = Spot {}
+            } else if free {
+                arm.grip = room.purchase(shoulder, shoulder + self.forward * 0.82 + outward * 0.43 - n * 0.42, n, 1.22) ?? Spot {}
+            }
+            let grabbing = arm.grip.out.length() > 0.0
+            let dangling = shoulder + outward * 0.43 + n * 0.53 - UP * (0.16 + hang) + self.forward * 0.14
+            let away = clamp(1.0 - (close - 1.0) * 0.56, 0.0, 0.87).max(self.lunge)
+            let reach_to = shoulder + self.facing * 1.09 + outward * 0.23
+            let loose = if grabbing { arm.grip.at + arm.grip.out * 0.45 } else { dangling + (reach_to - dangling) * away }
+            let cheek = self.facing.cheek(self.tilt) * side_of(i)
+            let guard = self.jaw + self.facing * 0.39 + cheek * (0.29 + 0.3 * self.gape)
+            let cover = clamp(self.cover * 1.24 - f64.nearest(i) * 0.24, 0.0, 1.0)
+            let wrist = if coil { self.centre + outward * 0.36 + n * 0.2 } else { loose + (guard - loose) * cover }
+            arm.speed = limited(arm.speed * 0.37 + (wrist - arm.wrist) * (0.36 + fear * 0.22), 0.43)
+            let prior = if self.ready { arm.wrist } else { self.centre }
+            let retreat = prior + limited(self.centre - prior, 0.38)
+            let proposed = room.around(prior, if tuck { retreat } else { shoulder + limited(arm.wrist + arm.speed - shoulder, 1.16) }, 0.32)
+            let pole = outward + n * 0.31 - UP * 0.27
+            var bent = false
+            for p in [proposed, prior + limited(shoulder - prior, 0.38), prior, shoulder + pole * 0.46, shoulder + n * 0.52, self.centre,
+                prior + X * 0.36, prior - X * 0.36, prior + UP * 0.36, prior - UP * 0.36, prior + Z * 0.36, prior - Z * 0.36] {
+                let hand = if room.free(p, 0.32) { p } else { room.fit(prior, p, 0.32) }
+                if self.ready and (hand - prior).length() > 0.55 { continue }
+                let elbow = room.joint(shoulder, hand, 0.6, 0.6, pole, arm.elbow, Point {}) else continue
+                if self.ready and (elbow - arm.elbow).length() > 0.76 { continue }
+                arm.wrist = hand
+                arm.elbow = elbow
+                bent = true
+                break
+            }
+            if not bent { return false }
+            let relaxed = if grabbing { arm.grip.out * -1.0 } else { self.facing * (0.27 + away * 1.8) - UP * (0.77 - away * 0.69) + self.twitch }
+            let fingers = direction(relaxed * (1.0 - cover) - cheek * cover + self.facing * 0.07, self.facing)
+            let bend_to = if fingers.dot(arm.fingers) < -0.92 { perpendicular(arm.fingers) } else { fingers }
+            let point = direction(arm.fingers + limited(bend_to - arm.fingers, 0.51), fingers)
+            let tip = arm.wrist + point * 0.445
+            if grabbing and (arm.wrist - loose).length() < 0.12 {
+                arm.fingers = point
+            } else if room.free(tip, 0.14) {
+                arm.fingers = point
+            } else {
+                let short = room.fit(arm.wrist, tip, 0.145) - arm.wrist
+                let slide = direction(tangent(short, point), perpendicular(point))
+                arm.fingers = direction(short + slide * 0.35, slide)
+            }
+            self.arms[i] = arm
+            for j in 0usize..4usize {
+                let (root, fan) = arm.knuckle(self.facing, i, j)
+                let spread = (f64.nearest(j) - 1.5) * side_of(i)
+                let curl = 0.11 * self.breath + 0.27 * self.lunge
+                let digit = arm.fingers + fan * (spread * (0.32 - 0.25 * self.cover) - (if j == 0 { 0.62 } else { 0.0 })) + self.facing * curl
+                let length = [0.15, 0.263, 0.32, 0.224][j]
+                let old = self.tips[4 * i + j]
+                let aim_digit = if self.ready { digit + (old - root).unit() * 0.27 } else { digit }
+                let end = room.link(root, aim_digit, length, if grabbing { 0.009 } else { 0.032 })
+                if self.ready and (end - old).length() > 0.93 { return false }
+                self.tips[4 * i + j] = end
+            }
+        }
+        return true
+    }
+
+    /// Each pair of neck bones spans a third of the chord. Fold the slack
+    /// sideways, including when the skull is tucked right against the ribs.
+    fn bend_neck(mut self, room: Room) -> bool {
+        let base = self.ribs[5]
+        let chord = self.jaw - base
+        let axis = direction(chord, self.forward)
+        let bow = (0.24 * 0.24 - chord.dot(chord) / 36.0).max(0.0).sqrt()
+        for j in 0usize..3usize {
+            let middle = base + chord * ((2.0 * f64.nearest(j) + 1.0) / 6.0)
+            let prefer = self.normal.cross(self.forward) * (if j == 1 { -1.0 } else { 1.0 }) + self.normal * 0.33
+            let old = self.neck[j * 2] - middle
+            let bend = direction(tangent(old + prefer * 0.27, axis), perpendicular(axis))
+            let next = middle + bend * bow
+            self.neck[2 * j] = if room.free(next, 0.13) { next } else { middle - bend * bow }
+            if not room.free(self.neck[2 * j], 0.121) { return false }
+            self.neck[2 * j + 1] = base + chord * (f64.nearest(j + 1) / 3.0)
+        }
+        return true
+    }
+
+    /// In flight and on a moving support the shoulders lead, not the feet.
+    /// Build back from them so a wall bends the spine instead of the neck.
+    fn back(mut self, room: Room, shoulders: Point, ahead: Point, out: Point, skew: f64) {
+        self.forward = ahead
+        self.normal = direction(tangent(out, ahead), perpendicular(ahead))
+        let side = self.normal.cross(ahead)
+        var p = shoulders
+        self.ribs[5] = p
+        for j in 0usize..5usize {
+            let trail = self.ribs[4 - j] - p
+            let bow = (2.0 - f64.nearest(j)) * 0.28
+            let aim = ahead * -1.0 + self.normal * bow + side * skew + limited(trail, 0.32)
+            p = room.link(p, aim, 0.26, 0.245)
+            self.ribs[4 - j] = p
+        }
+        self.centre = (self.ribs[2] + self.ribs[3]) * 0.5
+        for i in 0usize..2usize {
+            p = room.link(p, limited(self.tail[i] - p, 0.44) - ahead - UP * 0.35, 0.18, 0.14)
+            self.tail[i] = p
+        }
+    }
+
+    fn grasp(mut self, room: Room, hands: [Point; 2]) -> bool {
+        let side = self.normal.cross(self.forward)
+        for i in 0usize..2usize {
+            let outward = side * side_of(i)
+            let shoulder = self.ribs[5] + outward * 0.045
+            let reach = hands[i] - shoulder
+            let along = direction(reach, self.facing)
+            let pole = outward + self.normal * 0.43
+            var found = false
+            for axis in [along, self.normal * -1.0, self.facing, outward, outward * -1.0, self.forward] {
+                let wrist = hands[i] - axis * 0.135
+                if not room.free(wrist, 0.1) { continue }
+                let elbow = room.joint(shoulder, wrist, 0.6, 0.6, pole, Point {}, Point {}) else continue
+                let arm = Arm { wrist: wrist, elbow: elbow, fingers: axis }
+                self.arms[i] = arm
+                for j in 0usize..4usize {
+                    let (root, fan) = arm.knuckle(self.facing, i, j)
+                    let curl = outward * (if j == 0 { -0.83 } else { 0.74 }) + self.forward * (0.22 * f64.nearest(j) - 0.39)
+                    let digit = curl + fan * 0.12 - self.normal * 0.28
+                    let length = [0.15, 0.263, 0.32, 0.224][j]
+                    self.tips[i * 4 + j] = room.link(root, digit, length, 0.032)
+                }
+                found = true
+                break
+            }
+            if not found { return false }
+        }
+        return true
+    }
+
+    /// Carry a material contact in the piece's own frame until it disappears
+    /// into the mouth, or the hip has passed it and the claw must replant.
+    fn wrap(mut self, room: Room, riding: bool) -> bool {
+        let side = self.normal.cross(self.forward)
+        for i in 0usize..10usize {
+            let hip = hip_at(self.ribs, i, side)
+            let (thigh, shin, bias) = LEGS[i]
+            let sign = side_of(i)
+            let pole = self.normal * 0.65 + side * sign + self.forward * (bias * 0.54)
+            let old = self.feet[i]
+            let row = f64.nearest(i / 2) - 2.0
+            let free = hip + side * (sign * 0.84) + self.forward * (row * 0.18) - self.normal * 0.46
+            var placed = false
+            if riding {
+                let shift = self.meal.side == sign and self.snap
+                if old.phase == 1.0 and not shift {
+                    var toe = old.toe
+                    let attached = old.part >= 0
+                    if attached and self.meal.shown(usize.wrap(old.part)) {
+                        toe = self.meal.contact(usize.wrap(old.part), old.local)
+                    }
+                    let clear_face = old.part == 0 and self.meal.stage != HAUL
+                    if not clear_face and (not attached or self.meal.shown(usize.wrap(old.part))) and (hip - toe.at).length() < 1.44 {
+                        if let knee = room.joint(hip, toe.at, thigh, shin, pole, Point {}, if attached { Point {} } else { toe.out }) {
+                            self.feet[i].toe = toe
+                            self.feet[i].knee = knee
+                            continue
+                        }
+                    }
+                }
+                let limb = i % 2
+                let shoulder = if i < 4 { 4usize + limb } else if i >= 8 and self.meal.stage == HAUL { 0usize } else { 2usize + limb }
+                let close = if self.meal.height < -0.32 { 8usize + limb } else { 1usize }
+                let brace = room.purchase(hip, free, self.normal, 1.5)
+                for k in 0..5 {
+                    let plant = k == (if i % 3 == 0 { 0 } else { 3 })
+                    var part = -1
+                    var local = Point {}
+                    var toe = Spot {}
+                    if plant {
+                        let at = brace else continue
+                        toe = at
+                    } else {
+                        let index = if k == 4 { if self.meal.twist > 0.0 { 8usize } else { 9usize } }
+                            else if k == 2 { 4usize + limb } else if k == 0 or (i % 3 == 0 and k == 1) { shoulder } else { close }
+                        if not self.meal.shown(index) { continue }
+                        let w = if index < 2 { HEAD } else { HIP }
+                        local = Point { x: sign * w * 0.85, y: row * 0.062, z: if index == 0 { HEAD } else { HIP } }
+                        toe = self.meal.contact(index, local)
+                        part = i32.wrap(index)
+                    }
+                    let knee = room.joint(hip, toe.at, thigh, shin, pole, Point {}, if plant { toe.out } else { Point {} }) else continue
+                    self.feet[i] = Foot { toe: toe, goal: toe, knee: knee, part: part, local: local }
+                    if plant { self.landed.push(toe.at) }
+                    placed = true
+                    break
+                }
+            }
+            if placed { continue }
+            // No support during the leap. Draw the rear claws in, with the
+            // front pairs already curving around the point of impact.
+            for aim in [free, hip + pole * 0.54, hip - self.forward * 0.53, hip + self.normal * 0.55, hip - side * (sign * 0.56)] {
+                let p = room.fit(hip, aim, 0.12)
+                let knee = room.joint(hip, p, thigh, shin, pole, Point {}, Point {}) else continue
+                let toe = Spot { at: p, out: direction(hip - p, self.normal) }
+                self.feet[i] = Foot { lift: toe, toe: toe, goal: toe, phase: 0.0, knee: knee }
+                placed = true
+                break
+            }
+            if not placed { return false }
+        }
+        return true
+    }
+
+    fn pounce(mut self, room: Room, look: Point) -> bool {
+        let line = direction(look - self.centre, self.forward)
+        let across = direction(tangent(line, UP), self.forward)
+        let normal = direction(self.normal + UP * 0.52 - across * 0.45, UP)
+        let ahead = direction(across + UP * (0.74 * self.normal.y) + self.normal.cross(self.forward) * 0.22, line)
+        let target = look - across * 0.22 + self.normal * 0.35
+        var jaw = self.jaw
+        for _ in 0..5 { jaw = room.fit(jaw, jaw + limited(target - jaw, 0.53), 0.44) }
+        let shoulders = room.fit(jaw, jaw - ahead * 0.38 - UP * 0.095, 0.29)
+        self.back(room, shoulders, ahead, normal, 0.18)
+        self.jaw = jaw
+        self.facing = direction(look - jaw, line)
+        self.gape = 0.69
+        self.lunge = 1.0
+        let side = self.normal.cross(ahead)
+        let palm = room.fit(shoulders, look - UP * 0.43, 0.24)
+        let left = room.fit(shoulders, palm - side * 0.25, 0.19)
+        let right = room.fit(shoulders, palm + side * 0.25, 0.19)
+        if not self.bend_neck(room) or not self.wrap(room, false) { return false }
+        if not self.grasp(room, [left, right]) {
+            let p = room.fit(shoulders, shoulders + self.facing * 0.42, 0.24)
+            if not self.grasp(room, [p, p]) { return false }
+        }
+        self.airborne = true
+        self.snap = true
+        return true
+    }
+
+    fn land(mut self, room: Room, look: Point) {
+        let resting = self.copy()
+        let near = room.fit(self.centre, self.centre, 0.39)
+        let down = if near.y > 1.65 { UP } else { UP * -1.0 }
+        let ground = room.purchase(near, near + down * 0.7, down * -1.0, 1.65) ?? self.support
+        let n = ground.out
+        let f = direction(tangent(self.forward, n), perpendicular(n))
+        for ahead in [f, n.cross(f), n.cross(f) * -1.0, f * -1.0] {
+            self.support = ground
+            self.centre = room.fit(near, ground.at + n * 0.43, 0.396)
+            self.normal = n
+            self.forward = ahead
+            self.velocity = Point {}
+            self.weight = Point {}
+            self.thrust = Point {}
+            self.cover = 0.0
+            self.opening = 0.0
+            self.ready = false
+            for i in 0usize..10usize { self.feet[i] = Foot {} }
+            self.spine(room, 1.0)
+            if self.footing(room, 0.0) == none and self.upper(room, Want { look: look }, 0.0) {
+                self.airborne = false
+                self.ready = true
+                for foot in self.feet {
+                    if foot.phase == 1.0 { self.landed.push(foot.toe.at) }
+                }
+                break
+            }
+            self = resting.copy()
+        }
+        self.snap = true
+    }
+
+    fn ride(mut self, room: Room) -> bool {
+        let m = self.meal.copy()
+        let across = m.up.cross(m.front)
+        let biting = m.stage == GULP
+        let tear = m.stage == DRAW
+        // Vault over one shoulder in successive footholds rather than
+        // flipping the entire back around when the first bite comes out.
+        let arc = if m.bites >= 1 { PI } else if biting { 2.36 } else if tear { 1.94 }
+            else if m.stage == STARE { 1.51 } else if m.stage == CLIMB { (1.43 - f64(m.remaining) * 0.31).max(0.0) } else { 0.0 }
+        let swerve = if m.stage == STARE { 0.0 } else { m.side * (if tear { 0.39 } else { 0.21 }) }
+        let ahead = direction(m.up * cos(arc) + across * (m.twist * sin(arc) + swerve), m.up)
+        let normal = direction(m.front + across * swerve, m.front)
+        let mark = m.mark()
+        let (a, b) = m.grip(0)
+        let (c, d) = m.grip(1)
+        let hands = [m.contact(a, b).at, m.contact(c, d).at]
+        let grip = (hands[0] + hands[1]) * 0.5
+        let distance = if biting { 0.315 } else if m.stage == STARE { 0.96 } else if tear { 0.81 } else { 0.62 }
+        let desired = mark + normal * distance + ahead * (if biting { 0.05 } else { -0.08 }) + m.up * (if m.stage == STARE { 0.18 } else { 0.0 })
+        let base = mark - ahead * (if biting { 0.28 } else { 0.39 }) + normal * (if biting { 0.55 } else { 0.77 })
+        for target in [base, grip + normal * 0.54, grip + UP * 0.38, grip - UP * 0.38] {
+            let shoulders = room.fit(grip, target, 0.30)
+            if not room.free(shoulders, 0.28) { continue }
+            let jaw = room.fit(shoulders, shoulders + limited(desired - shoulders, 0.68), 0.44)
+            if (jaw - shoulders).length() > 0.76 or not room.segment(shoulders, jaw, 0.19) { continue }
+            self.back(room, shoulders, ahead, normal, swerve)
+            self.jaw = jaw
+            self.facing = direction(mark - jaw, normal * -1.0)
+            self.gape = if tear { 0.86 } else if m.stage == HAUL { 0.18 } else { 0.012 }
+            self.tilt = swerve * 1.24
+            if not self.bend_neck(room) or not self.grasp(room, hands) { continue }
+            if not self.wrap(room, true) { continue }
+            self.meal.locked = true
+            return true
+        }
+        return false
+    }
+
+    fn feed(mut self, room: Room) {
+        let before = self.copy()
+        if self.meal.stage == EXHALE {
+            self.meal.died = false
+            self.meal.bulge = (self.meal.bulge - 0.15).max(0.0)
+            if self.meal.rest > 0 { self.meal.rest -= 1; return }
+            if self.airborne {
+                let look = self.centre + self.meal.line.cross(UP) * self.meal.twist * 2.0
+                self.land(room, look)
+                self.meal.rest = (6 + i32.saturate(random(mut self.seed) * 3.0)).min(69 - self.meal.age)
+            } else { self.meal = Meal {} }
+            return
+        }
+        let (snap, hit) = self.meal.pose(room, mut self.seed)
+        self.snap = snap
+        self.impact = hit
+        self.airborne = true
+        if self.meal.stage == EXHALE {
+            self.meal.locked = false
+            for i in 0usize..10usize {
+                if self.feet[i].part >= 0 {
+                    self.feet[i].part = -1
+                    self.feet[i].phase = 0.0
+                }
+            }
+            self.gape = 0.012
+            let old_facing = self.facing
+            self.facing = direction(self.normal - self.forward * 0.46, UP)
+            let p = self.ribs[5]
+            self.jaw = room.fit(p, p + self.facing * 0.47, 0.44)
+            _ = self.bend_neck(room)
+            for (i, arm) in self.arms.enumerate() {
+                for j in 0usize..4usize {
+                    let tip = self.tips[i * 4 + j]
+                    let (old, _) = arm.knuckle(old_facing, i, j)
+                    let (root, _) = arm.knuckle(self.facing, i, j)
+                    self.tips[i * 4 + j] = room.link(root, tip - old, (tip - old).length(), 0.032)
+                }
+            }
+        } else if snap {
+            if not self.ride(room) {
+                let action = self.meal.copy()
+                self = before
+                self.meal = action
+                self.meal.locked = false
+            }
+        } else {
+            // Keep the load-bearing pieces still through an impact stop.
+            // Wrists, knees and elbows not under a claw can still flail.
+            for foot in self.feet {
+                if foot.part < 2 { continue }
+                let part = usize.wrap(foot.part - 2) % 4
+                self.meal.axes[part] = before.meal.axes[part]
+                if foot.part >= 6 { self.meal.flex[part] = before.meal.flex[part] }
+            }
+            for i in 0usize..2usize {
+                let (part, _) = self.meal.grip(i)
+                if part >= 4 {
+                    self.meal.axes[i + 2] = before.meal.axes[i + 2]
+                    if part >= 8 { self.meal.flex[i + 2] = before.meal.flex[i + 2] }
+                }
+            }
+            if not self.meal.fit(room) or self.meal.chest != before.meal.chest {
+                self.meal.chest = before.meal.chest
+                self.meal.axes = before.meal.axes
+                self.meal.flex = before.meal.flex
+            }
+        }
+        self.meal.camera(self.jaw)
+    }
+
+    pub fn step(mut self, room: Room, want: Want) {
+        self.landed = []
+        self.snap = false
+        self.impact = false
+        if self.meal.stage != 0 {
+            self.feed(room)
+        } else if want.stance == Stance.Strike and self.coil >= 0 {
+            if self.coil == 0 {
+                self.launch = self.normal
+                self.velocity = Point {}
+                self.advance(room, want)
+                let base = self.ribs[5]
+                let back = room.fit(base, base - self.forward * 0.66, 0.44)
+                if room.segment(base, back, 0.22) and (back - base).length() < 0.76 {
+                    let prior = self.copy()
+                    self.jaw = back
+                    if not self.bend_neck(room) { self = prior }
+                }
+                self.coil = 2 + i32.saturate(random(mut self.seed) * 3.0)
+                self.snap = false
+            } else if self.coil > 1 {
+                self.coil -= 1
+            } else {
+                let old = self.copy()
+                if not self.pounce(room, want.look) { self = old }
+                self.coil = -1
+            }
+        } else if self.airborne {
+            self.land(room, want.look)
+            self.coil = -1
+        } else {
+            if want.stance != Stance.Strike { self.coil = 0 }
+            self.advance(room, want)
+        }
+    }
+
+    fn advance(mut self, room: Room, want: Want) {
+        self.landed = []
+        let fear = clamp(want.fear, 0.0, 1.0)
+        if self.inhale == 0.0 or self.breath.abs() > 1.0 {
+            self.inhale = (if self.breath > 0.0 { -1.0 } else { 1.0 }) * (0.065 + random(mut self.seed) * 0.05 + fear * 0.05)
+        }
+        self.breath += self.inhale
+        let previous = self.copy()
+        var release = 10usize
+        // Retry a shorter stride before transferring weight off the pinned
+        // leg. Each trial starts with exactly the same plants and RNG state.
+        for fraction in [1.0, 0.64, 0.16, 0.0] {
+            if fraction > 0.0 {
+                self.travel(room, want, fear, fraction)
+                self.spine(room, fraction)
+            }
+            if let pinned = self.footing(room, fear, fraction < 1.0, if fraction == 0.0 { release } else { 10usize }) {
+                release = pinned
+            } else if self.upper(room, want, fear, fraction == 0.0) {
+                self.blocked = if want.stance == Stance.Walk and (self.centre - previous.centre).length() < 0.004 { self.blocked + 1 } else { 0 }
+                self.ready = true
+                return
+            }
+            self = previous.copy()
+            self.velocity = self.velocity * 0.52
+        }
+        self.blocked += 1
+        _ = random(mut self.seed)
+    }
+
+    pub fn bones(self) -> List<Bone> {
+        var bones: List<Bone> = []
+        bones.reserve(60)
+        let side = self.normal.cross(self.forward)
+        for j in 0usize..5usize {
+            let wave = (1.0 - (f64.nearest(j) - (self.meal.bulge * 7.0 - 2.0)).abs() * 0.68).max(0.0)
+            bones.push(Bone { model: "rib", start: self.ribs[j], end: self.ribs[j + 1], width: rib_width(j, self.breath) + wave * 0.15 })
+            for i in j * 2..j * 2 + 2 {
+                let leg = self.feet[i]
+                let heft = 0.62 + 0.14 * sin((f64.nearest(j) - 2.0) * 4.0 - side_of(i))
+                bones.push(Bone { model: "thigh", start: hip_at(self.ribs, i, side), end: leg.knee, width: heft })
+                bones.push(Bone { model: "shin", start: leg.knee, end: leg.toe.at, width: heft * 1.06 })
+            }
+        }
+        for leg in self.feet {
+            let pad = leg.toe
+            let wide = if pad.at.y > 3.0 { 0.04 } else if pad.out.y == 0.0 and pad.at.y < 0.5 { 0.028 } else { 0.066 }
+            bones.push(Bone { model: "claw", start: pad.at, end: pad.at + pad.out * 0.04, width: wide })
+        }
+        var last = self.ribs[0]
+        for (j, p) in self.tail.enumerate() {
+            bones.push(Bone { model: "neck", start: last, end: p, width: 0.36 - f64.nearest(j) * 0.12 })
+            last = p
+        }
+        last = self.ribs[5]
+        for (j, p) in self.neck.enumerate() {
+            bones.push(Bone { model: "neck", start: last, end: p, width: 0.43 - f64.nearest(j) * 0.026 })
+            last = p
+        }
+        for (i, arm) in self.arms.enumerate() {
+            let shoulder = self.ribs[5] + side * (side_of(i) * 0.045)
+            bones.push(Bone { model: "arm", start: shoulder, end: arm.elbow, width: 0.16 })
+            bones.push(Bone { model: "arm", start: arm.elbow, end: arm.wrist, width: 0.125 })
+            let palm = arm.wrist + arm.fingers * 0.135
+            bones.push(Bone { model: "palm", start: arm.wrist, end: palm, width: 0.14 })
+            for j in 0usize..4usize {
+                let (root, _) = arm.knuckle(self.facing, i, j)
+                bones.push(Bone { model: "finger", start: root, end: self.tips[4 * i + j], width: 0.042 })
+            }
+        }
+        let swallow = clamp((self.gape - 0.15) / 0.46, 0.0, 1.0)
+        let reaching = self.meal.stage == STARE or (self.meal.stage == DRAW and self.meal.bites == 0)
+        let throat = self.jaw + self.facing * ((if reaching { 0.22 } else { 0.134 }) * swallow - 0.078)
+        bones.push(Bone { model: "throat", start: throat, end: throat + self.facing * 0.216, width: 0.33 + 0.11 * self.meal.bulge })
+        let across = self.facing.cheek(self.tilt)
+        for sign in [-1.0, 1.0] {
+            let angle = self.gape * (1.0 + 0.16 * sign)
+            let out = across * sign
+            let forward = self.facing * cos(angle) + out * sin(angle)
+            let cheek = out * cos(angle) - self.facing * sin(angle)
+            let level = forward.cheek(0.0)
+            let roll = atan2(cheek.dot(forward.cross(level)), cheek.dot(level))
+            bones.push(Bone { model: "mouth", start: self.jaw, end: self.jaw + forward * 0.33, width: 0.39, tilt: roll })
+        }
+        return bones
+    }
+
+    pub fn spot(self) -> Spot {
+        return self.support
+    }
+
+    pub fn stepped(self) -> List<Point> {
+        return self.landed.copy()
+    }
+}

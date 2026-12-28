@@ -1,0 +1,410 @@
+/// What the Stitcher is up to: where it wants to go over the floor, the walls and the ceiling, and what it makes of being looked at. Nothing
+/// here looks at the world, so tests can run it. crawl.calx has it move.
+module hunt
+
+import calcite.attrs.{nbt}
+import crawl.{Room, Spot, Stance, Want}
+import stride.{Point}
+
+/// The six ways out of a block: down, up, and to each side. A face is an open block and the way to the wall it's on.
+const WAYS: [(i32, i32, i32); 6] = [(0, -1, 0), (0, 1, 0), (-1, 0, 0), (1, 0, 0), (0, 0, -1), (0, 0, 1)]
+const UP: i32 = 1
+
+/// It goes nearer while nobody looks.
+pub const STALKS: i32 = 0
+/// Someone looks, so it stays where it is.
+pub const FREEZES: i32 = 1
+/// Off to some other side of them, quickly.
+pub const SCUTTLES: i32 = 2
+/// Right at them.
+pub const RUSHES: i32 = 3
+pub const REARS: i32 = 4
+pub const STRIKES: i32 = 5
+/// Away, to where they can't see it. It's gone once it has got there.
+pub const FLEES: i32 = 6
+
+/// It has somebody. crawl.calx sees to that until it's done.
+pub const EATS: i32 = 7
+
+/// Steps of a tenth of a second it stays about before it has had enough.
+const LONG: i32 = 420
+
+fn cell(room: Room, face: i32) -> (i32, i32, i32) {
+    let c = face / 6
+    return (c % room.w, c / (room.w * room.d), c / room.w % room.d)
+}
+
+fn face_at(room: Room, x: i32, y: i32, z: i32, way: i32) -> i32 {
+    return ((y * room.d + z) * room.w + x) * 6 + way
+}
+
+/// Whether it can hold on there.
+fn holds(room: Room, x: i32, y: i32, z: i32, way: i32) -> bool {
+    let (dx, dy, dz) = WAYS[usize.wrap(way)]
+    return room.at(x, y, z) == 0 and room.at(x + dx, y + dy, z + dz) == 1
+}
+
+/// The middle of a face.
+pub fn spot(room: Room, face: i32) -> Spot {
+    let (x, y, z) = cell(room, face)
+    let (dx, dy, dz) = WAYS[usize.wrap(face % 6)]
+    let out = Point { x: f64(-dx), y: f64(-dy), z: f64(-dz) }
+    return Spot { at: Point { x: f64(x) + 0.5, y: f64(y) + 0.5, z: f64(z) + 0.5 } - out * 0.5, out: out }
+}
+
+/// The face nearest to a place on a surface, if it can hold on around there.
+pub fn face_of(room: Room, at: Spot) -> i32? {
+    var least = 4.0
+    var best: i32? = none
+    let p = at.at + at.out * 0.5
+    let (cx, cy, cz) = (i32.saturate(p.x.floor()), i32.saturate(p.y.floor()), i32.saturate(p.z.floor()))
+    for y in cy - 1..cy + 2 {
+        for z in cz - 1..cz + 2 {
+            for x in cx - 1..cx + 2 {
+                for way in 0..6 {
+                    if holds(room, x, y, z, way) {
+                        let face = face_at(room, x, y, z, way)
+                        let s = spot(room, face)
+                        let off = (s.at - at.at).length() + 0.3 * (s.out - at.out).length()
+                        if off < least {
+                            least = off
+                            best = some(face)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return best
+}
+
+/// The faces beside one: straight on, up the wall that's there, or around the edge.
+fn beside(room: Room, face: i32) -> List<i32> {
+    var out: List<i32> = []
+    let (x, y, z) = cell(room, face)
+    let way = face % 6
+    let (nx, ny, nz) = WAYS[usize.wrap(way)]
+    for t in 0..6 {
+        if t / 2 == way / 2 {
+            continue
+        }
+        let (dx, dy, dz) = WAYS[usize.wrap(t)]
+        let (ax, ay, az) = (x + dx, y + dy, z + dz)
+        if room.at(ax, ay, az) == 1 {
+            out.push(face_at(room, x, y, z, t))
+        } else if room.at(ax, ay, az) == 0 {
+            if holds(room, ax, ay, az, way) {
+                out.push(face_at(room, ax, ay, az, way))
+            } else if holds(room, ax + nx, ay + ny, az + nz, t / 2 * 2 + 1 - t % 2) {
+                out.push(face_at(room, ax + nx, ay + ny, az + nz, t / 2 * 2 + 1 - t % 2))
+            }
+        }
+    }
+    return out
+}
+
+/// Every face it can get to from one within so many steps: in which order, from which, and how far.
+struct Reach {
+    order: List<i32>
+    from: List<i32>
+    far: List<i32>
+}
+
+fn reach(room: Room, start: i32, most: i32) -> Reach {
+    let all = usize.wrap(room.w * room.d * 3 * 6)
+    var none_yet: List<i32> = []
+    none_yet.reserve(all)
+    for _ in 0..all {
+        none_yet.push(-1)
+    }
+    var r = Reach { order: [start], from: none_yet.copy(), far: none_yet }
+    r.far[usize.wrap(start)] = 0
+    var i = 0usize
+    while i < r.order.len() {
+        let face = r.order[i]
+        i += 1
+        let far = r.far[usize.wrap(face)]
+        if far >= most {
+            continue
+        }
+        for next in beside(room, face) {
+            if r.far[usize.wrap(next)] < 0 {
+                r.far[usize.wrap(next)] = far + 1
+                r.from[usize.wrap(next)] = face
+                r.order.push(next)
+            }
+        }
+    }
+    return r
+}
+
+/// Whether it's on a face. The end of a wall is close to both of its sides, so it has to have turned that way too, or it would leave that out
+/// and try to get right through.
+fn has_got_to(face: Spot, at: Spot) -> bool {
+    let off = (face.at - at.at).length()
+    let turned = face.out.x * at.out.x + face.out.y * at.out.y + face.out.z * at.out.z
+    return off < 0.35 or (off < 0.75 and turned > 0.5)
+}
+
+/// Whether nothing is between two places. What stands in the rooms doesn't count, as one sees over and past most of it.
+pub fn sees(room: Room, a: Point, b: Point) -> bool {
+    let to = b - a
+    let n = i32.saturate(to.length() * 6.0) + 1
+    for i in 1..n {
+        let p = a + to * (f64(i) / f64(n))
+        if room.at(i32.saturate(p.x.floor()), i32.saturate(p.y.floor()).max(0).min(2), i32.saturate(p.z.floor())) == 1 {
+            return false
+        }
+    }
+    return true
+}
+
+/// Whoever it's after: where their eyes are, which way they look, and how fast they come.
+pub struct Prey {
+    pub eyes: Point
+    pub gaze: Point
+    pub speed: f64
+}
+
+@nbt
+pub struct Hunt {
+    pub mood: i32 = 0
+    /// Steps until it does something else, and since it came.
+    pub left: i32 = 0
+    pub age: i32 = 0
+    /// The faces it still has to cross.
+    pub way: List<i32> = []
+    /// Steps in a row someone has looked at it, or hasn't, and that nothing of it could be seen.
+    pub watched: i32 = 0
+    pub alone: i32 = 0
+    pub hidden: i32 = 0
+    /// How often it has struck.
+    pub struck: i32 = 0
+    /// Steps it hasn't got on.
+    pub stuck: i32 = 0
+    pub was_x: f64 = 0.0
+    pub was_y: f64 = 0.0
+    pub was_z: f64 = 0.0
+    pub seed: u32 = 1
+}
+
+impl Hunt {
+    /// From 0 to 1.
+    pub fn roll(mut self) -> f64 {
+        var s = if self.seed == 0 { 1u32 } else { self.seed }
+        s ^= s << 13
+        s ^= s >> 17
+        s ^= s << 5
+        self.seed = s
+        return f64(s >> 8) / 16777216.0
+    }
+
+    fn turn_to(mut self, mood: i32, least: i32, most: i32) {
+        self.mood = mood
+        self.left = least + i32.saturate(self.roll() * f64(most - least))
+        self.way = []
+        self.stuck = 0
+    }
+
+    /// Where it comes from: somewhere they can't see, from where it can get to them. None if there's no such place.
+    pub fn lair(mut self, room: Room, prey: Prey) -> Spot? {
+        let below = Spot { at: Point { x: prey.eyes.x, y: 0.0, z: prey.eyes.z }, out: Point { y: 1.0 } }
+        let start = face_of(room, below) else return none
+        let r = reach(room, start, 18)
+        var best = -1.0
+        var found: Spot? = none
+        for face in r.order {
+            let far = r.far[usize.wrap(face)]
+            if far < 6 {
+                continue
+            }
+            let s = spot(room, face)
+            if sees(room, prey.eyes, s.at + s.out * 0.4) {
+                continue
+            }
+            // its body is long, so what's around there has to be hidden too
+            if beside(room, face).any(|near| sees(room, prey.eyes, spot(room, near).at + spot(room, near).out * 0.4)) {
+                continue
+            }
+            let much = self.roll() + (if face % 6 == 0 { 0.0 } else { 0.35 }) + (if far < 12 { 0.5 } else { 0.0 })
+            if much > best {
+                best = much
+                found = some(s)
+            }
+        }
+        return found
+    }
+
+    /// Picks somewhere to go that suits its mood.
+    fn plan(mut self, room: Room, at: Spot, prey: Prey) {
+        let start = face_of(room, at) else {
+            self.way = []
+            return
+        }
+        let r = reach(room, start, if self.mood == FLEES { 30 } else { 16 })
+        var best = -1.0e9
+        var goal = start
+        for face in r.order {
+            let far = f64(r.far[usize.wrap(face)])
+            if far < 2.0 {
+                continue
+            }
+            let s = spot(room, face)
+            let to = s.at - prey.eyes
+            let off = to.length()
+            var much = self.roll() * 1.6 - far * 0.06
+            if off < 1.3 {
+                continue
+            }
+            if self.mood == FLEES {
+                much += (if sees(room, prey.eyes, s.at + s.out * 0.4) { 0.0 } else { 9.0 }) + off * 0.25
+            } else {
+                let aside = 1.0 - (to.x * prey.gaze.x + to.y * prey.gaze.y + to.z * prey.gaze.z) / off
+                if self.mood == RUSHES {
+                    much -= 3.0 * (off - 2.0).abs()
+                } else if self.mood == SCUTTLES {
+                    much += (if face % 6 == start % 6 { 0.0 } else { 2.2 }) - 0.7 * (off - 3.6).abs()
+                } else {
+                    much += 1.5 * aside.min(1.2) + (if face % 6 == UP { 0.6 } else if face % 6 > UP { 0.8 } else { 0.0 }) - 0.8 * (off - (3.6 - 0.006 * f64(self.age)).max(2.2)).abs()
+                }
+            }
+            if much > best {
+                best = much
+                goal = face
+            }
+        }
+        var back: List<i32> = []
+        var face = goal
+        while face != start and face >= 0 {
+            back.push(face)
+            face = r.from[usize.wrap(face)]
+        }
+        back.reverse()
+        self.way = back
+    }
+
+    /// Makes up its mind, once in every step. `body` is where all of it is.
+    pub fn think(mut self, room: Room, at: Spot, body: List<Point>, prey: Prey) -> Want {
+        let luck = self.roll()
+        self.age += 1
+        self.left -= 1
+        let middle = at.at + at.out * 0.4
+        let to = middle - prey.eyes
+        let off = to.length()
+        let seen = body.any(|p| sees(room, prey.eyes, p))
+        let ahead = (to.x * prey.gaze.x + to.y * prey.gaze.y + to.z * prey.gaze.z) / off.max(0.01)
+        let looked = seen and ahead > 0.80
+        self.watched = if looked { self.watched + 1 } else { 0 }
+        self.alone = if looked { 0 } else { self.alone + 1 }
+        self.hidden = if seen { 0 } else { self.hidden + 1 }
+
+        let moved = (at.at - Point { x: self.was_x, y: self.was_y, z: self.was_z }).length()
+        self.stuck = if moved < 0.02 { self.stuck + 1 } else { 0 }
+        self.was_x = at.at.x
+        self.was_y = at.at.y
+        self.was_z = at.at.z
+
+        if self.age > LONG and self.mood != FLEES {
+            self.turn_to(FLEES, 0, 1)
+        }
+        if self.mood == STALKS {
+            if off < 1.7 or (prey.speed > 3.5 and off < 4.0 and looked) {
+                self.turn_to(if luck < 0.35 { REARS } else { SCUTTLES }, 5, 9)
+            } else if self.watched > 2 {
+                self.turn_to(FREEZES, 14, 60)
+            } else if off < 4.2 and self.alone > 25 and self.roll() < 0.05 {
+                self.turn_to(RUSHES, 40, 50)
+            }
+        } else if self.mood == FREEZES {
+            if off < 2.0 or (prey.speed > 3.5 and off < 3.5) {
+                self.turn_to(if luck < 0.5 { REARS } else { SCUTTLES }, 5, 9)
+            } else if self.alone > 5 + i32.saturate(self.roll() * 9.0) {
+                self.turn_to(STALKS, 0, 1)
+            } else if self.left <= 0 {
+                let r = self.roll()
+                if r < 0.40 {
+                    self.turn_to(SCUTTLES, 40, 60)
+                } else if r < 0.72 {
+                    self.turn_to(RUSHES, 40, 50)
+                } else if r < 0.88 {
+                    self.turn_to(REARS, 6, 12)
+                } else {
+                    self.turn_to(FLEES, 0, 1)
+                }
+            }
+        } else if self.mood == SCUTTLES {
+            if self.left <= 0 {
+                self.turn_to(STALKS, 0, 1)
+            }
+        } else if self.mood == RUSHES {
+            if off < 2.5 {
+                self.turn_to(if luck < 0.2 { REARS } else { STRIKES }, 7, 11)
+            } else if self.left <= 0 {
+                self.turn_to(STALKS, 0, 1)
+            }
+        } else if self.mood == REARS {
+            if self.left <= 0 {
+                self.turn_to(if off < 3.2 { STRIKES } else { SCUTTLES }, 7, 9)
+            }
+        } else if self.mood == STRIKES {
+            if self.left <= 0 {
+                self.struck += 1
+                let enough = self.struck > 1 or luck < 0.5
+                self.turn_to(if enough { FLEES } else { SCUTTLES }, 30, 50)
+            }
+        }
+
+        let goes = self.mood == STALKS or self.mood == SCUTTLES or self.mood == RUSHES or self.mood == FLEES
+        if goes {
+            // what it has got to
+            while not self.way.is_empty() and has_got_to(spot(room, self.way[0]), at) {
+                _ = self.way.remove(0)
+            }
+            // another way each time would have it turn back and forth, so only once this one doesn't lead to them any more
+            let astray = self.mood == RUSHES and not self.way.is_empty() and (spot(room, self.way[self.way.len() - 1]).at - prey.eyes).length() > 3.4
+            let again = (astray and self.age % 6 == 0) or (self.mood == FLEES and self.age % 15 == 0 and self.hidden == 0)
+            if self.way.is_empty() and self.mood == SCUTTLES and self.left < 30 {
+                self.turn_to(STALKS, 0, 1)
+            }
+            if again or self.stuck > 14 or (self.way.is_empty() and (self.mood != STALKS or self.roll() < 0.12)) {
+                self.stuck = 0
+                self.plan(room, at, prey)
+            }
+        }
+        let stance = if self.mood == REARS {
+            Stance.Rear
+        } else if self.mood == STRIKES {
+            Stance.Strike
+        } else if goes and not self.way.is_empty() {
+            Stance.Walk
+        } else {
+            Stance.Still
+        }
+        let pace = if self.mood == FLEES {
+            7.5
+        } else if self.mood == RUSHES {
+            7.0
+        } else if self.mood == SCUTTLES {
+            5.5
+        } else {
+            1.1 + 0.8 * (off - 2.5).max(0.0).min(3.0)
+        }
+        let fear = if self.mood == FLEES { 1.0 } else if self.mood == SCUTTLES { 0.7 } else if self.mood == RUSHES { 0.45 } else { 0.1 }
+        return Want { way: self.way[..self.way.len().min(6)].map(|face| spot(room, face)), pace: pace, look: prey.eyes, stance: stance, fear: fear }
+    }
+
+    /// It has caught them.
+    pub fn eats(mut self) {
+        self.turn_to(EATS, 0, 1)
+    }
+
+    /// And is done with them.
+    pub fn fed(mut self) {
+        self.turn_to(FLEES, 0, 1)
+    }
+
+    /// Whether it can go for good: it's off, and for a while nothing of it was to be seen from where they are.
+    pub fn is_gone(self) -> bool {
+        return self.mood == FLEES and self.hidden > 8
+    }
+}

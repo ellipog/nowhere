@@ -11,6 +11,7 @@
 #include <backrooms:there.glsl>
 #include <backrooms:pieces.glsl>
 #include <backrooms:lamps.glsl>
+#include <backrooms:glass.glsl>
 #include <backrooms:water.glsl>
 #if defined(GLINT) && !defined(GLINT_SPECIAL) && !defined(OIT_ALPHA_ONLY)
 // Furniture that's shown as items goes with what shines, so there's a program for just that
@@ -46,7 +47,9 @@ layout(location = 5) out vec3 normal;
 layout(location = 6) out vec2 area;
 // How bright the lamps are, the light there, and what it is: something in the level, 1 for what's on the screen, 2 for a sheet that someone
 // reads, 3 for a thing that's of the level itself, 4 for the rooms, and 5 for those one sees out of a lift's car, with what that does in its
-// light. 10 is for all that's outside of the level, with the game's own light in `wide`
+// light. 6 is for what's in the floor, and 6.5 if it's see-through. 6.25 is for a shadow, as dark as `color` is see-through.
+// 7 is for what's in a mirror, which has what in_mirror needs in `wide`. 10
+// is for all that's outside of the level, with the game's own light in `wide`
 layout(location = 7) flat out vec4 lit;
 layout(location = 8) out float plain;
 // What makes a depth of a place, for the rooms
@@ -140,6 +143,8 @@ void main() {
     int faces = is_color(20.0) ? 1 : is_color(23.0) ? 2 : is_color(26.0) ? 3 : is_color(29.0) ? 4 : 0;
     bool rooms = is_color(7.0) || faces > 0;
     bool thing = is_color(253.0);
+    // nothing else in there has this much of the sky's light, except for furniture, which is far up
+    bool stitcher = inside && UV2.y >> 4 == 14 && Position.y < 512.0;
     if (sign_ || cue) {
         // someone holds a sheet of paper, which the camcorder has to know: a few pixels in a corner, right before the camera
         vec4 close = ProjMat * vec4(0.0, 0.0, -0.06, 1.0);
@@ -201,6 +206,41 @@ void main() {
     mat4 back = inverse(all_);
     vec4 center = back * vec4(0.0, 0.0, 1.0, 0.0);
     origin = abs(center.w) > 1e-9 ? center.xyz / center.w : vec3(0.0);
+    if (stitcher) {
+        // The Stitcher. Each of its models is there three times: as it is, for the floor and for a mirror
+        ivec3 c = ivec3(Color.rgb * 255.0 + 0.5);
+        color = vec4(1.0);
+        lit.w = 0.0;
+        if (c == ivec3(40, 41, 42)) {
+            float up = float(CameraBlockPos.y - 64) - CameraOffset.y;
+            eye = in_water(eye, origin, up, vec2(CameraBlockPos.xz - part_of(CameraBlockPos.xz, 240) * 240) - CameraOffset.xz, GameTime * 1200.0);
+            gl_Position = all_ * vec4(eye, 1.0);
+            vec3 way = eye - origin;
+            vec2 on = (origin + way * min((-up - origin.y) / min(way.y, -0.01), 1.0)).xz - CameraOffset.xz;
+            area = area_at(CameraBlockPos.xz + ivec2(floor(on)), fract(on));
+            lit.w = 6.5;
+        } else if (c.r == 44) {
+            // whoever is being eaten sees less and less: this is before all else
+            int n = gl_VertexIndex & 3;
+            gl_Position = vec4(n > 1 ? 1.0 : -1.0, n == 0 || n == 3 ? 1.0 : -1.0, 0.9999, 1.0);
+            color = vec4(0.0, 0.0, 0.0, float(c.g) / 255.0);
+            lit.w = 6.125;
+        } else if (c.r == 43) {
+            color = vec4(1.0, 1.0, 1.0, float(c.g) / 255.0);
+            lit.w = 6.25;
+        } else if (c != ivec3(37, 38, 39)) {
+            vec3 seen;
+            vec3 close;
+            if (reflected(Position, -CameraOffset, CameraBlockPos, c, origin, seen, close, wide)) {
+                eye = seen;
+                gl_Position = all_ * vec4(close, 1.0);
+                lit.w = 7.0;
+            } else {
+                gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            }
+        }
+        return;
+    }
     if (lit.w == 0.0 && lit.z > 0.99 && in_the_floor(Position.y - CameraOffset.y + float(CameraBlockPos.y))) {
         // what someone's image in the floor holds, as entity.vsh has those
         float up = float(CameraBlockPos.y - 64) - CameraOffset.y;

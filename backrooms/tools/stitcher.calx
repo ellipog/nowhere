@@ -1,0 +1,342 @@
+// calx run --release tools/stitcher.calx
+// Each part runs from 0 to 16 along Y. The plugin stretches it between two moving joints.
+
+import noise.{clouds, hash, smooth}
+import place.{enter}
+import std.fs.{write_text}
+import std.image.{Image, Kind}
+import std.math.{PI, atan2, cos, sin}
+
+const ROOT: str = "pack/assets/nowhere"
+const PITCH: i32 = 0
+const HIDE: i32 = 1
+const WIRE: i32 = 2
+const SCAR: i32 = 3
+const GRISTLE: i32 = 4
+const THREAD: i32 = 5
+const PAPER: i32 = 0
+const ROOTS: i32 = 1
+const ENAMEL: i32 = 2
+const GUM: i32 = 3
+const THROAT: i32 = 4
+const FOLD: i32 = 5
+
+/// Six material swatches. The split, ridges, tooth sockets and teeth are all geometry.
+fn tissue(x: i32, y: i32, grain: f64) -> [f64; 3] {
+    let tile = x / 80 + 2 * (y / 80).min(2)
+    let u = f64(x % 80) / 80.0
+    let v = f64(y % 80) / 80.0
+    let fibre = clouds(u, v, 23, 4, 4, 31 + tile)
+    let dirt = clouds(u, v, 4, 5, 5, 16 + tile)
+    let ridge = sin(u * 3.14) * sin(v * 3.14)
+    let stain = smooth(0.54, 0.73, dirt + 0.17 * (grain - 0.5))
+    let base = [[194, 177, 134], [118, 96, 62], [230, 218, 182], [89, 49, 32], [17, 11, 8], [62, 44, 30]][usize.wrap(tile)]
+    let light = 0.48 + 0.32 * fibre + 0.19 * grain + 0.32 * ridge - 0.22 * stain
+    return [f64(base[0]) * light, f64(base[1]) * light * (1.0 - stain * 0.1), f64(base[2]) * light * (1.0 - stain * 0.24)]
+}
+
+/// One continuous hide across the body and limbs. The first strip is reserved for deep shadows.
+fn parchment(x: i32, y: i32, grain: f64) -> [f64; 3] {
+    let u = f64(x) / 96.0
+    let v = f64(y) / 256.0
+    let patch = clouds(u, v, 5, 9, 5, 73)
+    let grainy = clouds(u, v, 29, 30, 4, 24)
+    let strand = u * 5.3 + 0.23 * sin(v * 13.0 + u * 17.0) + (grainy - 0.5) * 0.21
+    let vein = 1.0 - smooth(0.012, 0.059, (strand - strand.floor() - 0.5).abs())
+    let crease = v * 9.0 + 0.28 * sin(u * 14.0 + 6.0 * v) + 0.16 * (grainy - 0.5)
+    let fold = 1.0 - smooth(0.0, 0.088, (crease - crease.floor() - 0.5).abs())
+    let mould = smooth(0.53, 0.74, patch + 0.12 * grain)
+    let bruise = smooth(0.45, 0.70, grainy) * (1.0 - smooth(0.0, 0.17, (v - 0.108).abs()))
+    let shade = (0.50 + 0.52 * grainy + 0.23 * grain - 0.36 * mould - 0.21 * vein - 0.36 * fold * patch) * (if x < 16 { 0.18 } else { 1.0 })
+    return [171.0 * shade, (152.0 - 33.0 * bruise - 11.0 * mould) * shade, (119.0 - 38.0 * bruise - 24.0 * mould + 7.0 * vein) * shade]
+}
+
+fn skin() ! Error {
+    var pixels: List<u8> = []
+    for y in 0..256 {
+        for x in 0..256 {
+            let grain = hash(x, y, 39)
+            let colour = if x >= 96 {
+                tissue(x - 96, y, grain)
+            } else {
+                parchment(x, y, grain)
+            }
+            for c in colour {
+                pixels.push(u8.wrap(i32.saturate(c).min(255)))
+            }
+            pixels.push(255)
+        }
+    }
+    var hide = Image.from_pixels(256, 256, Kind.Rgba, pixels)
+    try hide.save("{ROOT}/textures/item/stitcher.png")
+    for i in 0usize..256usize * 256usize {
+        hide.pixels[4 * i + 3] = 250
+    }
+    try hide.save("{ROOT}/textures/item/stitcher_wet.png")
+}
+
+struct Part {
+    boxes: List<String> = []
+}
+
+impl Part {
+    /// A slat spun around the long axis, offset from its centre by `radius`.
+    fn slat(mut self, colour: i32, low: f64, high: f64, wide: f64, deep: f64, radius: f64, angle: i32) {
+        let u = f64(colour)
+        let v = (16.0 - high).max(0.0)
+        let bottom = (16.0 - low).min(16.0)
+        let faces = ["up", "down", "east", "west", "north", "south"].map(|side| "\"{side}\":\{\"texture\":\"#0\",\"uv\":[{u},{v},{u + 1.0},{bottom}]\}")
+        let quarter = (angle + 45) / 90
+        let (dx, dz) = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)][usize.wrap(quarter % 4)]
+        let (x, z) = (8.0 + radius * dx, 8.0 + radius * dz)
+        let (w, d) = if quarter % 2 == 0 { (wide * 0.5, deep * 0.5) } else { (deep * 0.5, wide * 0.5) }
+        self.boxes.push("    \{\"from\":[{x - w},{low},{z - d}],\"to\":[{x + w},{high},{z + d}],\"rotation\":\{\"origin\":[8,8,8],\"axis\":\"y\",\"angle\":{angle - quarter * 90}\},\"faces\":\{{faces.join(",")}\}\}")
+    }
+
+    /// Follow the bowed centreline with overlapping lengths of skin. V runs along
+    /// the entire bone so that a stain continues over the next change of slope.
+    fn tendon(mut self, a: (f64, f64), b: (f64, f64), width: f64, depth: f64, offset: f64, shin: bool) {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+        let (x, y, z) = (8.0 + (a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5, 8.0 + offset)
+        let (w, d, h) = (width * 0.5, depth * 0.5, (dx * dx + dy * dy).sqrt() * 0.5)
+        let angle = -atan2(dx, dy) * 180.0 / PI
+        let row = if shin { 8.0 + y } else { 16.0 - y }
+        // The game leaves out a whole model if one of its faces reaches out of the texture
+        let v = (row - h).max(0.02).min(15.5)
+        let bottom = (row + h).min(15.98)
+        var faces: List<String> = []
+        for (i, side) in ["north", "east", "south", "west", "up", "down"].enumerate() {
+            let u = 1.04 + f64.nearest(i % 4) * 1.22
+            let low = if i == 4 { v + 0.42 } else { bottom }
+            let high = if i == 5 { bottom - 0.42 } else { v }
+            let (v0, v1) = if shin { (low, high) } else { (high, low) }
+            faces.push("\"{side}\":\{\"texture\":\"#0\",\"uv\":[{u},{v0},{u + 1.22},{v1}]\}")
+        }
+        self.boxes.push("    \{\"from\":[{x - w},{y - h},{z - d}],\"to\":[{x + w},{y + h},{z + d}],\"rotation\":\{\"origin\":[{x},{y},{z}],\"axis\":\"z\",\"angle\":{angle}\},\"faces\":\{{faces.join(",")}\}\}")
+    }
+
+    /// Local coordinates about the hinge: X across the bite, Y forward, Z up.
+    fn plate(mut self, tile: i32, centre: (f64, f64, f64), size: (f64, f64, f64), axis: str, angle: i32) {
+        let (x, y, z) = (8.0 + centre.0, centre.1, 8.0 + centre.2)
+        let (w, d, h) = (size.0 * 0.5, size.1 * 0.5, size.2 * 0.5)
+        let u = 6.1 + 5.0 * f64(tile % 2)
+        let v = 0.1 + 5.0 * f64(tile / 2)
+        let faces = ["up", "down", "east", "west", "north", "south"].map(|side| "\"{side}\":\{\"texture\":\"#0\",\"uv\":[{u},{v},{u + 4.8},{v + 4.8}]\}")
+        self.boxes.push("    \{\"from\":[{x - w},{y - d},{z - h}],\"to\":[{x + w},{y + d},{z + h}],\"rotation\":\{\"origin\":[{x},{y},{z}],\"axis\":\"{axis}\",\"angle\":{angle}\},\"faces\":\{{faces.join(",")}\}\}")
+    }
+
+    fn ring(mut self, colour: i32, low: f64, high: f64, diameter: f64) {
+        self.slat(colour, low, high, diameter, diameter * 0.415, 0.0, 0)
+        self.slat(colour, low + 0.01, high - 0.01, diameter * 0.415, diameter, 0.0, 0)
+        self.slat(colour, low + 0.02, high - 0.02, diameter, diameter * 0.415, 0.0, -45)
+        self.slat(colour, low + 0.03, high - 0.03, diameter, diameter * 0.415, 0.0, 45)
+    }
+
+    fn save(self, part: str) ! Error {
+        let name = "stitcher_{part}"
+        let elements = self.boxes.join(",\n").replace("\"texture\":", "\"tintindex\":0,\"texture\":")
+        try write_text("{ROOT}/models/item/{name}.json", "\{\n  \"textures\":\{\"0\":\"nowhere:item/stitcher\",\"particle\":\"nowhere:item/stitcher\"\},\n  \"elements\":[\n{elements}\n  ]\n\}\n")
+        try write_text("{ROOT}/models/item/{name}_wet.json", "\{\"parent\":\"nowhere:item/{name}\",\"textures\":\{\"0\":\"nowhere:item/stitcher_wet\"\}\}\n")
+        // All three passes use the same interpolated pose. item.vsh projects the second into the floor and the third into glass.
+        let item = "\{\"type\":\"minecraft:model\",\"model\":\"nowhere:item/{name}\",\"tints\":["
+        let real = "{item}\{\"type\":\"minecraft:constant\",\"value\":{0x252627}\}]\}"
+        let wet = item.replace("item/{name}", "item/{name}_wet")
+        let floor = "{wet}\{\"type\":\"minecraft:constant\",\"value\":{0x28292A}\}]\}"
+        let glass = "{item}\{\"type\":\"minecraft:custom_model_data\",\"index\":0,\"default\":0\}]\}"
+        try write_text("{ROOT}/items/{name}.json", "\{\"model\":\{\"type\":\"minecraft:composite\",\"models\":[{real},{floor},{glass}]\}\}\n")
+    }
+}
+
+fn main() ! Error {
+    _ = try enter()
+    try skin()
+    var rib = Part {}
+    rib.ring(WIRE, -1.8, 17.3, 8.8)
+    rib.ring(SCAR, 1.3, 13.6, 11.2)
+    rib.ring(HIDE, 4.1, 11.2, 13.5)
+    // Strips of skin curl back over the rib. Vary the exposed ends rather than
+    // running the same parallel strands the whole length of the spine.
+    for i in 0..12 {
+        let r = hash(i, 2, 35)
+        let angle = i * 30 + i32.saturate(14.0 * r)
+        let y = 2.6 + 4.4 * hash(i, 8, 7)
+        rib.slat([HIDE, WIRE, THREAD, SCAR, HIDE][usize.wrap(i % 5)], y - 3.6 * r, y + 6.2 + 4.8 * r, 1.9 + r * 1.6, 2.5, 6.1 + r, angle)
+        if i % 3 != 0 {
+            rib.slat(if i % 2 == 0 { GRISTLE } else { WIRE }, y + 0.2, y + 2.7, 1.3, 3.2 + r, 7.1 + r, angle + 5)
+            rib.slat(HIDE, y - 3.1 * r, y + 1.5, 0.87, 1.08, 8.2 + r, angle + 6)
+        }
+    }
+    try rib.save("rib")
+
+    var thigh = Part {}
+    thigh.tendon((-0.11, -0.47), (1.06, 3.83), 1.68, 1.69, -0.03, false)
+    thigh.tendon((0.24, 0.35), (0.82, 5.26), 1.37, 1.92, 0.11, false)
+    thigh.tendon((0.72, 2.68), (1.44, 6.92), 1.42, 1.36, 0.23, false)
+    thigh.tendon((0.36, 2.79), (1.18, 7.78), 0.81, 1.53, 0.14, false)
+    thigh.tendon((1.25, 5.78), (1.20, 9.9), 1.08, 1.13, 0.34, false)
+    thigh.tendon((1.33, 8.47), (0.41, 13.91), 0.95, 0.97, 0.28, false)
+    thigh.tendon((1.34, 6.16), (0.26, 14.62), 0.59, 0.62, -0.094, false)
+    thigh.tendon((0.81, 11.76), (0.04, 15.86), 1.21, 1.13, 0.10, false)
+    thigh.tendon((0.27, 13.77), (-0.12, 16.54), 1.57, 1.36, -0.15, false)
+    thigh.tendon((0.06, 14.78), (0.08, 16.78), 1.32, 1.75, 0.04, false)
+    // Two unequal condyles either side of the crease.
+    thigh.plate(ROOTS, (0.0, 15.82, 0.0), (2.07, 1.49, 1.59), "z", 17)
+    thigh.plate(PAPER, (0.41, 15.87, 0.27), (1.15, 1.71, 1.58), "y", 25)
+    thigh.plate(ROOTS, (-0.47, 15.82, 0.21), (1.04, 1.89, 1.62), "y", -32)
+    thigh.plate(FOLD, (-0.13, 16.57, -0.08), (1.59, 0.45, 1.24), "z", -14)
+    try thigh.save("thigh")
+
+    var shin = Part {}
+    // Y=8 is the display's pivot. Turning about the tip keeps it still between packets.
+    shin.plate(ROOTS, (0.02, -7.84, 0.0), (1.53, 1.96, 1.42), "x", -13)
+    shin.plate(PAPER, (-0.12, -7.58, -0.37), (1.21, 1.86, 0.85), "z", 18)
+    shin.tendon((0.13, -8.36), (-0.69, -4.44), 1.28, 1.18, 0.01, true)
+    shin.tendon((-0.52, -6.22), (-1.18, -2.78), 1.08, 1.33, 0.23, true)
+    shin.tendon((-0.89, -4.73), (-1.38, -1.47), 1.05, 1.02, 0.31, true)
+    shin.tendon((-0.63, -5.31), (-0.85, -0.81), 0.56, 0.65, 0.17, true)
+    shin.tendon((-1.33, -2.79), (-1.11, 1.82), 0.72, 0.83, 0.24, true)
+    shin.tendon((-1.24, 0.42), (-0.53, 4.78), 0.63, 0.64, 0.17, true)
+    shin.tendon((-0.81, 3.01), (-0.16, 6.17), 0.47, 0.55, 0.10, true)
+    shin.tendon((-0.49, 4.76), (-0.17, 6.72), 0.61, 0.60, 0.02, true)
+    shin.tendon((-0.23, 6.06), (-0.06, 7.31), 0.37, 0.38, 0.0, true)
+    shin.tendon((-0.08, 7.24), (0.0, 7.73), 0.16, 0.16, 0.0, true)
+    shin.tendon((-0.02, 7.68), (0.0, 7.95), 0.033, 0.033, 0.0, true)
+    try shin.save("shin")
+
+    // Three fingers and one short reversed toe. Local Y=0 is the contact plane.
+    var claw = Part {}
+    claw.plate(ROOTS, (0.0, 2.32, 0.0), (9.4, 4.64, 10.7), "y", -17)
+    claw.plate(PAPER, (-0.21, 5.57, -0.43), (6.6, 5.6, 6.9), "y", 18)
+    claw.plate(ROOTS, (0.22, 8.43, -0.31), (4.1, 5.34, 4.51), "y", -6)
+    for (x, z, angle, length) in [(-5.6, 7.72, -36, 13.9), (0.29, 9.1, -3, 17.3), (5.16, 6.32, 32, 12.9), (-3.68, -6.34, 25, 11.4)] {
+        let r = f64(angle) * PI / 180.0
+        let tip = (length * 0.5 + 1.1) * (if z < 0.0 { -1.0 } else { 1.0 })
+        claw.plate(ROOTS, (x, 1.68, z), (2.74, 3.36, length), "y", angle)
+        claw.plate(PAPER, (x, 3.45, z), (1.89, 2.41, length * 0.56), "y", angle)
+        claw.plate(FOLD, (x + tip * sin(r), 1.19, z + tip * cos(r)), (1.87, 2.38, 4.0), "y", angle)
+    }
+    try claw.save("claw")
+
+    var arm = Part {}
+    arm.ring(WIRE, -1.12, 3.2, 9.45)
+    arm.tendon((0.2, 0.5), (1.06, 6.74), 8.64, 8.4, 0.22, false)
+    arm.tendon((1.12, 1.27), (3.08, 7.36), 6.1, 6.41, 1.29, false)
+    arm.tendon((-1.71, 1.9), (0.36, 9.3), 5.15, 6.93, -1.3, false)
+    arm.tendon((1.48, 5.31), (1.21, 10.55), 7.32, 7.78, 0.29, false)
+    arm.tendon((2.57, 7.63), (1.4, 14.2), 5.5, 5.69, 0.69, false)
+    arm.tendon((0.96, 8.32), (-0.94, 15.18), 4.87, 6.15, -0.43, false)
+    arm.tendon((1.88, 5.71), (0.76, 15.05), 1.27, 2.13, 3.42, false)
+    arm.ring(SCAR, 13.9, 16.67, 8.35)
+    arm.plate(ROOTS, (0.39, 15.84, 0.0), (7.02, 2.39, 6.38), "y", 25)
+    try arm.save("arm")
+
+    var palm = Part {}
+    palm.ring(WIRE, -2.1, 17.4, 10.7)
+    palm.ring(HIDE, 2.8, 15.5, 13.2)
+    palm.ring(THREAD, 7.6, 13.8, 14.6)
+    for i in 0..6 {
+        palm.slat(if i % 2 == 0 { GRISTLE } else { HIDE }, 5.3 + f64(i) * 0.29, 16.6, 2.6, 2.3, 6.2, i * 60)
+    }
+    try palm.save("palm")
+
+    var finger = Part {}
+    finger.ring(HIDE, -0.9, 6.7, 12.1)
+    finger.ring(WIRE, 6.1, 12.4, 9.4)
+    finger.ring(SCAR, 10.6, 12.6, 10.6)
+    finger.slat(THREAD, 0.3, 11.4, 4.8, 4.2, 4.3, 13)
+    finger.slat(GRISTLE, 11.8, 15.05, 6.8, 7.1, 1.6, 180)
+    finger.slat(PITCH, 14.8, 16.0, 4.7, 3.9, 3.2, 180)
+    try finger.save("finger")
+
+    var neck = Part {}
+    neck.ring(WIRE, -2.0, 18.0, 5.0)
+    for i in 0..9 {
+        let r = hash(i, 2, 18)
+        neck.slat([HIDE, WIRE, THREAD][usize.wrap(i % 3)], -1.6 * r, 12.0 + r * 8.0, 0.55 + r, 0.85, 2.2 + r * 0.62, i * 40)
+    }
+    try neck.save("neck")
+
+    // The throat stays with the neck when the two cheeks peel away from it.
+    var throat = Part {}
+    throat.ring(WIRE, -4.6, 3.8, 8.3)
+    throat.ring(WIRE, -2.8, 7.4, 11.6)
+    throat.ring(PITCH, 2.5, 11.1, 14.1)
+    throat.plate(THROAT, (0.0, 10.4, 0.0), (8.7, 2.1, 9.3), "y", 17)
+    for i in 0..11 {
+        let r = hash(i, 9, 16)
+        throat.slat(PITCH, 4.1 + r, 11.8 + r * 3.5, 1.6 + r * 1.3, 1.7, 5.5 + r, i * 33 + i32.saturate(11.0 * r))
+    }
+    throat.plate(FOLD, (3.84, 10.6, -2.15), (2.4, 6.1, 4.31), "y", 25)
+    throat.plate(FOLD, (-3.18, 10.5, 3.2), (4.83, 3.57, 1.74), "y", -38)
+    // Something presses a palm against the teeth from the inside.
+    throat.plate(GUM, (-0.74, 13.36, -3.04), (2.73, 6.8, 2.74), "z", -12)
+    throat.plate(ROOTS, (-0.25, 16.6, -2.35), (2.3, 4.24, 2.08), "x", 27)
+    throat.plate(PAPER, (0.01, 18.86, -0.67), (3.67, 2.52, 3.45), "x", -14)
+    throat.plate(PAPER, (1.98, 19.3, -0.91), (1.1, 1.89, 2.3), "y", 41)
+    throat.plate(ENAMEL, (2.97, 19.84, 0.21), (0.81, 1.52, 1.57), "y", 30)
+    for i in 0..4 {
+        let x = f64(i) - 1.5
+        let length = [2.03, 3.07, 3.8, 3.23][usize.wrap(i)]
+        let lean = i32.saturate(x * 14.0)
+        let y = 18.93 + 0.44 * x
+        throat.plate(PAPER, (x * 0.96, y, 0.92), (0.91, 1.91, 1.64), "y", lean)
+        throat.plate(ENAMEL, (x * 1.34, y + 0.48, 1.29 + length * 0.39), (0.68, 1.43, length), "y", lean)
+        throat.plate(PAPER, (x * 1.55, y + 1.46, 1.13 + length * 0.84), (0.64, 2.04, 1.28), "x", 32)
+    }
+    try throat.save("throat")
+
+    // A single valve, mounted twice, half a turn apart. One end hooks over
+    // the opposite jaw. The other is short and has a second row of teeth.
+    var jaw = Part {}
+    jaw.plate(FOLD, (3.25, 5.8, 0.0), (5.9, 11.8, 10.8), "z", -9)
+    jaw.plate(ROOTS, (4.1, 4.1, 1.4), (4.6, 9.3, 11.5), "x", 15)
+    // Fold the occiput around the neck. These plates stay on their half of the
+    // hinge; they overlap behind the throat when the front opens.
+    jaw.plate(ROOTS, (3.56, -0.21, 0.6), (5.46, 6.39, 9.49), "z", -31)
+    jaw.plate(PAPER, (5.14, 0.91, 1.2), (3.17, 6.75, 6.8), "z", -27)
+    jaw.plate(PAPER, (2.79, 0.87, 5.64), (4.46, 6.9, 3.49), "x", 36)
+    jaw.plate(ROOTS, (2.1, -2.43, 2.88), (4.08, 4.51, 5.12), "x", 31)
+    jaw.plate(ROOTS, (1.49, -3.74, -0.54), (3.5, 3.83, 5.12), "z", -22)
+    jaw.plate(FOLD, (0.71, -4.24, 2.02), (0.95, 4.75, 4.37), "x", 30)
+    jaw.plate(PAPER, (3.2, -2.34, -2.22), (3.46, 4.51, 4.66), "z", -38)
+    jaw.plate(THROAT, (2.1, 8.0, -0.15), (2.65, 10.6, 12.7), "z", -6)
+    jaw.plate(GUM, (2.85, 11.3, -0.3), (2.7, 5.3, 12.2), "x", -7)
+    jaw.plate(FOLD, (4.4, 8.4, -1.8), (3.9, 8.2, 10.3), "y", -12)
+    // Vaulted shell, temple, exposed join, and the ragged tip over the crown.
+    jaw.plate(PAPER, (4.3, 8.2, 5.6), (5.4, 10.7, 4.8), "y", -24)
+    jaw.plate(PAPER, (2.0, 8.5, 7.6), (4.0, 10.8, 3.1), "x", -13)
+    jaw.plate(ROOTS, (3.7, 4.7, 7.9), (2.3, 8.9, 1.65), "x", -27)
+    jaw.plate(PAPER, (1.48, 11.9, 7.9), (3.25, 8.7, 1.95), "z", 21)
+    jaw.plate(ENAMEL, (-0.34, 15.3, 7.68), (1.25, 3.1, 1.02), "z", 38)
+    jaw.plate(ROOTS, (5.9, 4.5, 0.35), (3.3, 9.9, 8.42), "z", -16)
+    jaw.plate(PAPER, (6.84, 8.77, 1.14), (2.34, 8.7, 6.5), "z", 9)
+    jaw.plate(ROOTS, (5.67, 7.75, -1.94), (1.31, 8.97, 5.8), "z", 7)
+    jaw.plate(PAPER, (6.44, 6.29, -1.78), (1.94, 5.3, 4.33), "x", 38)
+    jaw.plate(ROOTS, (7.29, 4.83, 1.86), (1.17, 5.36, 4.98), "z", -16)
+    jaw.plate(FOLD, (7.87, 6.43, 0.07), (0.49, 2.12, 3.86), "x", 34)
+    jaw.plate(ROOTS, (6.64, 8.9, -3.06), (1.81, 9.2, 3.38), "y", 22)
+    jaw.plate(PAPER, (5.08, 7.4, -5.1), (3.1, 9.9, 3.47), "y", 31)
+    jaw.plate(ROOTS, (2.84, 7.09, -6.1), (3.7, 9.6, 1.9), "x", 17)
+    jaw.plate(PAPER, (5.44, 12.4, -3.6), (2.25, 6.2, 1.48), "z", 24)
+    jaw.plate(PAPER, (5.56, 13.2, 3.68), (3.03, 4.47, 2.89), "y", -33)
+    jaw.plate(FOLD, (4.94, 12.73, 0.18), (3.92, 2.84, 4.27), "z", 14)
+    jaw.plate(THROAT, (5.21, 14.06, 0.4), (2.41, 1.47, 2.26), "y", 17)
+    jaw.plate(PAPER, (6.57, 13.3, -1.6), (1.03, 3.41, 4.96), "y", 24)
+    jaw.plate(ROOTS, (3.9, 13.4, -0.43), (1.16, 5.1, 8.7), "x", -7)
+    // Uneven roots and chipped tips. Offset the bite so the teeth interleave.
+    for i in 0..10 {
+        let r = hash(7, i, 13)
+        let z = (f64(i) - 4.72) * 1.24 + (r - 0.5) * 0.24
+        let y = 15.38 + 1.2 * r + z * 0.092 - 0.057 * z * z
+        let x = 2.1 + 0.46 * sin(z) - 0.019 * z * z
+        let angle = i32.saturate(19.0 * r) - 6
+        jaw.plate(if i % 3 == 1 { FOLD } else { GUM }, (x + 0.9, y - 1.32, z), (1.8, 3.81, 1.43), "z", -angle)
+        jaw.plate(if i % 3 == 2 { ROOTS } else { PAPER }, (x, y, z), (1.94, 1.14 + r, 0.68 + 0.37 * r), "z", -angle)
+        let length = if i == 2 or i == 8 { 2.55 } else { 0.51 + r * 1.34 }
+        jaw.plate(ENAMEL, (x - 0.79 - length * 0.5, y + 0.18, z + 0.059), (length, 0.77 + 0.41 * r, 0.36 + 0.22 * r), "z", 11 + angle)
+        if i < 6 {
+            jaw.plate(ROOTS, (1.67, y - 3.64, z + 0.47), (2.46, 0.62, 0.46), "z", 24 + angle)
+        }
+    }
+    try jaw.save("mouth")
+}

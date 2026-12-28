@@ -1,0 +1,102 @@
+/// Somebody's body in ten parts that go wherever they're put, for what the Stitcher does with it.
+///
+/// Each is the item of a player's head, as the game draws that with their own skin. entity.fsh has it show another part of the skin, by how
+/// much further up it is than it should be.
+module doll
+
+import calcite.{AbiError, Player, REGISTRY_ITEM, RegionCtx, Vec3, World}
+import calcite.kit.{Particle}
+import mirror.{put_profile}
+import sight.{ADD, DATA, send, varint}
+import std.bytes.{put_f32_be, put_f64_be}
+import stride.{Point}
+
+const DISPLAY: usize = 75
+/// Whose head it is, among what an item can have.
+const PROFILE: usize = 73
+/// How far up one part is from the next.
+const APART: f64 = 512.0
+/// How much smaller a player is than their model.
+const SIZE: f64 = 0.9375
+pub const PARTS: usize = 10
+
+/// One part: which, counted from the head, the middle of it, how it's turned, and whether there's anything of it.
+pub struct Piece {
+    pub part: usize
+    pub at: Point
+    pub turn: [f64; 4]
+    pub shown: bool
+    pub cut: usize = 0
+    pub burst: (World, Point, Point)? = none
+}
+
+/// A direction turned as `q` says.
+fn turned(q: [f64; 4], v: Point) -> Point {
+    let u = Point { x: q[0], y: q[1], z: q[2] }
+    let t = u.cross(v) * 2.0
+    return v + t * q[3] + u.cross(t)
+}
+
+/// Shows somebody one part. `anchor` is where all of them are kept, `number` which of the client's own things it is, and `light` how lit it
+/// is, from 0 to 15.
+pub fn show(ctx: RegionCtx, to: Player, whose: Player, slim: bool, piece: Piece, anchor: Point, number: usize, light: usize, first: bool, ticks: u8) ! AbiError {
+    if first {
+        var add: List<u8> = []
+        varint(mut add, number)
+        add.extend([0x6eu8, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0, 0, 0, 0, 0, u8.wrap(number >> 8), u8.wrap(number)])
+        varint(mut add, DISPLAY)
+        for v in [anchor.x, anchor.y, anchor.z] {
+            put_f64_be(mut add, v)
+        }
+        add.extend([0u8, 0, 0, 0, 0])
+        try send(ctx, to, ADD, add)
+    }
+    let lower = piece.part >= 6
+    let root = if lower { piece.part - 4 } else { piece.part }
+    let arm = root == 2 or root == 3
+    let wide = if piece.part < 2 { 1.0 } else if arm and slim { 0.375 } else { 0.5 }
+    let (high, deep) = if root == 0 { (1.0, 1.0) } else if root == 1 { (1.5, 0.5) } else { (0.75, 0.5) }
+    // the game has a head's item hang under its middle
+    let middle = piece.at + turned(piece.turn, Point { y: 0.25 * high * SIZE }) - anchor
+    let which = root + (if arm and slim { 5 } else { 1 }) + (if lower { 6 } else { 0 })
+    var data: List<u8> = []
+    varint(mut data, number)
+    data.extend([8u8, 1, 0, 9, 1, if first { 0 } else { ticks }, 11, 39])
+    for v in [middle.x, middle.y + APART * f64.nearest(which), middle.z] {
+        put_f32_be(mut data, f32.nearest(v))
+    }
+    data.extend([12u8, 39])
+    let much = if piece.shown { SIZE } else { 0.0 }
+    for v in [wide * much, high * much, deep * much] {
+        put_f32_be(mut data, f32.nearest(v))
+    }
+    data.extend([13u8, 40])
+    // the game has them face the other way
+    let q = piece.turn
+    for v in [-q[2], q[3], q[0], -q[1]] {
+        put_f32_be(mut data, f32.nearest(v))
+    }
+    data.extend([16u8, 1])
+    // Brightness is unpacked into two whole light levels by the client.
+    // Changing the height instead would interpolate through unrelated skins.
+    let sky = 14usize - piece.cut.min(12)
+    varint(mut data, (sky << 20) | (light << 4))
+    if first {
+        data.extend([23u8, 7, 1])
+        varint(mut data, usize.wrap((try ctx.id_resolve(REGISTRY_ITEM, "minecraft:player_head")).raw & 0xFFFFFFFF))
+        data.extend([1u8, 0])
+        varint(mut data, PROFILE)
+        try put_profile(ctx, mut data, whose)
+    }
+    data.push(255)
+    try send(ctx, to, DATA, data)
+    if let (world, centre, across) = piece.burst {
+        let drops = Particle.dust_transition(0x8b2117, 0x350e09, 0.57f32).bytes()
+        let spread = Vec3 { x: 0.054, y: 0.079, z: 0.054 }
+        for side in [-0.235, 0.235] {
+            let p = centre + across * side
+            let at = Vec3 { x: p.x, y: p.y, z: p.z }
+            try ctx.particle_show(world, drops, at, spread, 6, 0.15f32, 0, some(to))
+        }
+    }
+}

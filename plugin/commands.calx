@@ -13,6 +13,7 @@ import privates.{CLOSING, Owned, close, let_in}
 import place.{WORLD, in_there, peopled}
 import service.{is_name}
 import spots.{Spots, forget_spot, name_spot}
+import stitcher.{Stitcher}
 import std.nbt.{Tag}
 import terminal.{Board}
 import inside.{Inside, is_inside}
@@ -37,6 +38,7 @@ impl Part for Nowhere {
         try add(ctx, "unspot", ["spot"], 1, "global")
         try add(ctx, "dark", ["seconds"], 0, "global")
         try add(ctx, "figure", ["who"], 0, "global")
+        try add(ctx, "stitcher", ["who"], 0, "global")
         try add(ctx, "wipe", [], 0, "global")
         try add(ctx, "try", ["transition", "who"], 1, "global")
         try add(ctx, "build", [], 0, "region")
@@ -101,6 +103,7 @@ fn run(global: GlobalCtx, region: RegionCtx, cmd: CommandInput) -> Text ! Text {
         "unspot" => try unspot(global, cmd),
         "dark" => try dark(global, cmd),
         "figure" => try send_figure(global, cmd),
+        "stitcher" => try send_stitcher(global, cmd),
         "wipe" => try wipe(global),
         "try" => try try_out(global, cmd),
         "build" => try build(region, cmd),
@@ -164,6 +167,20 @@ fn send_figure(ctx: GlobalCtx, cmd: CommandInput) -> Text ! Text {
     figure.next = 0
     try figure.put(ctx, p)
     return Text.plain("It's behind {try ctx.player_name(p)}.")
+}
+
+fn send_stitcher(ctx: GlobalCtx, cmd: CommandInput) -> Text ! Text {
+    let p = try meant(cmd)
+    if not (try in_there(ctx)).any(|i| i.player == p.raw) {
+        fail Text.plain("They aren't in there.")
+    }
+    var s = try Stitcher.of(ctx, p)
+    if s.task != 0 {
+        fail Text.plain("It's already there.")
+    }
+    s.next = -1
+    try s.put(ctx, p)
+    return Text.plain("The Stitcher is on its way to {try ctx.player_name(p)}.")
 }
 
 /// Takes everything off the board the computers show in the level everyone shares.

@@ -122,6 +122,54 @@ bool hangs(vec3 at, vec3 eye, ivec3 block, float lit, vec3 from, out vec3 seen, 
     return true;
 }
 
+// What really is before a mirror, in that mirror. `at` is a corner of it from the camera, which is `eye` from the whole block it's in, and
+// `code` says which mirror: its block, by the last 8 bits, and 208 with the way it faces, and 4, 8 or 12 more for a lift's while its doors
+// open, are open or close. plugin/stitcher.calx sends that. The rest is as in is_image and hangs, for in_mirror and on_hanging.
+bool reflected(vec3 at, vec3 eye, ivec3 block, ivec3 code, vec3 from, out vec3 seen, out vec3 flat_, out vec4 glass) {
+    seen = vec3(0.0);
+    flat_ = vec3(0.0);
+    glass = vec4(0.0);
+    int kind = code.r - 208;
+    if (kind < 0 || kind > 15) {
+        return false;
+    }
+    int faces = kind & 3;
+    int doors = kind >> 2;
+    ivec2 cell = ((code.gb - block.xz + 128) & 255) - 128;
+    bool along_x = (faces & 1) == 0;
+    float way = faces == 1 || faces == 2 ? 1.0 : -1.0;
+    cell = along_x ? cell : cell.yx;
+    float eye_l = along_x ? eye.x : eye.z;
+    float front = float(cell.y) + 0.5 + way * (0.5 + (doors > 0 ? 0.0 : HANGS_OUT));
+    float to_front = way * ((along_x ? eye.z : eye.x) - front);
+    if (to_front < 0.05) {
+        return false;
+    }
+    // how far the glass itself is
+    float to_glass = to_front + (doors > 0 ? CAR.z : 0.0);
+    vec3 there = along_x ? at : at.zyx;
+    float d = 2.0 * to_glass + max(way * there.z, 0.001 - to_glass);
+    there.z = -way * d;
+    // Whoever looks is in there too, and what's nearer to the glass than they are goes before them
+    float after = d - 2.0 * to_glass;
+    after = sign(after) * (min(abs(after), 0.4) + 0.4 * (1.0 - exp(-max(abs(after) - 0.4, 0.0) / 3.0)));
+    float before = doors > 0 ? 0.03 - 0.02 * after : 0.012 - 0.008 * after;
+    vec3 start = along_x ? from : from.zyx;
+    vec3 close = start + (there - start) * ((-way * (to_front - before) - start.z) / (-way * d - start.z));
+    seen = along_x ? there : there.zyx;
+    flat_ = along_x ? close : close.zyx;
+    if (doors > 0) {
+        // the middle of its doors is between two blocks
+        float middle = float(cell.x) + 0.5 + (along_x ? 0.5 : -0.5) * way;
+        glass = vec4(along_x ? 1.0 : 2.0, to_front, middle - eye_l, float(doors) * 0.25);
+    } else {
+        ivec2 on = cell + ivec2(0, int(way));
+        float one = hash(vec2((block.xz + (along_x ? on : on.yx)) % 240) + 101.0);
+        glass = vec4(along_x ? 6.0 : 7.0, to_front, float(cell.x) + 0.5 - eye_l, one);
+    }
+    return true;
+}
+
 // Where on that glass one sees something, from 0 to 1 across it and down.
 vec2 on_hanging(vec3 seen, vec3 from, vec4 glass, float up) {
     vec3 start = glass.x < 6.5 ? from : from.zyx;

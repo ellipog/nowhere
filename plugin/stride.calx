@@ -1,0 +1,79 @@
+/// The Stitcher's display geometry in room coordinates.
+module stride
+
+import calcite.attrs.{nbt}
+import std.math.{atan2, cos, sin}
+
+@nbt
+pub struct Point {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+}
+
+impl Add<Point> for Point {
+    fn add(self, other: Point) -> Point {
+        return Point { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z }
+    }
+}
+
+impl Sub<Point> for Point {
+    fn sub(self, other: Point) -> Point {
+        return Point { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z }
+    }
+}
+
+impl Mul<f64> for Point {
+    fn mul(self, other: f64) -> Point {
+        return Point { x: self.x * other, y: self.y * other, z: self.z * other }
+    }
+}
+
+impl Point {
+    pub fn dot(self, b: Point) -> f64 {
+        return self.x * b.x + self.y * b.y + self.z * b.z
+    }
+
+    pub fn length(self) -> f64 {
+        return self.dot(self).sqrt()
+    }
+
+    pub fn unit(self) -> Point {
+        return self * (1.0 / self.length().max(0.000001))
+    }
+
+    /// Rotation taking the long axis of a model (+Y) to this direction.
+    pub fn turn(self) -> [f64; 4] {
+        let d = self.unit()
+        if d.y < -0.999999 {
+            return [1.0, 0.0, 0.0, 0.0]
+        }
+        let n = (2.0 + 2.0 * d.y).sqrt()
+        return [d.z / n, 0.0, -d.x / n, n * 0.5]
+    }
+
+    /// Keep the top of the face (+Z) upright as the neck twists, apart from the deliberate tilt.
+    pub fn head(self, tilt: f64) -> [f64; 4] {
+        let q = self.turn()
+        let a = 0.5 * (atan2(2.0 * q[2] * q[3], -2.0 * q[0] * q[3]) + tilt)
+        let (s, c) = (sin(a), cos(a))
+        return [q[0] * c - q[2] * s, q[3] * s, q[2] * c + q[0] * s, q[3] * c]
+    }
+
+    pub fn cross(self, other: Point) -> Point {
+        return Point { x: self.y * other.z - self.z * other.y, y: self.z * other.x - self.x * other.z, z: self.x * other.y - self.y * other.x }
+    }
+
+    pub fn cheek(self, tilt: f64) -> Point {
+        let q = self.head(tilt)
+        return Point { x: 1.0 - 2.0 * (q[1] * q[1] + q[2] * q[2]), y: 2.0 * (q[0] * q[1] + q[2] * q[3]), z: 2.0 * (q[0] * q[2] - q[1] * q[3]) }
+    }
+}
+
+pub struct Bone {
+    pub model: str
+    pub start: Point
+    pub end: Point
+    pub width: f64
+    pub tilt: f64 = 0.0
+}

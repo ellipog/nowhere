@@ -1,0 +1,716 @@
+/// The Stitcher, for one player only. hunt.calx makes up its mind and crawl.calx has it move. This tells them what's around it, and sends
+/// that player's game its bones and its shadows.
+module stitcher
+
+import around.{missed, those_in}
+import config.{Config}
+import calcite.{AbiError, BlockBox, Location, Player, REGISTRY_DAMAGE_TYPE, REGISTRY_MOB_EFFECT, RegionCtx, Task, Uuid, World}
+import calcite.attrs.{Owner, nbt, on, session, task}
+import calcite.kit.{Event, TaskOn, from_bytes, to_bytes}
+import crawl.{Crawler, Room, Stance, Want}
+import doll.{PARTS, Piece, show as show_doll}
+import glasses.{Glass}
+import hunt.{FREEZES, Hunt, Prey, STRIKES}
+import lifts.{CarGlass}
+import load.{room}
+import mirror.{put_text}
+import noises.{EYES, floor}
+import plan.{is_wall}
+import sight.{ADD, DATA, REMOVE, Sight, begin, end, go_to, home, quicken, send, varint}
+import sounds.{chance, play}
+import terminal.{Screen}
+import std.bytes.{put_f32_be, put_f64_be, put_i32_be}
+import std.math.{PI, cos, sin}
+import stride.{Bone, Point}
+
+const EVERY: i32 = 2
+// A separate range from the cameras, reflections and covers, local to this player's client.
+const FIRST: usize = 2147480100
+const DISPLAY: usize = 75
+const PAPER: usize = 1169
+/// How many numbers each of them has, for its bones, its shadows and whoever it has. Several can be about at once.
+const EACH: usize = 100
+const DOLL: usize = 90
+/// And what gets dark before the eyes of whoever that is.
+const LID: usize = 89
+/// How far off others see it, and how near its face has to be to somebody's to have them.
+const SEEN_FROM: i32 = 40
+const BITES: f64 = 1.5
+/// It knows this many chunks each way, with the one they're in in the middle.
+const CHUNKS: i32 = 3
+const WIDE: i32 = CHUNKS * 16
+
+/// What it knows of the level around it, a chunk at a time.
+@session(per: Owner.Player)
+pub struct Den {
+    pub x: i32 = 0
+    pub z: i32 = 0
+    /// How many chunks of it it has looked at. After the first round it looks again, as doors open and people build.
+    pub got: i32 = 0
+    pub cells: List<u8> = []
+    pub bumps: List<u8> = []
+    /// The light over each block of the floor, or 255 where there's none.
+    pub light: List<u8> = []
+}
+
+impl Den {
+    fn around(at: Location) -> Den {
+        var den = Den { x: (floor(at.x) >> 4) * 16 - 16, z: (floor(at.z) >> 4) * 16 - 16 }
+        for _ in 0..WIDE * WIDE * 3 {
+            den.cells.push(1)
+            den.bumps.push(0)
+        }
+        for _ in 0..WIDE * WIDE {
+            den.light.push(255)
+        }
+        return den
+    }
+
+    fn corner(self) -> Point {
+        return Point { x: f64(self.x), y: 64.0, z: f64(self.z) }
+    }
+
+    fn room(self) -> Room {
+        return Room { w: WIDE, d: WIDE, cells: self.cells.copy(), bumps: self.bumps.copy() }
+    }
+
+    /// Looks at the next chunk.
+    fn look(mut self, ctx: RegionCtx, world: World) ! AbiError {
+        let n = self.got % (CHUNKS * CHUNKS)
+        let (i, k) = (n % CHUNKS, n / CHUNKS)
+        self.got += 1
+        let (cx, cz) = ((self.x >> 4) + i, (self.z >> 4) + k)
+        if not (try ctx.chunk_loaded(world, cx, cz)) {
+            return
+        }
+        let below = (try ctx.chunk_section_read(world, cx, 3, cz)).states
+        let here = (try ctx.chunk_section_read(world, cx, 4, cz)).states
+        // what each of the states there is: open, wall or furniture, then the bump, and the light and one more
+        var known: List<(u32, u8, u8, u8)> = []
+        for z in 0..16 {
+            for x in 0..16 {
+                let column = usize.wrap(z * 16 + x)
+                let (rx, rz) = (i * 16 + x, k * 16 + z)
+                let flat = usize.wrap(rz * WIDE + rx)
+                let carpet = try kind_of(ctx, below[15 * 256 + column], mut known)
+                let over = try kind_of(ctx, here[3 * 256 + column], mut known)
+                for y in 0..3 {
+                    let at = usize.wrap(y * WIDE * WIDE) + flat
+                    let it = try kind_of(ctx, here[usize.wrap(y * 256) + column], mut known)
+                    var cell = it.0
+                    var bump = it.1
+                    if cell == 0 and y == 0 and carpet.0 != 1 {
+                        // a hole
+                        cell = 2
+                    }
+                    if cell == 0 and y == 2 {
+                        if over.0 == 1 {
+                            bump = over.1
+                        } else {
+                            cell = 2
+                        }
+                    }
+                    self.cells[at] = cell
+                    self.bumps[at] = bump
+                    if y == 1 {
+                        self.light[flat] = if it.0 == 0 { it.2 } else { 255 }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The light at a place, from the open blocks around it.
+    fn lit(self, p: Point) -> usize {
+        let (x, z) = (p.x - 0.5, p.z - 0.5)
+        let (ix, iz) = (floor(x), floor(z))
+        var sum = 0.0
+        var all = 0.0
+        for k in 0..2 {
+            for i in 0..2 {
+                let (cx, cz) = (ix + i, iz + k)
+                if cx < 0 or cz < 0 or cx >= WIDE or cz >= WIDE {
+                    continue
+                }
+                let n = self.light[usize.wrap(cz * WIDE + cx)]
+                if n < 16 {
+                    let much = (1.0 - (x - f64(cx)).abs()) * (1.0 - (z - f64(cz)).abs()) + 0.001
+                    sum += f64(n) * much
+                    all += much
+                }
+            }
+        }
+        return if all > 0.0 { usize.wrap(i32.saturate(sum / all + 0.5).max(1).min(14)) } else { 4 }
+    }
+}
+
+/// What a state is to it: 0 open, 1 to hold on to or 2 in its way, then lamp 1, grille 2, skirting 3 or socket 4, and the light it gives.
+fn kind_of(ctx: RegionCtx, state: u32, known: mut List<(u32, u8, u8, u8)>) -> (u8, u8, u8) ! AbiError {
+    for (which, a, b, c) in known {
+        if which == state {
+            return (a, b, c)
+        }
+    }
+    let name = try ctx.block_state_name(state)
+    let it = if name == "minecraft:air" {
+        (0u8, 0u8, 1u8)
+    } else if name.starts_with("minecraft:light[") {
+        let level = if let i = name.find("level=") { i32.parse(name[i + 6..].split_once("]")!.0) ?? 8 } else { 8 }
+        (0u8, 0u8, u8.wrap(level))
+    } else if name == "nowhere:wall" or name == "nowhere:carpet" or name == "nowhere:ceiling" {
+        (1u8, 0u8, 255u8)
+    } else if name.starts_with("nowhere:lamp[") {
+        (1u8, 1u8, 255u8)
+    } else if name == "nowhere:vent" {
+        (1u8, 2u8, 255u8)
+    } else if name == "nowhere:skirting" {
+        (1u8, 3u8, 255u8)
+    } else if name.starts_with("nowhere:socket[") {
+        (1u8, 4u8, 255u8)
+    } else {
+        (2u8, 0u8, 255u8)
+    }
+    known.push((state, it.0, it.1, it.2))
+    return it
+}
+
+/// Whether someone could see from one place in the level to another, by its plan, which goes on past what it knows.
+fn in_sight(from: Point, to: Point) -> bool {
+    let way = to - from
+    let n = i32.saturate(way.length() * 4.0) + 1
+    for i in 1..n {
+        let p = from + way * (f64(i) / f64(n))
+        if is_wall(floor(p.x), floor(p.z)) {
+            return false
+        }
+    }
+    return true
+}
+
+/// The shadow of something at a place, on the wall, floor or ceiling that's nearest, and how dark that is, from 0 to 15. It's wider and
+/// lighter the further off that is.
+fn shade(around: Room, p: Point, wide: f64, dark: f64) -> (Bone, i32) {
+    let (x, y, z) = (floor(p.x), floor(p.y).max(0).min(2), floor(p.z))
+    let (ox, oy, oz) = (p.x - f64(x), p.y - f64(y), p.z - f64(z))
+    var far = 1.5
+    var out = Point { y: 1.0 }
+    for (off, dx, dy, dz) in [(oy, 0, -1, 0), (1.0 - oy, 0, 1, 0), (ox, -1, 0, 0), (1.0 - ox, 1, 0, 0), (oz, 0, 0, -1), (1.0 - oz, 0, 0, 1)] {
+        for n in 0..2 {
+            // the next block, or the one behind that
+            if around.at(x + dx * (n + 1), y + dy * (n + 1), z + dz * (n + 1)) == 1 {
+                let all = (off + f64(n)).max(0.0)
+                if all < far {
+                    far = all
+                    out = Point { x: f64(-dx), y: f64(-dy), z: f64(-dz) }
+                }
+                break
+            }
+        }
+    }
+    // a foot on a lamp's frame or the skirting has it right there
+    let at = p - out * (if far < 0.04 { 0.0 } else { far }) + out * 0.004
+    let much = if far >= 1.5 { 0.0 } else { dark / (1.0 + 5.0 * far) }
+    return (Bone { model: "shade", start: at - out * 0.5, end: at + out * 0.5, width: wide + far * 0.7 }, i32.saturate(15.0 * much + 0.5))
+}
+
+/// Someone whose game shows it, and the mirror they're before.
+@nbt
+pub struct Watcher {
+    pub who: Uuid = Uuid {}
+    pub glass: i32 = 0
+    pub doll: bool = false
+    /// How dark it is for them, from 0 to 15, or -1 for not at all.
+    pub dark: i32 = -1
+}
+
+/// Someone it has. They see from where their head is, and they themself are on top of the ceiling, where nobody does.
+@session(per: Owner.Player)
+pub struct Eaten {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+    pub yaw: f64 = 0.0
+    /// Steps since it caught them, up to when they're taken up there.
+    pub steps: i32 = 0
+    /// The camera that gives them their own eyes back, or 0 while it still has them.
+    pub camera: u64 = 0
+}
+
+@session(per: Owner.Player)
+pub struct Stitcher {
+    /// Tick to try again, zero to start the clock, or -1 for the command.
+    pub next: i64 = 0
+    pub task: u64 = 0
+    pub world: u64 = 0
+    /// Whether it's there yet. It looks around first.
+    pub here: bool = false
+    pub body: Crawler = Crawler {}
+    pub mind: Hunt = Hunt {}
+    pub watchers: List<Watcher> = []
+    /// The first of its numbers.
+    pub number: i32 = 0
+    /// Whom it's after, and whether it has them.
+    pub mark: Uuid = Uuid {}
+    pub has: bool = false
+    /// How dark each of its shadows was last.
+    pub shades: List<i32> = []
+    /// Where they were in the last step.
+    pub was_x: f64 = 0.0
+    pub was_z: f64 = 0.0
+    pub breath: i64 = 0
+    pub ran: i64 = 0
+}
+
+pub fn visit(ctx: RegionCtx, p: Player, at: Location, now: i64, minutes: f64) ! AbiError {
+    var s = try Stitcher.of(ctx, p)
+    if s.task != 0 {
+        // A task can get lost when someone changes region.
+        if at.world != s.world or now - s.ran > 40 {
+            try remove(ctx, p, s)
+        }
+        return
+    }
+    if s.next == 0 {
+        if minutes > 0.0 {
+            s.next = now + i64.saturate((minutes * 1200.0 * (0.5 + try chance(ctx))).min(1.0e12))
+            try s.put(ctx, p)
+        }
+        return
+    }
+    if now < s.next or at.y < 63.5 or at.y > 66.0 or not (try room(ctx, 500)) {
+        return
+    }
+    s.here = false
+    s.mind = Hunt { seed: u32.wrap(i64.saturate((try chance(ctx)) * 4.0e9)) | 1 }
+    s.world = at.world
+    s.mark = try ctx.player_uuid(p)
+    s.number = i32.wrap(s.mind.seed % 34) * i32.wrap(EACH)
+    s.was_x = at.x
+    s.was_z = at.z
+    s.ran = now
+    try Den.around(at).put(ctx, p)
+    s.task = (try Climb.after(ctx, TaskOn.Player(p), 1, u32.wrap(EVERY), to_bytes((try ctx.player_uuid(p)).to_nbt()))).raw
+    try s.put(ctx, p)
+}
+
+/// Takes all of it away from someone's game.
+fn hide(ctx: RegionCtx, to: Player, number: i32) ! AbiError {
+    var out: List<u8> = [u8.wrap(EACH)]
+    for i in 0usize..EACH {
+        varint(mut out, FIRST + usize.wrap(number) + i)
+    }
+    try send(ctx, to, REMOVE, out)
+}
+
+/// Puts someone back where it caught them, with their own eyes.
+fn let_go(ctx: RegionCtx, v: Player) ! AbiError {
+    let e = try Eaten.of(ctx, v)
+    if e.y == 0.0 {
+        return
+    }
+    let to = Location { world: (try ctx.player_location(v)).world, x: e.x, y: e.y, z: e.z, yaw: f32.nearest(e.yaw), pitch: 0.0f32 }
+    try Eaten.clear(ctx, v)
+    let camera = if e.camera != 0 { e.camera } else { try end(ctx, v, Sight { x: e.x, y: e.y + EYES, z: e.z, yaw: e.yaw, pitch: 0.0 }) }
+    try home(ctx, v, camera, to)
+    try ctx.entity_remove_effect(try ctx.player_entity(v), try ctx.id_resolve(REGISTRY_MOB_EFFECT, "minecraft:invisibility"))
+}
+
+fn remove(ctx: RegionCtx, p: Player, s: Stitcher) ! AbiError {
+    if s.task != 0 {
+        match ctx.task_cancel(Task { raw: s.task }) {
+            ok => {},
+            err(_) => {}, // already gone with the region
+        }
+    }
+    for w in s.watchers {
+        if let ok(to) = ctx.player_by_uuid(w.who) {
+            try hide(ctx, to, s.number)
+        }
+    }
+    if s.has {
+        if let ok(v) = ctx.player_by_uuid(s.mark) {
+            try let_go(ctx, v)
+        }
+    }
+    try Den.clear(ctx, p)
+    try Stitcher.clear(ctx, p)
+}
+
+pub fn gone(ctx: RegionCtx, p: Player) ! AbiError {
+    if (try Stitcher.of(ctx, p)).has {
+        // they die in there while it still has them
+        return
+    }
+    try remove(ctx, p, try Stitcher.of(ctx, p))
+}
+
+@on("player_quit")
+pub fn stop_climb(ctx: RegionCtx, e: Event) ! AbiError {
+    let p = e.player("player") else return
+    if let err(why) = let_go(ctx, p) {
+        try missed(why)
+    }
+    if let err(why) = remove(ctx, p, try Stitcher.of(ctx, p)) {
+        try missed(why)
+    }
+}
+
+@task
+pub fn climb(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    if let err(why) = climb_on(ctx, captures) {
+        try missed(why)
+    }
+}
+
+/// Someone near it.
+struct Someone {
+    who: Uuid
+    player: Player
+    at: Point
+    yaw: f64
+    pitch: f64
+}
+
+impl Someone {
+    fn eyes(self) -> Point {
+        return self.at + Point { y: EYES }
+    }
+
+    fn gaze(self) -> Point {
+        let (yaw, pitch) = (self.yaw * PI / 180.0, self.pitch * PI / 180.0)
+        return Point { x: -sin(yaw) * cos(pitch), y: -sin(pitch), z: cos(yaw) * cos(pitch) }
+    }
+}
+
+/// Everyone who could see it, by where they are from the corner of what it knows.
+fn people(ctx: RegionCtx, world: World, corner: Point, about: Point) -> List<Someone> ! AbiError {
+    let (x, z) = (floor(about.x + corner.x), floor(about.z + corner.z))
+    let box = BlockBox { min_x: x - SEEN_FROM, min_y: 62, min_z: z - SEEN_FROM, max_x: x + SEEN_FROM, max_y: 72, max_z: z + SEEN_FROM }
+    var out: List<Someone> = []
+    for e in try those_in(ctx, world, box) {
+        if e.flags & 128 == 0 {
+            continue
+        }
+        let who = Uuid { most: e.uuid_most, least: e.uuid_least }
+        if let ok(player) = ctx.player_by_uuid(who) {
+            out.push(Someone { who: who, player: player, at: Point { x: e.x, y: e.y, z: e.z } - corner, yaw: f64(e.yaw), pitch: f64(e.pitch) })
+        }
+    }
+    return out
+}
+
+fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    let ok(uuid) = Uuid.from_nbt(try from_bytes(captures)) else return
+    let ok(p) = ctx.player_by_uuid(uuid) else return
+    var s = try Stitcher.of(ctx, p)
+    if s.task == 0 {
+        return
+    }
+    let at = try ctx.player_location(p)
+    let now = try ctx.server_tick()
+    s.ran = now
+    if at.world != s.world or (not s.has and (at.y < 63.0 or at.y > 67.5)) {
+        try remove(ctx, p, s)
+        return
+    }
+    if not (try room(ctx, 500)) {
+        // it stands still for that long
+        try s.put(ctx, p)
+        return
+    }
+    let world = World { raw: at.world }
+    var den = try Den.of(ctx, p)
+    if den.got < CHUNKS * CHUNKS or now % 10 < i64(EVERY) {
+        try den.look(ctx, world)
+        try den.put(ctx, p)
+        if den.got < CHUNKS * CHUNKS {
+            try s.put(ctx, p)
+            return
+        }
+    }
+    let around = den.room()
+    let corner = den.corner()
+    let about = if s.here { s.body.spot().at } else { Point { x: at.x, y: at.y, z: at.z } - corner }
+    let them = try people(ctx, world, corner, about)
+    if not s.has and s.mind.age % 15 == 0 {
+        // whoever is nearest
+        var least = 1.0e9
+        for one in them {
+            let off = (one.at - about).length() + (if one.who == s.mark { -1.5 } else { 0.0 })
+            if off < least and one.at.y < 3.0 {
+                least = off
+                s.mark = one.who
+                s.was_x = one.at.x
+                s.was_z = one.at.z
+            }
+        }
+    }
+    let was = s.mind.mood
+    let was_sharp = s.body.sharp()
+    var pace = 0.0
+    if s.has {
+        let here = s.body.spot()
+        s.body.step(around, Want { look: here.at + here.out, stance: Stance.Still })
+        try hold(ctx, mut s, corner)
+    } else {
+        let prey_at = them.find(|one| one.who == s.mark) else {
+            // they've left
+            try remove(ctx, p, s)
+            return
+        }
+        let eyes = prey_at.eyes()
+        let (mx, mz) = (prey_at.at.x - s.was_x, prey_at.at.z - s.was_z)
+        s.was_x = prey_at.at.x
+        s.was_z = prey_at.at.z
+        let prey = Prey { eyes: eyes, gaze: prey_at.gaze(), speed: (mx * mx + mz * mz).sqrt() * 10.0 }
+        if not s.here {
+            let from = s.mind.lair(around, prey) else {
+                // nowhere to come from here. It tries again elsewhere
+                let again = now + 40
+                try remove(ctx, p, s)
+                try (Stitcher { next: again }).put(ctx, p)
+                return
+            }
+            s.here = true
+            s.body = Crawler.start(from, eyes - from.at, s.mind.seed)
+        }
+        let body = s.body.bones().map(|bone| (bone.start + bone.end) * 0.5)
+        let want = s.mind.think(around, s.body.spot(), body, prey)
+        pace = want.pace
+        if s.mind.is_gone() and not them.any(|one| body.any(|b| in_sight(one.eyes() + corner, b + corner))) {
+            try remove(ctx, p, s)
+            return
+        }
+        s.body.step(around, want)
+        // not while it still coils up for it
+        if s.mind.mood == STRIKES and s.body.sharp() and (jaws(s) - eyes).length() < BITES and (try Config.get(ctx)).stitcher_eats and (try Screen.of(ctx, prey_at.player)).since == 0 and (try Eaten.of(ctx, prey_at.player)).y == 0.0 {
+            try have(ctx, mut s, prey_at, corner)
+        }
+    }
+    try draw(ctx, mut s, den, around, them)
+
+    let head = jaws(s) + corner
+    if s.mind.mood == STRIKES and s.body.sharp() and not was_sharp {
+        try heard(ctx, s, them, "lash", head, 1.0, 0.8 + 0.25 * try chance(ctx))
+    } else if s.mind.mood == FREEZES and was != FREEZES and now > s.breath {
+        s.breath = now + 100
+        try heard(ctx, s, them, "draw_breath", head, 0.78, 0.8 + 0.5 * try chance(ctx))
+    } else if s.body.slammed() {
+        try heard(ctx, s, them, "slam", head, 1.0, 0.85 + 0.25 * try chance(ctx))
+    } else if s.has and s.body.crunched() {
+        try heard(ctx, s, them, "clench", head, 1.0, 0.55 + 0.2 * try chance(ctx))
+    }
+    let feet = s.body.stepped()
+    if not feet.is_empty() {
+        try heard(ctx, s, them, "scuttle", feet[0] + corner, 0.42 + 0.03 * pace, 0.66 + 0.55 * try chance(ctx))
+    }
+    try s.put(ctx, p)
+}
+
+fn jaws(s: Stitcher) -> Point {
+    let bones = s.body.bones()
+    return bones[bones.len() - 1].end
+}
+
+/// How many ticks a game takes to get it to where it is now. What hits hard is there at once, as it would look soft otherwise.
+fn ticks(s: Stitcher) -> u8 {
+    return if s.body.sharp() or s.body.crunched() or s.body.slammed() { 1 } else { u8.wrap(EVERY) }
+}
+
+/// Has everyone near it hear something. Whoever is being eaten hears it from where they see.
+fn heard(ctx: RegionCtx, s: Stitcher, them: List<Someone>, name: str, at: Point, loud: f64, high: f64) ! AbiError {
+    for one in them {
+        if (one.at - s.body.spot().at).length() < 24.0 {
+            try play(ctx, one.player, name, at.x, at.y, at.z, loud, high)
+        }
+    }
+}
+
+/// It has caught someone.
+fn have(ctx: RegionCtx, s: mut Stitcher, one: Someone, corner: Point) ! AbiError {
+    let feet = one.at + corner
+    s.has = true
+    s.mind.eats()
+    s.body.catch(one.at, one.yaw)
+    try (Eaten { x: feet.x, y: feet.y, z: feet.z, yaw: one.yaw }).put(ctx, one.player)
+    try begin(ctx, one.player, Sight { x: feet.x, y: feet.y + EYES, z: feet.z, yaw: one.yaw, pitch: one.pitch }, usize.wrap(EVERY))
+    // the others would see them glide up through the ceiling, so they're out of sight first
+    try ctx.entity_add_effect(try ctx.player_entity(one.player), try ctx.id_resolve(REGISTRY_MOB_EFFECT, "minecraft:invisibility"), 300, 0, 0)
+}
+
+/// Goes on with whoever it has, until there's nothing left of them.
+fn hold(ctx: RegionCtx, s: mut Stitcher, corner: Point) ! AbiError {
+    if let ok(v) = ctx.player_by_uuid(s.mark) {
+        var e = try Eaten.of(ctx, v)
+        if e.y != 0.0 and e.steps < 3 {
+            e.steps += 1
+            try e.put(ctx, v)
+            if e.steps == 3 {
+                // on top of the ceiling, over where they were
+                try ctx.player_teleport(v, Location { world: s.world, x: e.x, y: 68.0, z: e.z, yaw: f32.nearest(e.yaw), pitch: 0.0f32 })
+            }
+        }
+        if e.camera != 0 {
+            try let_go(ctx, v)
+            let kind = try ctx.id_resolve(REGISTRY_DAMAGE_TYPE, "minecraft:generic_kill")
+            try ctx.entity_damage(try ctx.player_entity(v), 100000.0f32, kind, none)
+        } else if e.y != 0.0 {
+            if let (eyes, to) = s.body.view() {
+                let (a, b) = (eyes + corner, to + corner)
+                let sight = Sight.at((a.x, a.y, a.z), (b.x, b.y, b.z))
+                if s.body.swallowed() {
+                    e.camera = try end(ctx, v, sight)
+                    try e.put(ctx, v)
+                } else {
+                    try quicken(ctx, v, usize(ticks(s)))
+                    try go_to(ctx, v, sight)
+                }
+            } else if s.body.swallowed() {
+                e.camera = try end(ctx, v, Sight { x: e.x, y: e.y + EYES, z: e.z, yaw: e.yaw, pitch: 0.0 })
+                try e.put(ctx, v)
+            }
+        }
+    }
+    if s.body.doll().is_empty() {
+        if let ok(v) = ctx.player_by_uuid(s.mark) {
+            // if it was done with them in some other way
+            try let_go(ctx, v)
+        }
+        s.has = false
+        s.mind.fed()
+    }
+}
+
+/// The mirror a player is before, as item.vsh takes it, if it shows the Stitcher.
+fn mirror_of(ctx: RegionCtx, to: Player, it: Point) -> i32 ! AbiError {
+    let g = try Glass.of(ctx, to)
+    if not g.shown {
+        return (try CarGlass.of(ctx, to)).colour
+    }
+    // nothing may be between it and the mirror, as the shader would show it there all the same
+    let (dx, dz) = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)][usize.wrap(g.faces)]
+    let mirror = Point { x: f64(g.x) + 0.5 + dx * 0.6, y: 65.5, z: f64(g.z) + 0.5 + dz * 0.6 }
+    if (it.x - mirror.x) * dx + (it.z - mirror.z) * dz > 0.0 and in_sight(mirror, it) {
+        return (208 + g.faces) << 16 | (g.x & 255) << 8 | (g.z & 255)
+    }
+    return 0
+}
+
+/// Sends everyone near it where everything of it is now.
+fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, around: Room, them: List<Someone>) ! AbiError {
+    let bones = s.body.bones()
+    let corner = den.corner()
+    var shades: List<(Bone, i32)> = []
+    for bone in bones {
+        if bone.model == "shin" {
+            shades.push(shade(around, bone.end, 0.42, 0.66))
+        } else if bone.model == "rib" {
+            shades.push(shade(around, (bone.start + bone.end) * 0.5, 0.75, 0.80))
+        }
+    }
+    let lights = bones.map(|bone| den.lit((bone.start + bone.end) * 0.5))
+    let doll = s.body.doll()
+    let anchor = Point { x: f64(WIDE) * 0.5, y: 1.5, z: f64(WIDE) * 0.5 }
+    let first_of = usize.wrap(s.number)
+    var watchers: List<Watcher> = []
+    for one in them {
+        let was = s.watchers.find(|w| w.who == one.who)
+        let first = was == none
+        let old = was ?? Watcher { who: one.who }
+        let glass = try mirror_of(ctx, one.player, s.body.spot().at + corner)
+        for (i, bone) in bones.enumerate() {
+            try show(ctx, one.player, anchor, corner, first_of + i, bone, lights[i], first, glass, first or glass != old.glass, ticks(s))
+        }
+        for (i, (bone, dark)) in shades.enumerate() {
+            let tint = 43 << 16 | (dark * 17) << 8
+            try show(ctx, one.player, anchor, corner, first_of + bones.len() + i, bone, 8, first, tint, first or s.shades.len() <= i or s.shades[i] != dark, ticks(s))
+        }
+        if not doll.is_empty() {
+            if let ok(v) = ctx.player_by_uuid(s.mark) {
+                for (i, limb) in doll.enumerate() {
+                    // their own head would be all they see
+                    let shown = limb.shown and (i > 0 or one.who != s.mark)
+                    let burst = if i == 0 and s.body.crunched() {
+                        some((World { raw: s.world }, s.body.jaw + s.body.facing * 0.26 + corner, s.body.facing.cheek(s.body.tilt)))
+                    } else { none }
+                    try show_doll(ctx, one.player, v, false, Piece { part: i, at: limb.at + corner, turn: limb.turn, shown: shown, cut: limb.cut, burst: burst }, corner + anchor, FIRST + first_of + DOLL + i, den.lit(limb.at), not old.doll, ticks(s))
+                }
+            }
+        } else if old.doll {
+            var out: List<u8> = [u8.wrap(PARTS)]
+            for i in 0usize..PARTS {
+                varint(mut out, FIRST + first_of + DOLL + i)
+            }
+            try send(ctx, one.player, REMOVE, out)
+        }
+        var dark = -1
+        if one.who == s.mark and s.has and (try Eaten.of(ctx, one.player)).y != 0.0 {
+            dark = i32.saturate(15.0 * s.body.darkness() + 0.5).max(0).min(15)
+            if dark != old.dark {
+                let lid = Bone { model: "shade", start: s.body.spot().at, end: s.body.spot().at + Point { y: 1.0 }, width: 0.1 }
+                try show(ctx, one.player, anchor, corner, first_of + LID, lid, 8, old.dark < 0, 44 << 16 | (dark * 17) << 8, true, 1)
+            }
+        } else if old.dark >= 0 {
+            var out: List<u8> = [1]
+            varint(mut out, FIRST + first_of + LID)
+            try send(ctx, one.player, REMOVE, out)
+        }
+        watchers.push(Watcher { who: one.who, glass: glass, doll: not doll.is_empty(), dark: dark })
+    }
+    for w in s.watchers {
+        if not watchers.any(|now| now.who == w.who) {
+            if let ok(to) = ctx.player_by_uuid(w.who) {
+                try hide(ctx, to, s.number)
+            }
+        }
+    }
+    s.watchers = watchers
+    s.shades = shades.map(|one| one.1)
+}
+
+/// Protocol 779, like cover.calx. The items are only sent again when their tint changes: the mirror, or how dark a shadow is.
+fn show(ctx: RegionCtx, p: Player, anchor: Point, corner: Point, index: usize, bone: Bone, light: usize, first: bool, tint: i32, item: bool, soon: u8) ! AbiError {
+    if first {
+        let o = corner + anchor
+        var add: List<u8> = []
+        varint(mut add, FIRST + index)
+        add.extend([0x6eu8, 0x6f, 0x77, 0x68, 0x65, 0x72, 0x65, 0x00, 0x80, 0, 0, 0, 0, 0, u8.wrap(16 + (index >> 8)), u8.wrap(index)])
+        varint(mut add, DISPLAY)
+        for v in [o.x, o.y, o.z] {
+            put_f64_be(mut add, v)
+        }
+        add.extend([0u8, 0, 0, 0, 0])
+        try send(ctx, p, ADD, add)
+    }
+    let centre = (if bone.model == "shin" { bone.end } else { (bone.start + bone.end) * 0.5 }) - anchor
+    let axis = bone.end - bone.start
+    var data: List<u8> = []
+    varint(mut data, FIRST + index)
+    // Delay and duration, translation, scale and left rotation.
+    data.extend([8u8, 1, 0, 9, 1, if first { 0 } else { soon }, 11, 39])
+    for v in [centre.x, centre.y, centre.z] {
+        put_f32_be(mut data, f32.nearest(v))
+    }
+    data.extend([12u8, 39])
+    for v in [bone.width, axis.length(), bone.width] {
+        put_f32_be(mut data, f32.nearest(v))
+    }
+    data.extend([13u8, 40])
+    let rotation = if bone.model == "mouth" { axis.head(bone.tilt) } else { axis.turn() }
+    for v in rotation {
+        put_f32_be(mut data, f32.nearest(v))
+    }
+    // Sky level 14 tags these models for item.vsh. Block light follows each bone, not the anchor.
+    data.extend([16u8, 1])
+    varint(mut data, (14 << 20) | (light << 4))
+    if item {
+        data.extend([23u8, 7, 1])
+        varint(mut data, PAPER)
+        data.extend([2u8, 0, 10])
+        put_text(mut data, "nowhere:stitcher_{bone.model}")
+        data.extend([17u8, 0, 0, 0, 1])
+        put_i32_be(mut data, tint)
+    }
+    data.push(255)
+    try send(ctx, p, DATA, data)
+}

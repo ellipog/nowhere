@@ -41,7 +41,7 @@ layout(location = 4) out vec3 eye;
 layout(location = 5) out vec3 normal;
 layout(location = 6) out vec2 area;
 // How far the lamps are out, how many are dead by the camera, how lit it is, and 1 for what's on the screen and not in there, or 2 for all
-// that's outside of the level
+// that's outside of the level. Below 0 it's a part of somebody's doll, see entity.fsh
 layout(location = 7) flat out vec4 lit;
 // What the game's own lights add up to, on the front and on the back
 layout(location = 8) out vec2 plain;
@@ -99,6 +99,18 @@ void main() {
     vec3 seen;
     vec3 close;
     from = vec3(0.0);
+    int dollLight = UV2.y >> 4;
+    if (dollLight >= 2 && dollLight <= 14 && Position.y > 256.0) {
+        // A head that's to be some other part of its player, as much further up as that part's number says. plugin/doll.calx sends those
+        float part_ = floor(Position.y / 512.0 + 0.5);
+        eye.y -= part_ * 512.0;
+        gl_Position = ProjMat * ModelViewMat * vec4(eye, 1.0);
+        lit.zw = vec2(min(lit.z, 0.95), -part_ - float(14 - dollLight) / 16.0);
+        glass = vec4(0.0);
+        vec2 there_ = eye.xz - CameraOffset.xz;
+        area = area_at(CameraBlockPos.xz + ivec2(floor(there_)), fract(there_));
+        return;
+    }
     if (lit.z > 0.99) {
         vec4 center = inverse(ProjMat * ModelViewMat) * vec4(0.0, 0.0, 1.0, 0.0);
         from = abs(center.w) > 1e-9 ? center.xyz / center.w : vec3(0.0);

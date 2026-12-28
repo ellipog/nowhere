@@ -1,0 +1,28 @@
+// The soft shadow under each of the Stitcher's feet and along its trunk.
+//
+//   calx run --release tools/shade.calx
+
+import noise.{smooth}
+import place.{enter}
+import std.fs.{write_text}
+import std.image.{Image, Kind}
+
+const ROOT: str = "pack/assets/nowhere"
+const SIZE: i32 = 64
+/// The game leaves out what's under 0.1. item.fsh takes this off again.
+const LEAST: f64 = 0.12
+
+fn main() ! Error {
+    _ = try enter()
+    var pixels: List<u8> = []
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let (dx, dy) = ((f64(x) + 0.5) / f64(SIZE) * 2.0 - 1.0, (f64(y) + 0.5) / f64(SIZE) * 2.0 - 1.0)
+            let much = 1.0 - smooth(0.0, 1.0, (dx * dx + dy * dy).sqrt())
+            pixels.extend([0u8, 0, 0, u8.wrap(i32.saturate(255.0 * (LEAST + (1.0 - LEAST) * much * much)))])
+        }
+    }
+    try Image.from_pixels(usize.wrap(SIZE), usize.wrap(SIZE), Kind.Rgba, pixels).save("{ROOT}/textures/item/stitcher_shade.png")
+    try write_text("{ROOT}/models/item/stitcher_shade.json", "\{\"textures\":\{\"0\":\"nowhere:item/stitcher_shade\",\"particle\":\"nowhere:item/stitcher_shade\"\},\"elements\":[\{\"from\":[0,8,0],\"to\":[16,8,16],\"faces\":\{\"up\":\{\"uv\":[0,0,16,16],\"texture\":\"#0\",\"tintindex\":0\}\}\}]\}\n")
+    try write_text("{ROOT}/items/stitcher_shade.json", "\{\"model\":\{\"type\":\"minecraft:model\",\"model\":\"nowhere:item/stitcher_shade\",\"tints\":[\{\"type\":\"minecraft:custom_model_data\",\"index\":0,\"default\":0\}]\}\}\n")
+}

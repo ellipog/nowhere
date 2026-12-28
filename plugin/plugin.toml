@@ -16,7 +16,7 @@ issues = "https://github.com/ellipog/nowhere/issues"
 license = "MIT"
 notes = "It runs as a native library now, which takes about a third less of each tick, and holds far less memory."
 description_file = "assets/description.md"
-commands = ["/nowhere in [player] [spot]", "/nowhere out [player]", "/nowhere who", "/nowhere mark [spot] [x y z]", "/nowhere set <setting> <value> [x y z]", "/nowhere private <group> [player] [spot]", "/nowhere close <group>", "/nowhere spot <name>", "/nowhere dark [seconds]", "/nowhere figure [player]", "/nowhere try <transition> [player]", "/mywalls <true|false>", "/sodium <true|false>"]
+commands = ["/nowhere in [player] [spot]", "/nowhere out [player]", "/nowhere who", "/nowhere mark [spot] [x y z]", "/nowhere set <setting> <value> [x y z]", "/nowhere private <group> [player] [spot]", "/nowhere close <group>", "/nowhere spot <name>", "/nowhere dark [seconds]", "/nowhere figure [player]", "/nowhere stitcher [player]", "/nowhere try <transition> [player]", "/mywalls <true|false>", "/sodium <true|false>"]
 
 [[directory.compatibility]]
 mc_version = "26.4.1"

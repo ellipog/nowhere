@@ -30,6 +30,7 @@ import shifts.{has_ways, is_shifting, shift}
 import sounds.{BEAT}
 import slips.{Landing, hidden_spot, named, slip_at}
 import spots.{Spots, comes_out}
+import stitcher.{gone, visit}
 import tells
 import terminal.{stand_up}
 import things.{clear_away}
@@ -549,6 +550,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             try listen(ctx, p, at, now, mut ears)
             if at.y > 30.0 {
                 try watch(ctx, p, at, cfg.figure_minutes, ears)
+                try visit(ctx, p, at, now, cfg.stitcher_minutes)
             }
             try ears.put(ctx, p)
         }
@@ -591,6 +593,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try silence(ctx, p)
         try Ears.clear(ctx, p)
         try forget(ctx, p)
+        try gone(ctx, p)
         try drop(ctx, p)
         try stand_up(ctx, p)
         try dry(ctx, p)

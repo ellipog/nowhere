@@ -35,6 +35,95 @@ layout(location = 11) in vec3 daylight;
 layout(location = 0) out vec4 fragColor;
 #endif
 
+// Where in a skin a part of the doll has what's at a place on the head. Each is laid out as the head is, only with other sizes. The parts are
+// the head, trunk, upper arms, thighs, slim upper arms, forearms, shins and slim forearms.
+vec2 of_the_doll(vec2 at, int part_) {
+    if (part_ == 1) return at;
+    bool lower = part_ >= 9;
+    if (lower) part_ -= 6;
+    vec2 t = at * 64.0;
+    bool outer = t.x >= 32.0;
+    t.x -= outer ? 32.0 : 0.0;
+    vec2 cell = min(floor(t / 8.0), vec2(3.0, 1.0));
+    vec2 q = clamp(t / 8.0 - cell, 0.001, 0.999);
+    vec3 size = part_ == 2 ? vec3(8.0, 12.0, 4.0) : part_ > 6 ? vec3(3.0, 12.0, 4.0) : vec3(4.0, 12.0, 4.0);
+    vec2 base = part_ == 2 ? (outer ? vec2(16.0, 32.0) : vec2(16.0, 16.0))
+        : part_ == 3 || part_ == 7 ? (outer ? vec2(40.0, 32.0) : vec2(40.0, 16.0))
+        : part_ == 4 || part_ == 8 ? (outer ? vec2(48.0, 48.0) : vec2(32.0, 48.0))
+        : part_ == 5 ? (outer ? vec2(0.0, 32.0) : vec2(0.0, 16.0))
+        : (outer ? vec2(0.0, 48.0) : vec2(16.0, 48.0));
+    vec2 corner;
+    vec2 wide_;
+    if (cell.y < 0.5) {
+        corner = vec2(size.z + (cell.x > 1.5 ? size.x : 0.0), 0.0);
+        wide_ = size.xz;
+    } else {
+        corner = vec2(cell.x < 0.5 ? 0.0 : cell.x < 1.5 ? size.z : cell.x < 2.5 ? size.z + size.x : 2.0 * size.z + size.x, size.z);
+        wide_ = vec2(cell.x < 0.5 || cell.x > 1.5 && cell.x < 2.5 ? size.z : size.x, size.y);
+        if (part_ != 2) {
+            wide_.y = 6.0;
+            if (lower) corner.y += 6.0;
+        }
+    }
+    return (base + corner + q * wide_) / 64.0;
+}
+
+// The head goes in face first. On the other pieces the teeth travel down
+// from the joint. One voxel is one texel of the unwrapped player skin.
+bool taken(vec3 cell, vec3 size, int piece, float cut) {
+    vec3 p = (cell + 0.5) / size;
+    if (piece == 1) p = vec3(p.x, 1.0 - p.z, p.y);
+    vec2 offset = p.xz - 0.5;
+    float tooth = mod(cell.x + (piece == 1 ? cell.y : cell.z) * 2.0 + float(piece), 3.0);
+    float notch = 0.23 - 0.74 * dot(offset, offset) + (tooth - 1.0) * 0.12;
+    return p.y < cut + notch * (4.0 * cut * (1.0 - cut));
+}
+
+// Recover the viewing ray in the rotating box's own axes. Only walk the
+// grid where a bite removed the outer voxel. A ray can hit a deeper block
+// or go through altogether, including from the back and under the jaw.
+vec4 bitten(vec4 skin, int piece, float cut, vec2 dx, vec2 dy, vec3 ex, vec3 ey) {
+    vec3 size = piece == 1 ? vec3(8.0) : piece == 2 ? vec3(8.0, 12.0, 4.0)
+        : vec3(piece == 7 || piece == 8 || piece >= 13 ? 3.0 : 4.0, 6.0, 4.0);
+    vec2 tex = vec2(mod(uv.x * 8.0, 4.0), uv.y * 8.0);
+    vec2 face = min(floor(tex), vec2(3.0, 1.0));
+    vec2 q = clamp(tex - face, 0.001, 0.999);
+    vec3 x = vec3(1.0, 0.0, 0.0), y = x.zxy, z = x.yzx;
+    vec3 u, v, inward;
+    if (face.y < 0.5) {
+        u = x;
+        v = z;
+        inward = face.x < 1.5 ? y : -y;
+    } else {
+        u = face.x < 0.5 ? z : face.x < 1.5 ? x : face.x < 2.5 ? -z : -x;
+        v = y;
+        inward = face.x < 0.5 ? x : face.x < 1.5 ? -z : face.x < 2.5 ? -x : z;
+    }
+    vec3 p = size * (0.5 + u * (q.x - 0.5) + v * (q.y - 0.5) - inward * 0.4999);
+    vec3 cell = floor(p);
+    if (!taken(cell, size, piece, cut)) return skin;
+    if (uv.x >= 0.5) discard; // no second shell inside a cut
+    float det = dx.x * dy.y - dx.y * dy.x;
+    if (abs(det) < 1e-16) discard;
+    vec3 along = normalize((ex * dy.y - ey * dx.y) / det);
+    vec3 down = normalize((ey * dx.x - ex * dy.x) / det);
+    vec3 ray = u * dot(eye, along) + v * dot(eye, down) + inward * abs(dot(eye, cross(along, down)));
+    vec3 step_ = mix(vec3(-1.0), vec3(1.0), greaterThanEqual(ray, vec3(0.0)));
+    vec3 delta = 1.0 / max(abs(ray), vec3(1e-7));
+    vec3 next_ = (0.5 + step_ * (cell + 0.5 - p)) * delta;
+    for (int j = 0; j < 24; j++) {
+        vec3 axis = vec3(lessThanEqual(next_, min(next_.yzx, next_.zxy)));
+        cell += step_ * axis;
+        if (any(lessThan(cell, vec3(0.0))) || any(greaterThanEqual(cell, size))) discard;
+        if (!taken(cell, size, piece, cut)) {
+            float shade = dot(axis, vec3(0.43, 0.66, 0.51));
+            return vec4(skin.rgb * shade, skin.a);
+        }
+        next_ += delta * axis;
+    }
+    discard;
+}
+
 void main() {
     float over_floor = float(CameraBlockPos.y - 64) - CameraOffset.y;
     vec2 in_floor = on_floor(eye, from, over_floor, vec2(CameraBlockPos.xz % 240) - CameraOffset.xz);
@@ -52,7 +141,11 @@ void main() {
             }
         }
     }
-    vec4 c = texture(Sampler0, uv);
+    int piece = int(-lit.w);
+    vec4 c = lit.w < -1.5 ? textureLod(Sampler0, of_the_doll(uv, piece), 0.0) : texture(Sampler0, uv);
+    if (piece > 0 && fract(-lit.w) > 0.0) {
+        c = bitten(c, piece, fract(-lit.w) * (16.0 / 12.0), dFdx(uv), dFdy(uv), dFdx(eye), dFdy(eye));
+    }
 #ifdef OIT_ADDITIVE
     c.a = min(c.a, 0.99);
 #endif

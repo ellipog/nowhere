@@ -15,6 +15,10 @@
 #endif
 #include <backrooms:lamps.glsl>
 #include <backrooms:alive.glsl>
+#if !defined(LEVEL) && !defined(THINGS)
+// level.glsl has it too
+#include <backrooms:glass.glsl>
+#endif
 #include <backrooms:water.glsl>
 #ifdef LEVEL
 #include <backrooms:pieces.glsl>
@@ -243,14 +247,42 @@ void main() {
         return;
     }
 #endif
-    if (lit.w > 3.5 && lit.w != 6.0) {
+    if (lit.w > 3.5 && lit.w < 5.5) {
         discard;
     }
-    if (lit.w == 6.0) {
-        // in the hands of somebody in the floor, which shows only some of its pixels as it can't be see-through
+    if (lit.w == 6.125) {
+#ifdef OIT_ALPHA_ONLY
+        executeAlphaOnlyPhase(gl_FragCoord.z, color.a);
+#else
+        fragColor = color;
+#ifdef OIT_ACCUMULATE
+        fragColor = sampleColorForAccumulation(fragColor);
+#endif
+#endif
+        return;
+    }
+    vec3 silver = vec3(1.0);
+    if (lit.w == 7.0) {
+        // in a mirror, as entity.fsh has people there
+        float over_floor = float(CameraBlockPos.y - 64) - CameraOffset.y;
+        silver = GLASS_TINT;
+        if (wide.x > 5.5) {
+            vec2 on = on_hanging(eye, origin, wide, over_floor);
+            if (any(greaterThan(abs(on - 0.5), vec2(0.5))) || hash(gl_FragCoord.xy + fract(GameTime * 1200.0) * 61.0) < silver_gone(on, stain_g(on * 0.55 + wide.w * 7.0))) {
+                discard;
+            }
+            silver *= 0.74 + 0.24 * stain_r(on * 0.21 + wide.w * 3.0);
+        } else if (!in_mirror(eye, origin, wide, over_floor, GameTime * 1200.0)) {
+            discard;
+        }
+    }
+    float shown = 1.0;
+    if (lit.w == 6.0 || lit.w == 6.5) {
+        // In the floor. What somebody there has in their hands shows only some of its pixels, as it can't be see-through
         vec2 on = on_floor(eye, origin, float(CameraBlockPos.y - 64) - CameraOffset.y, vec2(CameraBlockPos.xz % 240) - CameraOffset.xz);
         float wide_ = max(max(length(dFdx(on)), length(dFdy(on))), 0.0005);
-        if (hash(gl_FragCoord.xy + fract(GameTime * 1200.0) * 61.0) > shown_of(area, normalize(eye - origin), on, wide_)) {
+        shown = shown_of(area, normalize(eye - origin), on, wide_);
+        if (lit.w == 6.0 ? hash(gl_FragCoord.xy + fract(GameTime * 1200.0) * 61.0) > shown : shown < 0.004) {
             discard;
         }
     }
@@ -288,7 +320,22 @@ void main() {
         discard;
     }
 #endif
+    if (lit.w == 6.25) {
+        // The shadow of what climbs there. tools/shade.calx has the same number
+        shown = max(c.a - 0.12, 0.0) / 0.88 * color.a;
+        if (normal.y > 0.5) {
+            // a floor that shows what's over it has that and no shadow, or this would hide it
+            vec2 on = on_floor(eye, origin, float(CameraBlockPos.y - 64) - CameraOffset.y, vec2(CameraBlockPos.xz % 240) - CameraOffset.xz);
+            shown *= 1.0 - smoothstep(0.02, 0.08, shown_of(area, normalize(eye - origin), on, 0.002));
+        }
+        if (shown < 0.004) {
+            discard;
+        }
+        // All those on one wall are as deep there to the last bit, or the first would hide the others where they meet
+        gl_FragDepth = uintBitsToFloat(floatBitsToUint(gl_FragCoord.z) & ~0x7FFu);
+    }
     c *= color * ColorModulator;
+    c.a = lit.w == 6.5 || lit.w == 6.25 ? shown : c.a;
 #ifdef GLINT
     c.a = max(c.a, GlintAlpha);
 #endif
@@ -301,7 +348,7 @@ void main() {
         c.rgb *= plain;
     } else {
         vec3 ahead = -vec3(ModelViewMat[0][2], ModelViewMat[1][2], ModelViewMat[2][2]);
-        c.rgb = in_the_level(c.rgb, eye, normalize(normal + 1e-9), lit.z, now_at(area, lit.xy, ahead, GameTime * 1200.0));
+        c.rgb = in_the_level(c.rgb, eye, normalize(normal + 1e-9), lit.z, now_at(area, lit.xy, ahead, GameTime * 1200.0)) * silver;
     }
 #ifdef GLINT
     vec3 glint = GlintAlpha * texture(GlintSampler, glint_uv).rgb;

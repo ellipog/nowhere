@@ -140,12 +140,8 @@ bool flames_in_the_floor(float y) {
 const float LEANS = 0.78;
 const float OWN = 0.85;
 
-vec3 turned_over(vec3 eye, vec3 from, float up, vec2 at, float time, vec2 ahead) {
-    if (dot(eye.xz, eye.xz) < OWN * OWN) {
-        float high = eye.y + up + 64.0 - UNDER_FLOOR;
-        eye.xz -= ahead * LEANS * clamp(1.0 - high / 1.62, -0.1, 1.0);
-    }
-    eye.y = -(eye.y + up + 64.0 - UNDER_FLOOR) - up;
+// `in_water` is the same for what really is over the floor, from where it is.
+vec3 with_waves(vec3 eye, vec3 from, float up, vec2 at, float time) {
     // where on the floor that is
     float t = (-up - from.y) / min(eye.y - from.y, -0.01);
     vec3 way = eye - from;
@@ -153,4 +149,17 @@ vec3 turned_over(vec3 eye, vec3 from, float up, vec2 at, float time, vec2 ahead)
     vec2 lean = waves(at + on, on, time);
     eye.xz -= 2.0 * lean * abs(way.y) * (1.0 - min(t, 1.0));
     return eye;
+}
+
+vec3 in_water(vec3 eye, vec3 from, float up, vec2 at, float time) {
+    return with_waves(vec3(eye.x, -max(eye.y + up, 0.0) - up, eye.z), from, up, at, time);
+}
+
+vec3 turned_over(vec3 eye, vec3 from, float up, vec2 at, float time, vec2 ahead) {
+    if (dot(eye.xz, eye.xz) < OWN * OWN) {
+        float high = eye.y + up + 64.0 - UNDER_FLOOR;
+        eye.xz -= ahead * LEANS * clamp(1.0 - high / 1.62, -0.1, 1.0);
+    }
+    eye.y = -(eye.y + up + 64.0 - UNDER_FLOOR) - up;
+    return with_waves(eye, from, up, at, time);
 }

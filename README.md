@@ -51,6 +51,8 @@ The settings are in `plugins/nowhere/config.toml`:
 | `building` | `false` | everyone can break and place blocks in there, not only admins after `/nowhere build` |
 | `lights_out_minutes` | `40.0` | the lamps go out for up to 75 seconds, about once in this many minutes |
 | `figure_minutes` | `15.0` | someone stands far off, about once in this many minutes |
+| `stitcher_minutes` | `24.0` | the Stitcher turns up near someone about once in this many minutes, or never with `0` |
+| `stitcher_eats` | `true` | the Stitcher eats whoever it catches, and they die as `dying` says. With `false` it only frightens people |
 | `almond_water` | `true` | the machines sell a bottle to each player every five minutes |
 | `computers` | `true` | people can use the computers that are on |
 | `papers` | `true` | papers, boards, drawers and beds have something to read |
@@ -77,12 +79,13 @@ The settings are in `plugins/nowhere/config.toml`:
 | `/nowhere spots`, `/nowhere unspot <name>` | `nowhere.admin` | lists the names, and takes one away |
 | `/nowhere dark [seconds]` | `nowhere.admin` | puts the lamps out everywhere in there, or on again with 0 |
 | `/nowhere figure [player]` | `nowhere.admin` | has the figure turn up for someone |
+| `/nowhere stitcher [player]` | `nowhere.admin` | has the Stitcher come for someone |
 | `/nowhere wipe` | `nowhere.admin` | empties the message board on the computers |
 | `/nowhere try <transition> [player]` | `nowhere.admin` | has someone get in and out in one of the `transitions`, until they quit |
 | `/mywalls <true\|false>` | everyone | whether others can use the walls you came in through |
 | `/sodium <true\|false>` | everyone | draws the rooms right in a game with [Sodium](#sodium) |
 
-Operators have `nowhere.admin`. The console can run `in`, `out`, `private`, `close`, `who`, `spots`, `unspot`, `dark`, `figure`, `wipe` and `try`.
+Operators have `nowhere.admin`. The console can run `in`, `out`, `private`, `close`, `who`, `spots`, `unspot`, `dark`, `figure`, `stitcher`, `wipe` and `try`.
 
 ### Marked blocks
 
@@ -180,6 +183,7 @@ The level is offices for the most part. Some way in there are places with dead l
 - **Lifts** come when someone presses the button beside them. Inside there's a button for the hotel, the ward, the pools, the offices and the cellar, and the doors open on another lift of that kind somewhere else in the level.
 - **Doors** are locked, but for one in four. Through one of those you see another part of the level, mostly of a different kind, and you can walk there. There's only a wall behind you then. A door shuts by itself after 13 seconds.
 - **Phones, machines, fuse boxes and valves** answer a click.
+- **The Stitcher** gets around on the floor, the walls and the ceiling. It stops while you look at it and comes nearer while you don't. If it gets hold of you it eats you, and everyone near sees that.
 
 ### Sodium
 

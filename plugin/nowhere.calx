@@ -13,7 +13,7 @@ import glasses.{Glass, Reflects}
 import glows.{GlowOn, Glows}
 import held.{Gone, Held, QuitReading, Raise}
 import lamps.{Lamps, Watch}
-import lifts.{Lifts, Ride, Turn}
+import lifts.{CarGlass, Lifts, Ride, Turn}
 import marks.{Marks}
 import noises.{Ears, OnTheSecond}
 import notes.{Paper}
@@ -21,6 +21,7 @@ import pack.{Publish, Published}
 import place.{Generator, OpenLevel, Opened, Opening}
 import puddles.{DryOut, WadeOn, Waded, Wades}
 import spots.{Spots}
+import stitcher.{Climb, Den, Eaten, Stitcher, StopClimb}
 import terminal.{Board, Breaker, GotUp, Rung, Said, Screen, Scrolled, Sits, Typed}
 import inside.{Inside}
 import keeper.{Keep, OpenAgain}
@@ -75,9 +76,15 @@ pub struct NowherePlugin {
     beat: Beat
     figure: Figure
     left: Left
+    stitcher: Stitcher
+    den: Den
+    eaten: Eaten
+    climb: Climb
+    stop_climb: StopClimb
     hands: Hands
     touched: Touched
     lifts: Lifts
+    car_glass: CarGlass
     ride: Ride
     turn: Turn
     screen: Screen

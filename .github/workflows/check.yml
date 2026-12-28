@@ -110,6 +110,8 @@ jobs:
 
       - name: Test
         run: calx test --release plugin/tests.calx
+      - name: Test the Stitcher
+        run: calx test --release plugin/hunt_tests.calx
 
       - uses: actions/upload-artifact@v4
         with:

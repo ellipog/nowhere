@@ -822,6 +822,12 @@ fn while_there(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
     }
 }
 
+/// The car mirror currently visible to this player, for reflected item models in item.vsh.
+@session(per: Owner.Player)
+pub struct CarGlass {
+    pub colour: i32 = 0
+}
+
 /// Has those who stand before the open doors see themselves in the mirror in there.
 fn before(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
     let into = if l.does == OPENS { 0.25 } else if l.does == OPEN { 0.5 } else if l.does == CLOSES { 0.75 } else { 0.0 }
@@ -844,7 +850,13 @@ fn before(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
             }
             let yaw = if l.spot.faces % 2 == 0 { 180.0 - s.yaw } else { -s.yaw }
             let now = Looks { who: s.who, yaw: i32(turned(yaw)), pitch: i32(turned(s.pitch)), low: s.low, into: into }
-            try look_in(ctx, try ctx.player_by_uuid(s.who), 0, (x, UP_AT, z), now, l.before.find(|b| b.who == s.who))
+            let p = try ctx.player_by_uuid(s.who)
+            let was = l.before.find(|b| b.who == s.who)
+            try look_in(ctx, p, 0, (x, UP_AT, z), now, was)
+            if not l.before.any(|b| b.who == s.who and b.into == into) {
+                let code = 208 + l.spot.faces + i32.saturate(into * 16.0)
+                try (CarGlass { colour: code << 16 | (l.spot.x & 255) << 8 | (l.spot.z & 255) }).put(ctx, p)
+            }
             here.push(now)
         }
     }
@@ -853,6 +865,7 @@ fn before(ctx: RegionCtx, world: World, l: mut Lift) ! AbiError {
             // they can have left
             if let ok(p) = ctx.player_by_uuid(b.who) {
                 try look_away(ctx, p, 0)
+                try CarGlass.clear(ctx, p)
             }
         }
     }

@@ -235,6 +235,31 @@ fn a_block_goes_before_the_file() ! Error {
     assert(over(Config {}, with(rules, String("time_limit"), String(DEFAULT))).time_limit == 0)
 }
 
+/// The numbers in all of a model's lists with this name.
+fn listed(model: String, name: str) -> List<f64> {
+    var out: List<f64> = []
+    for part in model.split("\"{name}\":[")[1..] {
+        let (inside, _) = part.split_once("]") ?? panic("a list has no end")
+        for n in inside.split(",") {
+            out.push(f64.parse(n.trim()) ?? panic("{n} isn't a number"))
+        }
+    }
+    return out
+}
+
+@test
+fn the_game_takes_every_model_of_the_stitcher() ! Error {
+    // it leaves out a whole model if one face is out of the texture or one box is too far out
+    for part in ["arm", "claw", "finger", "mouth", "neck", "palm", "rib", "shade", "shin", "thigh", "throat"] {
+        let model = (try read_text("backrooms/pack/assets/nowhere/models/item/stitcher_{part}.json")) ?? panic("no {part}")
+        let faces = listed(model, "uv")
+        assert(not faces.is_empty() and faces.all(|n| n >= 0.0 and n <= 16.0), "{part} is out of its texture")
+        for name in ["from", "to"] {
+            assert(listed(model, name).all(|n| n >= -16.0 and n <= 32.0), "{part} is too large")
+        }
+    }
+}
+
 fn main() {
     println("calx test --release plugin/tests.calx")
 }

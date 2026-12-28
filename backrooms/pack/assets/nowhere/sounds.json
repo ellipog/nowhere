@@ -16,6 +16,11 @@
             { "name": "nowhere:tick3", "attenuation_distance": 12 }
         ]
     },
+    "scuttle": { "sounds": ["nowhere:scuttle1", "nowhere:scuttle2", "nowhere:scuttle3"] },
+    "draw_breath": { "sounds": ["nowhere:draw_breath"] },
+    "clench": { "sounds": ["nowhere:clench"] },
+    "slam": { "sounds": ["nowhere:slam1", "nowhere:slam2", "nowhere:slam3"] },
+    "lash": { "sounds": ["nowhere:lash"] },
     "cold": { "sounds": [{ "name": "nowhere:cold", "attenuation_distance": 9 }] },
     "fan": { "sounds": [{ "name": "nowhere:fan", "attenuation_distance": 5 }] },
     "ring": { "sounds": [{ "name": "nowhere:ring", "attenuation_distance": 32 }] },
