@@ -81,10 +81,15 @@ impl Room {
     fn free(self, p: Point, r: f64) -> bool {
         // start() has only the spawning plane. The first step fits it to the room.
         if self.w == 0 { return true }
-        for y in block(p.y - r)..block(p.y + r) + 1 {
-            for z in block(p.z - r)..block(p.z + r) + 1 {
-                for x in block(p.x - r)..block(p.x + r) + 1 {
-                    if self.at(x, y, z) != 0 { return false }
+        let (x0, x1) = (block(p.x - r), block(p.x + r))
+        let (y0, y1) = (block(p.y - r), block(p.y + r))
+        let (z0, z1) = (block(p.z - r), block(p.z + r))
+        if x0 < 0 or x1 >= self.w or y0 < 0 or y1 >= 3 or z0 < 0 or z1 >= self.d { return false }
+        for y in y0..y1 + 1 {
+            for z in z0..z1 + 1 {
+                let row = (y * self.d + z) * self.w
+                for x in x0..x1 + 1 {
+                    if self.cells[usize.wrap(row + x)] != 0 { return false }
                 }
             }
         }
@@ -206,10 +211,10 @@ impl Room {
     fn link(self, root: Point, aim: Point, length: f64, r: f64) -> Point {
         let v = direction(aim, Z)
         let p = root + v * length
-        if self.free(p, r) { return p }
+        if self.free(p, r) and (r >= 0.1 or self.clear_digit(root, p)) { return p }
         let slide = self.fit(root, p, r) - root
         let q = root + slide.unit() * length
-        if slide.length() > 0.03 and self.free(q, r) { return q }
+        if slide.length() > 0.03 and self.free(q, r) and (r >= 0.1 or self.clear_digit(root, q)) { return q }
         var best = root
         var score = -2.0
         for axis in AXES {
@@ -220,6 +225,12 @@ impl Room {
             }
         }
         return best
+    }
+
+    fn clear_digit(self, a: Point, b: Point) -> bool {
+        let crossed = (if block(a.x) == block(b.x) { 0 } else { 1 }) +
+            (if block(a.y) == block(b.y) { 0 } else { 1 }) + (if block(a.z) == block(b.z) { 0 } else { 1 })
+        return crossed < 2 or self.segment(a, b, 0.022)
     }
 
     fn follow(self, root: Point, aim: Point, old: Point, length: f64, r: f64) -> Point {
@@ -671,7 +682,7 @@ impl Meal {
             self.rest = 1
             if not self.fall {
                 self.lean = -0.16 + self.side * 0.17
-                self.chest += across * self.side * 0.19 - UP * 0.056
+                self.chest += across * self.side * 0.19 + UP * (if self.hold == SNATCH { 0.09 } else { -0.056 })
             }
         } else if self.stage == CLIMB {
             self.stage = STARE
@@ -724,6 +735,10 @@ impl Meal {
         self.face = self.front * cos(pitch) + self.up * sin(pitch)
         let impulse = self.chest - old.chest - old.velocity
         self.swing(mut seed, impulse)
+        if self.age == 1 and not self.tight {
+            self.flex[0] = 0.87 + self.twist * 0.16
+            self.flex[1] = 1.06 - self.twist * 0.32
+        }
         for i in 0usize..4usize {
             if self.tight or self.fall or self.hold == SNATCH or self.dark > 0.0 {
                 let kick = if self.tight { 0.02 } else if self.fall { 0.29 } else { 0.39 }
@@ -898,7 +913,8 @@ impl Crawler {
             }
             to = tangent(delta_to_face, guide) + guide * (0.93 - (self.centre - block_centre).dot(guide)).max(0.0)
         }
-        let speed = if moving { clamp(want.pace * 0.1, 0.0, 0.41) } else { 0.0 }
+        let rushing = self.burst != 0 and moving
+        let speed = if moving { clamp(want.pace * 0.1, 0.0, 0.8) } else { 0.0 }
         var desired = limited(to, speed.max(0.001)) * (if moving { 1.0 } else { 0.0 })
         // The next spot may already be past a jamb. Don't spend the whole
         // stride pushing into its side when we can slide clear of the lip.
@@ -906,7 +922,11 @@ impl Crawler {
             let slide = room.fit(self.centre, self.centre + desired, 0.35) - self.centre
             if slide.dot(desired) > 0.0 { desired = limited(slide.unit() * speed, to.length().max(0.001)) }
         }
-        self.velocity += limited((desired - self.velocity) * (0.45 + fear * 0.26), 0.085 + fear * 0.078)
+        if rushing {
+            self.velocity = desired
+        } else {
+            self.velocity += limited((desired - self.velocity) * (0.45 + fear * 0.26), 0.085 + fear * 0.078)
+        }
         if not moving and self.velocity.length() < 0.009 { self.velocity = Point {} }
         let last = self.centre
         // Back out of a wedged stance rather than retrying the same impossible
@@ -1000,6 +1020,17 @@ impl Crawler {
                 let hip = hip_at(self.ribs, i, side)
                 let foot = self.feet[i]
                 let (thigh, shin, bias) = LEGS[i]
+                // A blocked swing can keep its neighbours pinned even when
+                // there's another solid face within a short step of the toe.
+                if self.blocked >= 2 {
+                    if let safe = room.catch(hip, foot.toe.at, foot, i, self.normal + self.forward * bias) {
+                        self.feet[i] = safe
+                        self.landed.push(safe.toe.at)
+                        busy[i] = false
+                        down[i] = true
+                        continue
+                    }
+                }
                 if (foot.toe.at - foot.goal.at).length() > 0.65 { continue }
                 let knee = room.joint(hip, foot.goal.at, thigh, shin, self.normal + self.forward * bias, foot.knee, foot.goal.out) else continue
                 if (knee - foot.knee).length() > 0.75 { continue }
@@ -1119,7 +1150,7 @@ impl Crawler {
         self.opening = self.opening * 0.44 + (open - self.gape) * 0.39
         self.gape = if coil { 0.012 } else { clamp(self.gape + self.opening, 0.012, 0.69) }
         self.tilt += (side.dot(UP) * 0.64 + self.cover * 0.38 + self.twitch.x - self.tilt) * 0.27
-        let attention = if want.stance == Stance.Walk { clamp(1.0 - close * 0.096, 0.25, 0.74) } else { 1.0 }
+        let attention = if want.stance == Stance.Walk { clamp(1.0 - close * 0.06, 0.56, 0.88) } else { 1.0 }
         let look = direction(want.look - self.jaw, self.forward)
         let aim = direction(look * attention + self.forward * (1.0 - attention) + self.twitch, self.forward)
         if self.ready and not coil and self.facing.dot(aim) < 0.91 { self.snap = true }
@@ -1127,14 +1158,19 @@ impl Crawler {
         let hang = (0.13 - n.y * 0.24).max(0.0)
         let rest = self.forward * 0.28 + n * (0.24 + self.cover * 0.38) - UP * hang + self.facing * 0.19
         let goal = if coil { base - self.forward * 0.43 + n * 0.08 } else { base + rest }
-        self.thrust = if coil { limited(goal - self.jaw, 0.56) } else { limited(self.thrust * 0.42 + (goal - self.jaw) * 0.33, 0.46) }
+        let rush = self.burst != 0 and want.stance == Stance.Walk
+        self.thrust = if rush { limited(goal - self.jaw, 0.81) } else if coil { limited(goal - self.jaw, 0.56) }
+            else { limited(self.thrust * 0.42 + (goal - self.jaw) * 0.33, 0.46) }
         let from = if self.ready { self.jaw } else { self.centre }
-        let target = if tuck { self.jaw + limited(self.centre - self.jaw, 0.35) } else { base + limited(self.jaw + self.thrust - base, 0.78) }
-        let proposed_jaw = room.around(from, target, 0.437)
+        let target = if tuck { self.jaw + limited(self.centre + self.normal * 0.37 - self.jaw, 0.48) } else { base + limited(self.jaw + self.thrust - base, 0.78) }
+        // The skull has a wider sweep than a rib. If it catches on a
+        // projecting corner, clear the rim from the shoulder's side first.
+        let clear = room.fit(base, base, 0.437)
+        let proposed_jaw = room.around(from, if tuck and self.blocked > 0 { clear } else { target }, 0.437)
         var reached = false
-        for candidate in [proposed_jaw, from + limited(base - from, 0.36), from, base] {
+        for candidate in [proposed_jaw, from + limited(clear - from, 0.54), from, clear] {
             let p = if room.free(candidate, 0.437) { candidate } else { room.fit(from, candidate, 0.437) }
-            if self.ready and (p - from).length() > 0.57 { continue }
+            if self.ready and (p - from).length() > (if rush { 0.82 } else { 0.57 }) { continue }
             if (p - base).length() <= 0.82 and room.segment(base, p, 0.23) {
                 self.jaw = p
                 reached = true
@@ -1204,7 +1240,13 @@ impl Crawler {
                 let length = [0.15, 0.263, 0.32, 0.224][j]
                 let old = self.tips[4 * i + j]
                 let aim_digit = if self.ready { digit + (old - root).unit() * 0.27 } else { digit }
-                let end = room.link(root, aim_digit, length, if grabbing { 0.009 } else { 0.032 })
+                let radius = if grabbing { 0.009 } else { 0.032 }
+                var end = room.link(root, aim_digit, length, radius)
+                // A wrist can turn a corner before the fingertips. Let them
+                // trail on the old side rather than vetoing the whole stride.
+                if self.ready and (end - old).length() > 0.93 {
+                    end = room.link(root, old - root, length, radius)
+                }
                 if self.ready and (end - old).length() > 0.93 { return false }
                 self.tips[4 * i + j] = end
             }
@@ -1244,7 +1286,11 @@ impl Crawler {
             let trail = self.ribs[4 - j] - p
             let bow = (2.0 - f64.nearest(j)) * 0.28
             let aim = ahead * -1.0 + self.normal * bow + side * skew + limited(trail, 0.32)
-            p = room.link(p, aim, 0.26, 0.245)
+            // Reserve room for the swallowing wave where possible. A tight
+            // bend still needs a full vertebra even without the extra space.
+            let wide = j == 1 or j == 2
+            let next = room.link(p, aim, 0.26, if wide { 0.31 } else { 0.245 })
+            p = if wide and next == p { room.link(p, aim, 0.26, 0.245) } else { next }
             self.ribs[4 - j] = p
         }
         self.centre = (self.ribs[2] + self.ribs[3]) * 0.5
@@ -1317,9 +1363,12 @@ impl Crawler {
                 let limb = i % 2
                 let shoulder = if i < 4 { 4usize + limb } else if i >= 8 and self.meal.stage == HAUL { 0usize } else { 2usize + limb }
                 let close = if self.meal.height < -0.32 { 8usize + limb } else { 1usize }
-                let brace = room.purchase(hip, free, self.normal, 1.5)
+                let hanging = self.meal.hold == SNATCH and i < 4
+                let ceiling = Point { x: free.x, y: 2.73, z: free.z }
+                let brace = if hanging { room.purchase(hip, ceiling, UP * -1.0, 1.56) }
+                    else { room.purchase(hip, free, self.normal, 1.5) }
                 for k in 0..5 {
-                    let plant = k == (if i % 3 == 0 { 0 } else { 3 })
+                    let plant = k == (if hanging or i % 3 == 0 { 0 } else { 3 })
                     var part = -1
                     var local = Point {}
                     var toe = Spot {}
@@ -1363,9 +1412,10 @@ impl Crawler {
         let across = direction(tangent(line, UP), self.forward)
         let normal = direction(self.normal + UP * 0.52 - across * 0.45, UP)
         let ahead = direction(across + UP * (0.74 * self.normal.y) + self.normal.cross(self.forward) * 0.22, line)
-        let target = look - across * 0.22 + self.normal * 0.35
+        let target = self.jaw + limited(look - across * 0.22 + self.normal * 0.35 - self.jaw, 2.6)
         var jaw = self.jaw
         for _ in 0..5 { jaw = room.fit(jaw, jaw + limited(target - jaw, 0.53), 0.44) }
+        if not room.segment(jaw, look, 0.04) { return false }
         let shoulders = room.fit(jaw, jaw - ahead * 0.38 - UP * 0.095, 0.29)
         self.back(room, shoulders, ahead, normal, 0.18)
         self.jaw = jaw
@@ -1373,7 +1423,7 @@ impl Crawler {
         self.gape = 0.69
         self.lunge = 1.0
         let side = self.normal.cross(ahead)
-        let palm = room.fit(shoulders, look - UP * 0.43, 0.24)
+        let palm = room.fit(shoulders, shoulders + limited(look - UP * 0.43 - shoulders, 0.89), 0.24)
         let left = room.fit(shoulders, palm - side * 0.25, 0.19)
         let right = room.fit(shoulders, palm + side * 0.25, 0.19)
         if not self.bend_neck(room) or not self.wrap(room, false) { return false }
@@ -1429,7 +1479,8 @@ impl Crawler {
         let arc = if m.bites >= 1 { PI } else if biting { 2.36 } else if tear { 1.94 }
             else if m.stage == STARE { 1.51 } else if m.stage == CLIMB { (1.43 - f64(m.remaining) * 0.31).max(0.0) } else { 0.0 }
         let swerve = if m.stage == STARE { 0.0 } else { m.side * (if tear { 0.39 } else { 0.21 }) }
-        let ahead = direction(m.up * cos(arc) + across * (m.twist * sin(arc) + swerve), m.up)
+        let turn = if m.hold == SNATCH { arc * 0.34 } else { arc }
+        let ahead = direction(m.up * cos(turn) + across * (m.twist * sin(turn) + swerve), m.up)
         let normal = direction(m.front + across * swerve, m.front)
         let mark = m.mark()
         let (a, b) = m.grip(0)
@@ -1466,7 +1517,10 @@ impl Crawler {
             if self.airborne {
                 let look = self.centre + self.meal.line.cross(UP) * self.meal.twist * 2.0
                 self.land(room, look)
-                self.meal.rest = (6 + i32.saturate(random(mut self.seed) * 3.0)).min(69 - self.meal.age)
+                // The throw, recoil and landing take four more steps. Leave
+                // the remaining slack to the listening pause, not the bite.
+                let pause = 6 + i32.saturate(random(mut self.seed) * 3.0)
+                self.meal.rest = pause.max(46 - self.meal.age).min(66 - self.meal.age)
             } else { self.meal = Meal {} }
             return
         }
@@ -1538,9 +1592,10 @@ impl Crawler {
             if self.coil == 0 {
                 self.launch = self.normal
                 self.velocity = Point {}
-                self.advance(room, want)
+                let from = self.jaw
+                _ = self.advance(room, want)
                 let base = self.ribs[5]
-                let back = room.fit(base, base - self.forward * 0.66, 0.44)
+                let back = room.fit(base, from + limited(base - self.forward * 0.66 - from, 0.9), 0.44)
                 if room.segment(base, back, 0.22) and (back - base).length() < 0.76 {
                     let prior = self.copy()
                     self.jaw = back
@@ -1558,13 +1613,42 @@ impl Crawler {
         } else if self.airborne {
             self.land(room, want.look)
             self.coil = -1
+        } else if want.stance == Stance.Strike {
+            // A miss does not start a second attack in the same Strike.
+            _ = self.advance(room, Want { look: want.look })
         } else {
-            if want.stance != Stance.Strike { self.coil = 0 }
-            self.advance(room, want)
+            self.coil = 0
+            if want.stance == Stance.Walk and want.pace >= 5.0 and not want.way.is_empty() {
+                if self.burst < 0 {
+                    self.velocity = Point {}
+                    self.burst += 1
+                    return
+                }
+                if self.burst == 0 { self.burst = 5 + i32.saturate(random(mut self.seed) * 5.0) }
+                self.burst -= 1
+                if self.burst == 0 { self.burst = -1 }
+                self.snap = true
+                // Two contact solves in a single display step. At eight
+                // blocks/s a planted foot can unload and land between packets.
+                var stride = want.copy()
+                stride.pace = want.pace.min(8.0) * 0.5
+                let start = self.centre
+                if not self.advance(room, stride) { return }
+                let first = self.landed.copy()
+                _ = self.advance(room, stride)
+                self.landed.extend(first)
+                for i in 0usize..10usize {
+                    if self.landed.contains(self.feet[i].toe.at) { self.feet[i].rest = 0.0 }
+                }
+                self.velocity = self.centre - start
+                return
+            } else { self.burst = 0 }
+            _ = self.advance(room, want)
         }
     }
 
-    fn advance(mut self, room: Room, want: Want) {
+    /// A short step or a landing can free a toe for the second half of a rush.
+    fn advance(mut self, room: Room, want: Want) -> bool {
         self.landed = []
         let fear = clamp(want.fear, 0.0, 1.0)
         if self.inhale == 0.0 or self.breath.abs() > 1.0 {
@@ -1585,13 +1669,14 @@ impl Crawler {
             } else if self.upper(room, want, fear, fraction == 0.0) {
                 self.blocked = if want.stance == Stance.Walk and (self.centre - previous.centre).length() < 0.004 { self.blocked + 1 } else { 0 }
                 self.ready = true
-                return
+                return fraction > 0.0 or not self.landed.is_empty()
             }
             self = previous.copy()
             self.velocity = self.velocity * 0.52
         }
         self.blocked += 1
         _ = random(mut self.seed)
+        return false
     }
 
     pub fn bones(self) -> List<Bone> {

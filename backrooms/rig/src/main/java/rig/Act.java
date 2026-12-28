@@ -46,6 +46,37 @@ public final class Act {
         Mouse.start(mc, System.nanoTime() / 1e9 % 10000.0);
     }
 
+    // ---- for Human, who makes up their own mind
+
+    static void fear(double much) {
+        scared = much;
+    }
+
+    static void look(Vec3 at, double fast) {
+        figure = false;
+        eyes = null;
+        spot = at == null ? null : new double[] { at.x, at.y, at.z };
+        quick = fast;
+    }
+
+    static void turn(double toYaw, double toPitch, double fast) {
+        figure = false;
+        spot = null;
+        eyes = new double[] { toYaw, toPitch };
+        quick = fast;
+    }
+
+    static void go(boolean fast, java.util.List<double[]> way) {
+        PATH.clear();
+        PATH.addAll(way);
+        sprint = fast;
+        stuck = 0;
+    }
+
+    static void stop() {
+        PATH.clear();
+    }
+
     /** Follows a line of the script, and says whether it knew it. */
     public static boolean run(Minecraft mc, String word, String rest) {
         double[] n = new double[0];
@@ -182,6 +213,8 @@ public final class Act {
                 spot = new double[] { e.getX(), e.getY() + 1.5, e.getZ() };
             }
         }
+
+        if (Human.on && mc.level != null) Human.think(mc, t);
 
         // where the eyes want to be
         double toYaw, toPitch;

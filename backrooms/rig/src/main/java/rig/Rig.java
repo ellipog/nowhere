@@ -81,7 +81,7 @@ public final class Rig {
         int space = line.indexOf(' ');
         String word = space < 0 ? line : line.substring(0, space);
         String rest = space < 0 ? "" : line.substring(space + 1);
-        if (Act.run(mc, word, rest) || Hands.run(mc, word, rest)) return;
+        if (Act.run(mc, word, rest) || Hands.run(mc, word, rest) || Human.run(mc, word, rest)) return;
         switch (word) {
             case "arrive" -> arriving = true;
             case "say" -> System.out.println("[rig] frame " + Film.asked() + ": " + rest);

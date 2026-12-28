@@ -533,7 +533,10 @@ fn have(ctx: RegionCtx, s: mut Stitcher, one: Someone, corner: Point) ! AbiError
     s.mind.eats()
     s.body.catch(one.at, one.yaw)
     try (Eaten { x: feet.x, y: feet.y, z: feet.z, yaw: one.yaw }).put(ctx, one.player)
-    try begin(ctx, one.player, Sight { x: feet.x, y: feet.y + EYES, z: feet.z, yaw: one.yaw, pitch: one.pitch }, usize.wrap(EVERY))
+    // their game goes on adding the height of their eyes to where the camera is for a moment, so it begins that much lower
+    try begin(ctx, one.player, Sight { x: feet.x, y: feet.y, z: feet.z, yaw: one.yaw, pitch: one.pitch }, usize.wrap(EVERY))
+    // that halves with every tick, so it goes up as much at once
+    try go_to(ctx, one.player, Sight { x: feet.x, y: feet.y + EYES - 0.41, z: feet.z, yaw: one.yaw, pitch: one.pitch })
     // the others would see them glide up through the ceiling, so they're out of sight first
     try ctx.entity_add_effect(try ctx.player_entity(one.player), try ctx.id_resolve(REGISTRY_MOB_EFFECT, "minecraft:invisibility"), 300, 0, 0)
 }
@@ -557,7 +560,8 @@ fn hold(ctx: RegionCtx, s: mut Stitcher, corner: Point) ! AbiError {
         } else if e.y != 0.0 {
             if let (eyes, to) = s.body.view() {
                 let (a, b) = (eyes + corner, to + corner)
-                let sight = Sight.at((a.x, a.y, a.z), (b.x, b.y, b.z))
+                var sight = Sight.at((a.x, a.y, a.z), (b.x, b.y, b.z))
+                sight.y -= [0.0, 0.10, 0.03, 0.0][usize.wrap(e.steps)]
                 if s.body.swallowed() {
                     e.camera = try end(ctx, v, sight)
                     try e.put(ctx, v)
