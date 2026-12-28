@@ -46,6 +46,10 @@ pub fn source(name: String, end: str, jar: Zip) -> String ! Error {
 
 /// The same for OpenGL, with what's defined for it.
 pub fn shader(name: String, end: str, defines: String, jar: Zip) -> String ! Error {
+    // the viewer draws the level around 0, and not as far out as the game has it, see there.glsl
+    let near = "const int EDGE = 4000000;"
+    // the game counts depth from the far end, and OpenGL from the near one
+    let deep = "gl_FragDepth = 1.0 - (1.0 - gl_FragCoord.z) * dist / (dist + in_floor);"
     // some names are others outside Vulkan
-    return (try source(name, end, jar)).replace("#version 330", "#version 330\n{defines}").replace("gl_VertexIndex", "gl_VertexID")
+    return (try source(name, end, jar)).replace("#version 330", "#version 330\n{defines}").replace("#version 420", "#version 420\n{defines}").replace("gl_VertexIndex", "gl_VertexID").replace("const int EDGE = 1000000;", near).replace("gl_FragDepth = gl_FragCoord.z * dist / (dist + in_floor);", deep).replace("layout(depth_less)", "layout(depth_greater)")
 }
