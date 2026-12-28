@@ -16,7 +16,7 @@ Download `nowhere.calcite` from the [newest release](https://github.com/ellipog/
 
 It's a native library for Linux and Windows on x64 and ARM64, and for macOS on ARM64. Native plugins run outside Calcite's sandbox. With `require-trusted-plugins=true` in `calcite.properties`, add `nowhere` to `trusted-plugins`. To keep it in the sandbox, use `nowhere-wasm.calcite` from the same release instead, which takes about half as much again of each tick.
 
-Players download the resource pack from the server itself, about 20 MB. Behind Velocity or another proxy, set `plugin-resource-pack-url` in `calcite.properties`, or nobody can get it.
+Players download the resource pack from the server itself, about 30 MB. Behind Velocity or another proxy, set `plugin-resource-pack-url` in `calcite.properties`, or nobody can get it.
 
 To try it, run `/nowhere in` as an operator.
 

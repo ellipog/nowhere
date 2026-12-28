@@ -12,7 +12,8 @@ import art.{Atlas, SCREENS, WRITTEN, WRITTEN_DOWN, atlas, places_of}
 import bake.{Baked, PER, bake, middle}
 import place.{enter}
 import figure.{figure}
-import furnish.{Furniture, furnish}
+import footprint.{all_made}
+import furnish.{Furniture, furnish_with}
 import looks.{looks, unlit}
 import level.{D, FLICKER, FLOOR_Y, Level, W, draw, filled, make}
 import models.{blocks, models}
@@ -239,11 +240,12 @@ fn levels(b: Baked) ! Error {
 fn main() ! Error {
     _ = try enter()
     let l = make(SEED)
-    try models()
+    let wrong = all_made()
+    try models(wrong)
     try places(l)
     try terminals()
     try figure()
-    let sets = furnish(l, SEED)
+    let sets = furnish_with(l, SEED, wrong)
     try write_text("{ROOT}/plan.txt", draw(l))
     if args().contains("models") {
         try plugin(l, sets)
@@ -260,12 +262,12 @@ fn main() ! Error {
             old.pixels.push(255)
         }
         old.stain()
-        try old.furnish(l, sets)
+        try old.furnish(l, sets, wrong)
         old
     } else {
         let baked = bake(l, 5)
         try levels(baked)
-        try atlas(l, sets, baked, try Image.open("{SCAN}_Color.png"), try Image.open("{SCAN}_Displacement.png"))
+        try atlas(l, sets, wrong, baked, try Image.open("{SCAN}_Color.png"), try Image.open("{SCAN}_Displacement.png"))
     }
     try plugin(l, sets)
     try looks()

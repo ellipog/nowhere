@@ -3,6 +3,8 @@
 module furnish
 
 import std.random.{Random}
+import cursed.{Where}
+import footprint.{Made, filler_name, all_made}
 import level.{D, HEAD, Kind, Level, NO_LAMP, OPEN, W, WALL, between, filled, style}
 import pieces.{ACROSS, DOWN, SETS, SIDE, WARD_SET}
 
@@ -1431,10 +1433,146 @@ impl Room {
         }
         self.join()
     }
+
+    // ---- what isn't right
+
+    /// Whether something in front of this wall can go into it: nothing hangs there, and nobody comes in there.
+    fn takes_in(self, x: i32, z: i32) -> bool {
+        if x < 1 or z < 1 or x >= SIDE - 1 or z >= SIDE - 1 or self.get(x, z) != WALL {
+            return false
+        }
+        for y in 0..3 {
+            if self.hung.contains((x, z, y)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Whether there's room for one of the cursed pieces, with the ones that are at `own_` gone.
+    fn has_room(self, m: Made, x: i32, z: i32, own_: List<(i32, i32, i32)>) -> bool {
+        let (ax, az) = AHEAD[m.facing]
+        if (m.place == Where.Wall or m.place == Where.High) and not self.takes_in(x - ax, z - az) {
+            return false
+        }
+        var shut: List<(i32, i32)> = []
+        var cells = m.fills.map(|f| (f.0, true))
+        cells.push((m.at, false))
+        for ((dx, dy, dz), solid) in cells {
+            let (cx, cz) = (x + dx, z + dz)
+            if cx < 1 or cz < 1 or cx >= SIDE - 1 or cz >= SIDE - 1 {
+                return false
+            }
+            if self.get(cx, cz) != OPEN {
+                // the wall is as solid as anything, but nothing is drawn from in there
+                if solid and self.get(cx, cz) == WALL {
+                    continue
+                }
+                return false
+            }
+            if dy == 2 and self.lamps[cell_of(cx, cz)] {
+                return false
+            }
+            if self.things.any(|t| t.x == self.x + cx and t.z == self.z + cz and t.y == dy and not own_.contains((t.x, t.y, t.z))) {
+                return false
+            }
+            if solid and dy < 2 {
+                if self.keep[cell_of(cx, cz)] or (self.used[cell_of(cx, cz)] and (dx, dz) != (0, 0)) {
+                    return false
+                }
+                if not shut.contains((cx, cz)) {
+                    shut.push((cx, cz))
+                }
+            }
+        }
+        return self.passes(shut)
+    }
+
+    fn lay_down(mut self, m: Made, x: i32, z: i32) {
+        self.put((x + m.at.0, z + m.at.2), m.at.1, m.name.copy())
+        for ((dx, dy, dz), k) in m.fills {
+            let (cx, cz) = (x + dx, z + dz)
+            if self.get(cx, cz) != OPEN {
+                continue
+            }
+            self.put((cx, cz), dy, filler_name(k))
+            if dy < 2 {
+                self.used[cell_of(cx, cz)] = true
+                self.solid[cell_of(cx, cz)] = true
+            }
+        }
+        if m.place == Where.Wall or m.place == Where.High {
+            let (ax, az) = AHEAD[m.facing]
+            for y in 0..3 {
+                self.hung.push((x - ax, z - az, y))
+            }
+        }
+        if m.place != Where.Ceiling {
+            self.used[cell_of(x, z)] = true
+        }
+    }
+
+    /// Changes this share of the pieces for ones that aren't right.
+    fn swap(mut self, r: mut Random, all: List<Made>, share: f64) {
+        for was in self.things.copy() {
+            let state = was.state["nowhere:".len()..].copy()
+            let (name, _) = state.split_once("[") ?? (state.copy(), String())
+            if was.y != 0 or not all.any(|m| m.of == name) or not r.chance(share) {
+                continue
+            }
+            // not with something on it that would hang in the air, but its own upper half goes with it
+            let own_ = self.things.filter(|t| t.x == was.x and t.z == was.z)
+            if own_.any(|t| t.y > 0 and not t.state.starts_with("nowhere:{name}_top")) {
+                continue
+            }
+            let gone = own_.map(|t| (t.x, t.y, t.z))
+            let (x, z) = (was.x - self.x, was.z - self.z)
+            var those = all.filter(|m| m.of == name)
+            r.shuffle(mut those)
+            for m in those {
+                if self.has_room(m, x, z, gone) {
+                    self.things = self.things.filter(|t| not gone.contains((t.x, t.y, t.z)))
+                    self.lay_down(m, x, z)
+                    break
+                }
+            }
+        }
+    }
+
+    /// One more thing that shouldn't be there at all.
+    fn stray(mut self, r: mut Random, all: List<Made>) {
+        var those = all.filter(|m| m.of == "")
+        r.shuffle(mut those)
+        for m in those[..6] {
+            for _ in 0..60 {
+                let (x, z) = (between(mut r, 1, SIDE - 2), between(mut r, 1, SIDE - 2))
+                if (m.place == Where.Ceiling or self.free(x, z)) and self.has_room(m, x, z, []) {
+                    self.lay_down(m, x, z)
+                    return
+                }
+            }
+        }
+    }
+
+    /// Most rooms have a few things that are wrong, some have none, and in a few hardly anything is right. A piece only looks wrong next to one
+    /// that doesn't.
+    fn curse(mut self, use: Use, r: mut Random, all: List<Made>) {
+        let much = r.float()
+        let (share, strays) = if much < 0.12 { (0.0, 0) } else if much < 0.75 { (0.4, 2) } else { (0.9, 5) }
+        self.swap(mut r, all, share)
+        for _ in 0..if use == Use.Sparse { strays.min(1) } else { strays } {
+            self.stray(mut r, all)
+        }
+    }
 }
 
 /// Every set of furniture for the whole sheet.
 pub fn furnish(l: Level, seed: u64) -> List<Furniture> {
+    return furnish_with(l, seed, all_made())
+}
+
+/// The same with the cursed pieces already made.
+pub fn furnish_with(l: Level, seed: u64, wrong: List<Made>) -> List<Furniture> {
     var out: List<Furniture> = []
     for set in 0usize..SETS {
         var all = Furniture { things: [] }
@@ -1444,7 +1582,9 @@ pub fn furnish(l: Level, seed: u64) -> List<Furniture> {
                 var r = Random.new(seed * 7919 + u64.wrap(i64(row * ACROSS + column)) * 10 + u64.wrap(i64.wrap(set)))
                 var room = Room.new(l, column, row)
                 room.lifts = lifts
-                room.furnish(use_of(column, row, set), mut r)
+                let use = use_of(column, row, set)
+                room.furnish(use, mut r)
+                room.curse(use, mut r, wrong)
                 lifts = room.lifts
                 all.things.extend(room.things)
             }

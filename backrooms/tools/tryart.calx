@@ -2,7 +2,8 @@ import std.image.{Image, Kind}
 import art.{atlas}
 import patches.{TALL, WIDE}
 import bake.{bake}
-import furnish.{furnish}
+import footprint.{all_made}
+import furnish.{furnish_with}
 import level.{make}
 import place.{enter}
 
@@ -10,7 +11,8 @@ fn main() ! Error {
     _ = try enter()
     let l = make(1)
     let scans = "source/carpet/Carpet011_1K-PNG"
-    let a = try atlas(l, furnish(l, 1), bake(l, 1), try Image.open("{scans}_Color.png"), try Image.open("{scans}_Displacement.png"))
+    let wrong = all_made()
+    let a = try atlas(l, furnish_with(l, 1, wrong), wrong, bake(l, 1), try Image.open("{scans}_Color.png"), try Image.open("{scans}_Displacement.png"))
     let im = Image.from_pixels(WIDE, TALL, Kind.Rgba, a.pixels.copy())
     try im.save("shots/atlas.png")
 }

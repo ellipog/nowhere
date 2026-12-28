@@ -1,0 +1,16 @@
+{"multipart": [
+{"when": {"layers": "1"}, "apply": {"model": "minecraft:block/snow_height2"}},
+{"when": {"layers": "2"}, "apply": {"model": "backrooms:block/ever_solid_12"}},
+{"when": {"layers": "2"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"layers": "3"}, "apply": {"model": "backrooms:block/ever_solid_13"}},
+{"when": {"layers": "3"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"layers": "4"}, "apply": {"model": "backrooms:block/ever_solid_14"}},
+{"when": {"layers": "4"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"layers": "5"}, "apply": {"model": "backrooms:block/ever_solid_15"}},
+{"when": {"layers": "5"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"layers": "6"}, "apply": {"model": "backrooms:block/ever_solid_16"}},
+{"when": {"layers": "6"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"layers": "7"}, "apply": {"model": "minecraft:block/snow_height14"}},
+{"when": {"layers": "8"}, "apply": {"model": "backrooms:block/ever_solid_17"}},
+{"when": {"layers": "8"}, "apply": {"model": "backrooms:block/nothing"}}
+]}

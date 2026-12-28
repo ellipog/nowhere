@@ -1,0 +1,8 @@
+{"multipart": [
+{"when": {"facing": "down", "short": "true", "type": "sticky"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"facing": "up", "short": "true", "type": "sticky"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"facing": "north", "short": "true", "type": "sticky"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"facing": "south", "short": "true", "type": "sticky"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"facing": "west", "short": "true", "type": "sticky"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"facing": "east", "short": "true", "type": "sticky"}, "apply": {"model": "backrooms:block/nothing"}}
+]}

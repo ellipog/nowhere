@@ -4,6 +4,7 @@ module models
 import std.fs.{make_dir_all, write_text}
 import std.math.{PI, cos, sin}
 import dice.{dice}
+import footprint.{Made}
 import furniture.{furniture_blocks, furniture_models, parted, rows_of, wires}
 import odd.{Odd, one, when_of, states_for}
 import level.{chance}
@@ -234,7 +235,7 @@ fn lining(end: str, up: f64) -> List<String> {
     return out
 }
 
-pub fn models() ! Error {
+pub fn models(wrong: List<Made>) ! Error {
     let dir = "pack/assets/backrooms/models/block"
     try make_dir_all(dir)
     var foot: List<String> = [cube(0.0, 0.0)]
@@ -274,7 +275,7 @@ pub fn models() ! Error {
     for (i, o) in states_for("socket").enumerate() {
         others.push((o.copy(), [one("backrooms:block/wall_socket_{WAYS[i]}", 0, 0)]))
     }
-    try furniture_models(dir, states, others)
+    try furniture_models(dir, states, others, wrong)
     // tripwire stays as it was, but for the states that stand for a loose wall and for small furniture
     var strings: List<String> = []
     let ours = wires()

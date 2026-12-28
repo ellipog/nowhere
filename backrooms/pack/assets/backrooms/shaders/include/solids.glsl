@@ -37,6 +37,11 @@ ivec3 thing_at(sampler2D atlas, ivec2 corner, ivec2 cell, int set, ivec2 world) 
     return ivec3(t.r + t.g * 256, count, t.b >> 6);
 }
 
+// Whether wet floors show what stands in a block as it is, and not its boxes. See IN_FLOORS in tools/solids.calx.
+bool in_floors(sampler2D atlas, ivec2 corner, ivec2 cell, int set) {
+    return (whole_texel(atlas, corner + things_at(set) + (cell + SHEET * 4) % SHEET).b >> 4 & 3) == 3;
+}
+
 // Where a number of the boxes is. There are 1024 in a row, and each box has three.
 ivec2 number_at(int n) {
     return BOXES_AT + ivec2(n & 1023, n >> 10);

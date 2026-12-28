@@ -1,0 +1,6 @@
+{"multipart": [
+{"when": {"type": "top"}, "apply": {"model": "backrooms:block/ever_solid_42"}},
+{"when": {"type": "top"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"type": "bottom"}, "apply": {"model": "minecraft:block/resin_brick_slab"}},
+{"when": {"type": "double"}, "apply": {"model": "minecraft:block/resin_bricks"}}
+]}

@@ -1,0 +1,5 @@
+{"multipart": [
+{"when": {"facing": "up", "powered": "true"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"facing": "north", "powered": "true"}, "apply": {"model": "backrooms:block/nothing"}},
+{"when": {"facing": "east", "powered": "true"}, "apply": {"model": "backrooms:block/nothing"}}
+]}

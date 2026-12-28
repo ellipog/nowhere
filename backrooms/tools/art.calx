@@ -11,6 +11,7 @@ import std.image.{Image}
 import std.math.{PI, cos, pow, sin}
 import std.random.{Random}
 import bake.{Baked, Light, PER, Rgb, TILE_H, TILE_W, lamps_of, middle, slot_at}
+import footprint.{Made}
 import furnish.{Furniture}
 import level.{D, FLICKER, HEAD, LIT, Level, NO_LAMP, OFF, W, filled}
 import glyphs.{COUNT, is_lit}
@@ -478,9 +479,9 @@ impl Atlas {
     }
 
     /// The furniture as boxes, and the lamps, which the shader casts shadows with.
-    fn solids(mut self, l: Level, sets: List<Furniture>) ! Error {
+    fn solids(mut self, l: Level, sets: List<Furniture>, wrong: List<Made>) ! Error {
         let px = self.pixels.copy()
-        let all = try things(l, sets, |u, v| {
+        let all = try things(l, sets, wrong, |u, v| {
             let at = (usize.wrap(i32.saturate(v * f64.nearest(TALL)).max(0)).min(TALL - 1) * WIDE + usize.wrap(i32.saturate(u * f64.nearest(WIDE)).max(0)).min(WIDE - 1)) * 4
             [f64(px[at]), f64(px[at + 1]), f64(px[at + 2])]
         })
@@ -560,7 +561,7 @@ impl Atlas {
     }
 
     /// The pictures of the furniture, and where it is.
-    pub fn furnish(mut self, l: Level, sets: List<Furniture>) ! Error {
+    pub fn furnish(mut self, l: Level, sets: List<Furniture>, wrong: List<Made>) ! Error {
         var areas = PLAIN.to_list()
         areas.extend(SHINY_PART)
         areas.push(LIT_PART)
@@ -577,7 +578,7 @@ impl Atlas {
                 self.put(p.x - ROUND + at % wide, p.y - ROUND + at / wide, c, 0.5)
             }
         }
-        try self.solids(l, sets)
+        try self.solids(l, sets, wrong)
         for (set, all) in sets.enumerate() {
             self.glows(l, set, all)
         }
@@ -699,7 +700,7 @@ fn packed(v: Light, mid: f64) -> [f64; 3] {
     return [pow(clamp(much / BRIGHTEST), 1.0 / 3.0), clamp((0.78 - blue) / 0.60), pow(clamp(v.flicker.r / mid / BRIGHTEST), 1.0 / 3.0)]
 }
 
-pub fn atlas(l: Level, sets: List<Furniture>, b: Baked, scan: Image, depth: Image) -> Atlas ! Error {
+pub fn atlas(l: Level, sets: List<Furniture>, wrong: List<Made>, b: Baked, scan: Image, depth: Image) -> Atlas ! Error {
     var out = Atlas { pixels: filled(WIDE * TALL * 4, 0u8) }
     for i in 0usize..WIDE * TALL {
         out.pixels[i * 4 + 3] = 255
@@ -774,7 +775,7 @@ pub fn atlas(l: Level, sets: List<Furniture>, b: Baked, scan: Image, depth: Imag
             }
         }
     }
-    try out.furnish(l, sets)
+    try out.furnish(l, sets, wrong)
     // Four pixels the shader knows the texture by
     out.raw(0, 0, 11, 87, 199)
     out.raw(1, 0, 203, 5, 61)

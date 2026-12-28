@@ -1,13 +1,12 @@
 // The water on the floor, for what's drawn in it too. It comes after lamps.glsl.
 
+#include <backrooms:swell.glsl>
+
 // How the surface of the water leans: slow waves, rings where drops come down, and those around whoever wades through it. `me`
 // is where it is from the camera.
 vec2 waves(vec2 xz, vec2 me, float time) {
     const float ROUND = 6.2831853 / 240.0;
-    vec2 a = vec2(37.0, 61.0) * ROUND;
-    vec2 b = vec2(-73.0, 41.0) * ROUND;
-    vec2 c = vec2(118.0, -87.0) * ROUND;
-    vec2 lean = a * 0.0030 * cos(dot(xz, a) + time * 0.9) + b * 0.0022 * cos(dot(xz, b) - time * 1.1) + c * 0.0016 * cos(dot(xz, c) + time * 1.7);
+    vec2 lean = swell(xz, time);
     vec2 d = vec2(-191.0, -223.0) * ROUND;
     lean += d * 0.0008 * cos(dot(xz, d) + time * 2.6);
     vec2 e = vec2(313.0, -152.0) * ROUND;

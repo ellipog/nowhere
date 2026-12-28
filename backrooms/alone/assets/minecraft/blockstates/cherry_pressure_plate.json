@@ -1,0 +1,4 @@
+{"multipart": [
+{"when": {"powered": "false"}, "apply": {"model": "backrooms:block/cursed_cabinet_on_side_1"}},
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/cursed_cabinet_on_side_0"}}
+]}

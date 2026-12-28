@@ -6,6 +6,7 @@
 module odd
 
 import std.fs.{make_dir_all, write_text}
+import vanilla.{BLANK, SOLID}
 
 /// Which way things face, and how far the game turns a model that faces south to that.
 pub const FACINGS: [(str, i32); 4] = [("north", 180), ("east", 270), ("south", 0), ("west", 90)]
@@ -315,7 +316,10 @@ fn plain(props: own String, name: String, lean: i32, turn: i32) -> Look {
 
 /// All the states of a block, but for those that differ in something its looks don't.
 fn states_of(block: String) -> List<Look> {
-    var out: List<Look> = []
+    var out = states_of_these(block)
+    if out.len() > 0 {
+        return out
+    }
     if MUSHROOMS.any(|m| block == m) {
         for n in 0usize..64 {
             var l = Look { props: sides(n), plain: [], ever: [] }
@@ -406,6 +410,173 @@ fn states_of(block: String) -> List<Look> {
     return out
 }
 
+// ---- the states of the cursed furniture, whose shapes one walks through or bumps into
+
+/// The game's stairs, slabs and snow the way they are elsewhere, a box for each part.
+fn write_solids(models: str) ! Error {
+    for (k, s) in SOLID.enumerate() {
+        let picture = if s.0.starts_with("snow[") { "snow" } else if s.0.starts_with("resin_brick_") { "resin_bricks" } else { continue }
+        var pieces: List<String> = []
+        for b in String(s.2).split(";") {
+            var n: List<f64> = []
+            for part in b.split_whitespace() {
+                n.push(f64.parse(part) ?? 0.0)
+            }
+            var faces: List<Side> = []
+            for side in SIX {
+                let (uv, edge) = match side {
+                    "up" => ((n[0], n[2], n[3], n[5]), n[4] == 16.0),
+                    "down" => ((n[0], 16.0 - n[5], n[3], 16.0 - n[2]), n[1] == 0.0),
+                    "north" => ((16.0 - n[3], 16.0 - n[4], 16.0 - n[0], 16.0 - n[1]), n[2] == 0.0),
+                    "south" => ((n[0], 16.0 - n[4], n[3], 16.0 - n[1]), n[5] == 16.0),
+                    "west" => ((n[2], 16.0 - n[4], n[5], 16.0 - n[1]), n[0] == 0.0),
+                    _ => ((16.0 - n[5], 16.0 - n[4], 16.0 - n[2], 16.0 - n[1]), n[3] == 16.0),
+                }
+                faces.push((side, uv, String(picture), if edge { side } else { "" }, 0))
+            }
+            pieces.push(piece((n[0], n[1], n[2]), (n[3], n[4], n[5]), faces))
+        }
+        try write_text("{models}/ever_solid_{k}.json", ever([String(picture)], pieces, true))
+    }
+    for (block, picture) in plates() {
+        let at = (1.0, 1.0, 15.0, 15.0)
+        let edge = (1.0, 15.0, 15.0, 16.0)
+        var faces: List<Side> = [("up", at, picture.copy(), "", 0), ("down", at, picture.copy(), "down", 0)]
+        for side in ["north", "south", "west", "east"] {
+            faces.push((side, edge, picture.copy(), "", 0))
+        }
+        try write_text("{models}/ever_{block}.json", ever([picture.copy()], [piece((1.0, 0.0, 1.0), (15.0, 1.0, 15.0), faces)], true))
+    }
+    let (top, side, under) = (String("piston_top_sticky"), String("piston_side"), String("piston_top"))
+    let (rim, bar) = ((0.0, 0.0, 16.0, 4.0), (4.0, 0.0, 16.0, 4.0))
+    let plate = piece((0.0, 0.0, 0.0), (16.0, 16.0, 4.0), [("down", rim, side.copy(), "", 0), ("up", rim, side.copy(), "", 180), ("north", ALL_OF_IT, top.copy(), "", 0), ("south", ALL_OF_IT, under.copy(), "", 0), ("west", rim, side.copy(), "", 270), ("east", rim, side.copy(), "", 90)])
+    let arm = piece((6.0, 6.0, 4.0), (10.0, 10.0, 16.0), [("down", bar, side.copy(), "", 90), ("up", bar, side.copy(), "", 270), ("west", (16.0, 4.0, 4.0, 0.0), side.copy(), "", 0), ("east", bar, side.copy(), "", 0)])
+    try write_text("{models}/ever_piston_head_short.json", ever([top, side, under], [plate, arm], true))
+    for t in CLINGS {
+        try write_text("{models}/ever_{t}.json", ever([String(t)], [flat(String(t), 0.0, 0.0, 16.0, 0.0, "north", 16.0, 0.0, "south")], false))
+    }
+}
+
+const CLINGS: [str; 2] = ["sculk_vein", "resin_clump"]
+
+/// The pressure plates among them, and what each is made of.
+fn plates() -> List<(String, String)> {
+    var out: List<(String, String)> = []
+    for b in BLANK {
+        let (block, _) = String(b.0).split_once("[") ?? (String(), String())
+        if not block.ends_with("_pressure_plate") or out.any(|o| o.0 == block) {
+            continue
+        }
+        let kind = block.trim_suffix("_pressure_plate")
+        let picture = match kind {
+            "stone" | "polished_blackstone" => kind.copy(),
+            "light_weighted" => String("gold_block"),
+            "heavy_weighted" => String("iron_block"),
+            _ => "{kind}_planks",
+        }
+        out.push((block, picture))
+    }
+    return out
+}
+
+/// How it's shown elsewhere, if it's one that people come across.
+fn as_solid(block: String, props: own String, name: String, lean: i32, turn: i32) -> Look {
+    let lock = if lean == 0 and turn == 0 { "" } else { ", \"uvlock\": true" }
+    var elsewhere: List<String> = []
+    for (k, s) in SOLID.enumerate() {
+        let (its, all) = String(s.0).split_once("[") ?? (String(), String())
+        if its == block and same(props, all.trim_suffix("]")) {
+            elsewhere.push(one("backrooms:block/ever_solid_{k}", 0, 0))
+        }
+    }
+    return Look { props: props, plain: [one("minecraft:block/{name}", lean, turn, lock)], ever: elsewhere }
+}
+
+fn turned_by(turn: i32) -> i32 {
+    return turn.floor_mod(360)
+}
+
+/// All the states of one of these blocks, or none if it isn't one.
+fn states_of_these(block: String) -> List<Look> {
+    var out: List<Look> = []
+    if block == "snow" {
+        for n in 1..9 {
+            out.push(as_solid(block, "layers={n}", if n == 8 { String("snow_block") } else { "snow_height{n * 2}" }, 0, 0))
+        }
+    } else if block == "resin_brick_slab" {
+        for (kind, name) in [("top", "resin_brick_slab_top"), ("bottom", "resin_brick_slab"), ("double", "resin_bricks")] {
+            out.push(as_solid(block, "type={kind}", String(name), 0, 0))
+        }
+    } else if block == "resin_brick_stairs" {
+        for (facing, first) in [("east", 0), ("south", 90), ("west", 180), ("north", 270)] {
+            for upper in [false, true] {
+                for (shape, name, left, right) in [("straight", "", false, false), ("outer_left", "_outer", true, false), ("outer_right", "_outer", false, true), ("inner_left", "_inner", true, false), ("inner_right", "_inner", false, true)] {
+                    let turn = if upper and right { first + 90 } else if not upper and left { first - 90 } else { first }
+                    out.push(as_solid(block, "facing={facing},half={if upper { "top" } else { "bottom" }},shape={shape}", "{block}{name}", if upper { 180 } else { 0 }, turned_by(turn)))
+                }
+            }
+        }
+    } else if block == "piston_head" {
+        for facing in SIX {
+            let (lean, turn) = turn_of(facing)
+            for short in [false, true] {
+                for (kind, more) in [("normal", ""), ("sticky", "_sticky")] {
+                    out.push(plain("facing={facing},short={short},type={kind}", "piston_head{if short { "_short" } else { "" }}{more}", lean, turn))
+                    if short and kind == "sticky" {
+                        // no such block stays anywhere, but the game draws one for as long as a piston moves
+                        let last = out.len() - 1
+                        out[last].ever = [one("backrooms:block/ever_piston_head_short", lean, turn)]
+                    }
+                }
+            }
+        }
+    } else if block == "waxed_weathered_lightning_rod" {
+        for (facing, lean, turn) in [("down", 180, 0), ("up", 0, 0), ("north", 90, 0), ("east", 90, 90), ("south", 90, 180), ("west", 90, 270)] {
+            out.push(plain("facing={facing},powered=false", String("weathered_lightning_rod"), lean, turn))
+            out.push(plain("facing={facing},powered=true", String("lightning_rod_on"), lean, turn))
+        }
+    } else if block.ends_with("_pressure_plate") {
+        let weighs = block.ends_with("_weighted_pressure_plate")
+        for n in 0..if weighs { 16 } else { 2 } {
+            let props = if weighs { "power={n}" } else { "powered={n == 1}" }
+            out.push(look(props, "{block}{if n == 0 { "" } else { "_down" }}", 0, 0))
+            let last = out.len() - 1
+            out[last].ever = [one("backrooms:block/ever_{block}", 0, 0)]
+        }
+    } else if CLINGS.any(|c| block == c) {
+        for n in 0usize..64 {
+            var l = Look { props: sides(n), plain: [], ever: [] }
+            for (bit, lean, turn) in [(1usize, 0, 0), (2, 0, 90), (4, 0, 180), (8, 0, 270), (32, 270, 0), (16, 90, 0)] {
+                // without any it has all
+                if n & bit != 0 or n == 0 {
+                    let lock = if bit != 1 { ", \"uvlock\": true" } else { "" }
+                    l.plain.push(one("minecraft:block/{block}", lean, turn, lock))
+                    l.ever.push(one("backrooms:block/ever_{block}", lean, turn, lock))
+                }
+            }
+            out.push(l)
+        }
+    } else if block == "pale_moss_carpet" {
+        for n in 0..162 {
+            let bottom = n < 81
+            let high = [n % 3, n / 3 % 3, n / 9 % 3, n / 27 % 3]
+            let is_ = high.map(|h| ["none", "low", "tall"][usize.wrap(h)])
+            var l = Look { props: "bottom={bottom},north={is_[0]},east={is_[1]},south={is_[2]},west={is_[3]}", plain: [], ever: [] }
+            let bare = not bottom and n == 81
+            if bottom or bare {
+                l.plain.push(one("minecraft:block/pale_moss_carpet", 0, 0))
+            }
+            for k in 0usize..4 {
+                if high[k] > 0 or bare {
+                    l.plain.push(one("minecraft:block/pale_moss_carpet_side_{if high[k] == 1 { "small" } else { "tall" }}", 0, i32.wrap(u32.wrap(k)) * 90, if k == 0 { "" } else { ", \"uvlock\": true" }))
+                }
+            }
+            out.push(l)
+        }
+    }
+    return out
+}
+
 /// Whether a state is the one that's written with all its properties, whatever the first way to write it leaves out.
 fn same(some_: String, all: String) -> bool {
     let has = all.split(",")
@@ -421,6 +592,7 @@ pub fn write_odd(models: str, states: str, shown: List<(Odd, List<String>)>) ! E
     try make_dir_all(states)
     try make_dir_all(ALONE)
     try write_ever(models)
+    try write_solids(models)
     var blocks: List<String> = []
     for (o, _) in shown {
         if not blocks.contains(o.block) {

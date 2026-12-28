@@ -1,0 +1,6 @@
+{"multipart": [
+{"when": {"powered": "false"}, "apply": {"model": "backrooms:block/ever_stone_pressure_plate"}},
+{"when": {"powered": "false"}, "apply": {"model": "backrooms:block/cursed_chair_walled_1"}},
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/ever_stone_pressure_plate"}},
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/cursed_chair_walled_0"}}
+]}
