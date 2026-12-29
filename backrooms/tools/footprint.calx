@@ -259,3 +259,14 @@ pub fn all_made() -> List<Made> {
     }
     return done
 }
+
+/// The furniture that can turn into something else. Only the block itself knows whether it has, so it brings its own shade.
+pub fn turning(wrong: List<Made>) -> List<String> {
+    var out: List<String> = [String("tipped_chair")]
+    for m in wrong {
+        if m.of != "" and not out.any(|o| o == m.of) {
+            out.push(String(m.of))
+        }
+    }
+    return out
+}

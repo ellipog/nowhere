@@ -610,7 +610,10 @@ pub fn write_odd(models: str, states: str, shown: List<(Odd, List<String>)>) ! E
                 looks.extend(l.ever.copy())
                 looks.extend(shown[k].1.copy())
                 for apply in shown[k].1 {
-                    alone.push("\{\"when\": {when}, \"apply\": {apply}\}")
+                    // that pack is for games that don't draw the shade
+                    if not apply.contains("backrooms:block/casts") {
+                        alone.push("\{\"when\": {when}, \"apply\": {apply}\}")
+                    }
                 }
             } else {
                 looks.extend(l.plain.copy())

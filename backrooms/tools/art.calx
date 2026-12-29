@@ -11,6 +11,7 @@ import std.image.{Image}
 import std.math.{PI, cos, pow, sin}
 import std.random.{Random}
 import bake.{Baked, Light, PER, Rgb, TILE_H, TILE_W, lamps_of, middle, slot_at}
+import casts.{RIGHT, ROW as CASTS}
 import footprint.{Made}
 import furnish.{Furniture}
 import level.{D, FLICKER, HEAD, LIT, Level, NO_LAMP, OFF, W, filled}
@@ -36,7 +37,7 @@ const REACH: f64 = 1.6
 /// The boxes the furniture is made of.
 const BOXES: (i32, i32) = (0, 3800)
 const BOXES_WIDE: i32 = 1024
-const BOXES_DOWN: i32 = 40
+const BOXES_DOWN: i32 = 39
 /// What shines by itself: its number, how far that goes, how strong it is, and how far in front of the middle of its block it's
 /// from. There are only four numbers, so what's in a hotel and in a cellar shares them with the rest, which signs.glsl knows.
 const GLOWING: [(str, i32, f64, f64, f64); 11] = [
@@ -485,12 +486,18 @@ impl Atlas {
             let at = (usize.wrap(i32.saturate(v * f64.nearest(TALL)).max(0)).min(TALL - 1) * WIDE + usize.wrap(i32.saturate(u * f64.nearest(WIDE)).max(0)).min(WIDE - 1)) * 4
             [f64(px[at]), f64(px[at + 1]), f64(px[at + 2])]
         })
+        // the cursed pieces' can be anywhere in three blocks
+        let usual = if all.cursed.is_empty() { all.solids.len() } else { usize.wrap(all.cursed[0].0) }
         for (i, s) in all.solids.enumerate() {
-            for (k, v) in [[side_byte(s.low[0]), up_byte(s.low[1]), side_byte(s.low[2])], [side_byte(s.high[0]), up_byte(s.high[1]), side_byte(s.high[2])], s.color].enumerate() {
+            for (k, v) in [[side_of(s.low[0], i < usual), up_byte(s.low[1]), side_of(s.low[2], i < usual)], [side_of(s.high[0], i < usual), up_byte(s.high[1]), side_of(s.high[2], i < usual)], s.color].enumerate() {
                 let at = i32.wrap(u32.wrap(i * 3 + k))
                 assert(at < BOXES_WIDE * BOXES_DOWN)
                 self.raw(BOXES.0 + at % BOXES_WIDE, BOXES.1 + at / BOXES_WIDE, v[0], v[1], v[2])
             }
+        }
+        for (i, (first, count, at)) in all.cursed.enumerate() {
+            assert(i32.wrap(u32.wrap(i)) < RIGHT and count < 16)
+            self.raw(i32.wrap(u32.wrap(i)), CASTS, u8.wrap(first), u8.wrap(first >> 8), u8.wrap(count + (at.0 + 1) * 16 + (at.2 + 1) * 64))
         }
         // where in a piece there's something in any of them, for each of the ways it can be from a block
         var ever = [false; 14400]
@@ -676,6 +683,10 @@ fn side_byte(v: f64) -> u8 {
 
 fn up_byte(v: f64) -> u8 {
     return u8.wrap(i32.saturate(v * 85.0 + 0.5).max(0).min(255))
+}
+
+fn side_of(v: f64, usual: bool) -> u8 {
+    return if usual { side_byte(v) } else { up_byte(v + 1.0) }
 }
 
 /// The first row of what each program writes, and the first of when.

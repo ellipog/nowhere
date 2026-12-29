@@ -5,23 +5,29 @@
 module solids
 
 import faces.{Side, V, applied, has, shown, sides_of, split}
-import footprint.{Cell, Made}
+import footprint.{Cell, Made, turning}
 import furnish.{Furniture}
 import level.{D, Level, W, WALL, filled}
 import sheet.{LAYERS, WITH_CHAIR, WITH_HOLE, lay}
+import std.json.{Json}
 
 /// Cubes across, up and deep, and where the first of them is.
-const N: [i32; 3] = [32, 48, 32]
-const FROM: [i32; 3] = [-8, 0, -8]
+struct Grid {
+    n: [i32; 3]
+    from: [i32; 3]
+    /// How many boxes at most.
+    most: usize
+}
+
+const USUAL: Grid = Grid { n: [32, 48, 32], from: [-8, 0, -8], most: 8 }
+/// The cursed pieces reach further.
+const WIDER: Grid = Grid { n: [48, 48, 48], from: [-16, 0, -16], most: 14 }
 const AIR: f64 = 1.3
 /// Blocks that are the level itself, or too thin for a shadow.
 const BARE: [str; 11] = ["nowhere:wall", "nowhere:skirting", "nowhere:socket", "nowhere:ceiling", "nowhere:cable", "nowhere:litter", "nowhere:camera", "nowhere:fan", "nowhere:ceiling_fan", "nowhere:lift", "nowhere:lift_foot"]
-const MOST: usize = 8
-/// Of a block whose furniture a wet floor shows as it is, so the boxes aren't in there too. It goes where it's said when something is there, and
+/// Of a block whose furniture draws its own shade. It goes where it's said when something is there, and
 /// solids.glsl has the same.
-const IN_FLOORS: u8 = 3
-/// How far in the boxes of something that leans are.
-const LEANS: f64 = 0.16
+const CASTS: u8 = 3
 
 /// A box, in blocks from the corner of its own, and the colour it has all in all.
 pub struct Solid {
@@ -39,8 +45,8 @@ struct Cubes {
     color: List<[f64; 4]>
 }
 
-fn index(x: i32, y: i32, z: i32) -> usize {
-    return usize.wrap((y * N[2] + z) * N[0] + x)
+fn index(g: Grid, x: i32, y: i32, z: i32) -> usize {
+    return usize.wrap((y * g.n[2] + z) * g.n[0] + x)
 }
 
 fn minus(a: V, b: V) -> V {
@@ -56,8 +62,8 @@ fn long(a: V) -> f64 {
 }
 
 /// Cuts up the sides of a model. `paint` says what colour the texture has somewhere.
-fn cut<P: Fn(f64, f64) -> [f64; 3]>(sides: List<Side>, paint: P) -> Cubes {
-    let n = usize.wrap(N[0] * N[1] * N[2])
+fn cut<P: Fn(f64, f64) -> [f64; 3]>(g: Grid, sides: List<Side>, paint: P) -> Cubes {
+    let n = usize.wrap(g.n[0] * g.n[1] * g.n[2])
     var c = Cubes { there: filled(n, false), low: filled(n, [1.0e9; 3]), high: filled(n, [-1.0e9; 3]), color: filled(n, [0.0; 4]) }
     for s in sides {
         let (a, b) = (minus(s.at[1], s.at[0]), minus(s.at[2], s.at[1]))
@@ -72,13 +78,13 @@ fn cut<P: Fn(f64, f64) -> [f64; 3]>(sides: List<Side>, paint: P) -> Cubes {
                 var q = [0, 0, 0]
                 var inside = true
                 for j in 0usize..3 {
-                    q[j] = i32.saturate((p[j] * 16.0).floor()) - FROM[j]
-                    inside = inside and q[j] >= 0 and q[j] < N[j]
+                    q[j] = i32.saturate((p[j] * 16.0).floor()) - g.from[j]
+                    inside = inside and q[j] >= 0 and q[j] < g.n[j]
                 }
                 if not inside {
                     continue
                 }
-                let at = index(q[0], q[1], q[2])
+                let at = index(g, q[0], q[1], q[2])
                 c.there[at] = true
                 for j in 0usize..3 {
                     c.low[at][j] = c.low[at][j].min(p[j])
@@ -96,11 +102,11 @@ fn cut<P: Fn(f64, f64) -> [f64; 3]>(sides: List<Side>, paint: P) -> Cubes {
 }
 
 /// Whether there's any of it on the way from one of the cubes.
-fn hits(c: Cubes, from: (i32, i32, i32), way: (i32, i32, i32)) -> bool {
+fn hits(g: Grid, c: Cubes, from: (i32, i32, i32), way: (i32, i32, i32)) -> bool {
     let (dx, dy, dz) = way
     var (x, y, z) = (from.0 + dx, from.1 + dy, from.2 + dz)
-    while x >= 0 and y >= 0 and z >= 0 and x < N[0] and y < N[1] and z < N[2] {
-        if c.there[index(x, y, z)] {
+    while x >= 0 and y >= 0 and z >= 0 and x < g.n[0] and y < g.n[1] and z < g.n[2] {
+        if c.there[index(g, x, y, z)] {
             return true
         }
         x += dx
@@ -112,15 +118,15 @@ fn hits(c: Cubes, from: (i32, i32, i32), way: (i32, i32, i32)) -> bool {
 
 /// The cubes with those that are inside of something: with a side of it above, before it and to both sides. What stands at a
 /// wall has no back, and nothing has an underside.
-fn whole(c: Cubes, front: (i32, i32)) -> List<bool> {
+fn whole(g: Grid, c: Cubes, front: (i32, i32)) -> List<bool> {
     var out = c.there.copy()
     let (fx, fz) = front
-    for y in 0..N[1] {
-        for z in 0..N[2] {
-            for x in 0..N[0] {
+    for y in 0..g.n[1] {
+        for z in 0..g.n[2] {
+            for x in 0..g.n[0] {
                 let at = (x, y, z)
-                if not out[index(x, y, z)] and hits(c, at, (0, 1, 0)) and hits(c, at, (fx, 0, fz)) and hits(c, at, (fz, 0, fx)) and hits(c, at, (-fz, 0, -fx)) {
-                    out[index(x, y, z)] = true
+                if not out[index(g, x, y, z)] and hits(g, c, at, (0, 1, 0)) and hits(g, c, at, (fx, 0, fz)) and hits(g, c, at, (fz, 0, fx)) and hits(g, c, at, (-fz, 0, -fx)) {
+                    out[index(g, x, y, z)] = true
                 }
             }
         }
@@ -130,16 +136,17 @@ fn whole(c: Cubes, front: (i32, i32)) -> List<bool> {
 
 /// How many are in any box, from sums that go up to each place.
 struct Sums {
+    g: Grid
     s: List<i32>
 }
 
-fn sums(of: List<bool>, but: List<bool>) -> Sums {
-    let (w, h, d) = (N[0] + 1, N[1] + 1, N[2] + 1)
-    var out = Sums { s: filled(usize.wrap(w * h * d), 0) }
+fn sums(g: Grid, of: List<bool>, but: List<bool>) -> Sums {
+    let (w, h, d) = (g.n[0] + 1, g.n[1] + 1, g.n[2] + 1)
+    var out = Sums { g: g, s: filled(usize.wrap(w * h * d), 0) }
     for y in 1..h {
         for z in 1..d {
             for x in 1..w {
-                let i = index(x - 1, y - 1, z - 1)
+                let i = index(g, x - 1, y - 1, z - 1)
                 let one = if of[i] and not but[i] { 1 } else { 0 }
                 let v = one + out.at(x - 1, y, z) + out.at(x, y - 1, z) + out.at(x, y, z - 1) - out.at(x - 1, y - 1, z) - out.at(x - 1, y, z - 1) - out.at(x, y - 1, z - 1) + out.at(x - 1, y - 1, z - 1)
                 out.s[usize.wrap((y * d + z) * w + x)] = v
@@ -156,7 +163,7 @@ fn worth(left: Sums, air: Sums, a: [i32; 3], b: [i32; 3]) -> f64 {
 
 impl Sums {
     fn at(self, x: i32, y: i32, z: i32) -> i32 {
-        return self.s[usize.wrap((y * (N[2] + 1) + z) * (N[0] + 1) + x)]
+        return self.s[usize.wrap((y * (self.g.n[2] + 1) + z) * (self.g.n[0] + 1) + x)]
     }
 
     fn within(self, a: [i32; 3], b: [i32; 3]) -> i32 {
@@ -165,27 +172,27 @@ impl Sums {
 }
 
 /// A few boxes that are about as the model is.
-fn boxes(c: Cubes, front: (i32, i32)) -> List<Solid> {
-    let full = whole(c, front)
+fn boxes(g: Grid, c: Cubes, front: (i32, i32)) -> List<Solid> {
+    let full = whole(g, c, front)
     let empty = full.map(|b| not b)
     let none_ = filled(full.len(), false)
-    let air = sums(empty, none_)
+    let air = sums(g, empty, none_)
     var done = none_.copy()
     var all = 0
     for b in full {
         all += if b { 1 } else { 0 }
     }
     var out: List<Solid> = []
-    while out.len() < MOST {
-        let left = sums(full, done)
+    while out.len() < g.most {
+        let left = sums(g, full, done)
 
         var best = (0.0, [0, 0, 0], [0, 0, 0])
-        for i in 0..N[0] * N[1] * N[2] {
+        for i in 0..g.n[0] * g.n[1] * g.n[2] {
             let at = usize.wrap(i)
             if i % 3 != 0 or not full[at] or done[at] {
                 continue
             }
-            var a = [i % N[0], i / (N[0] * N[2]), i / N[0] % N[2]]
+            var a = [i % g.n[0], i / (g.n[0] * g.n[2]), i / g.n[0] % g.n[2]]
             var b = [a[0] + 1, a[1] + 1, a[2] + 1]
             var much = worth(left, air, a, b)
             // it grows to where there's the most, until there's none
@@ -201,7 +208,7 @@ fn boxes(c: Cubes, front: (i32, i32)) -> List<Solid> {
                                 more = (w, a2, b)
                             }
                         }
-                        if b[j] + far <= N[j] {
+                        if b[j] + far <= g.n[j] {
                             var b2 = b
                             b2[j] += far
                             let w = worth(left, air, a, b2)
@@ -229,15 +236,15 @@ fn boxes(c: Cubes, front: (i32, i32)) -> List<Solid> {
         var low = [0.0; 3]
         var high = [0.0; 3]
         for j in 0usize..3 {
-            low[j] = f64(b[j] + FROM[j]) / 16.0
-            high[j] = f64(a[j] + FROM[j]) / 16.0
+            low[j] = f64(b[j] + g.from[j]) / 16.0
+            high[j] = f64(a[j] + g.from[j]) / 16.0
         }
         var ink = [0.0; 4]
         var any = false
         for y in a[1]..b[1] {
             for z in a[2]..b[2] {
                 for x in a[0]..b[0] {
-                    let at = index(x, y, z)
+                    let at = index(g, x, y, z)
                     done[at] = true
                     if not c.there[at] {
                         continue
@@ -274,7 +281,7 @@ fn boxes(c: Cubes, front: (i32, i32)) -> List<Solid> {
                     at[j] = i
                     at[p] = u
                     at[q] = v
-                    filled_ += if full[index(at[0], at[1], at[2])] { 1 } else { 0 }
+                    filled_ += if full[index(g, at[0], at[1], at[2])] { 1 } else { 0 }
                 }
             }
             if filled_ * 10 < b[j] - a[j] {
@@ -302,69 +309,35 @@ pub struct Things {
     pub solids: List<Solid>
     /// The first of its boxes, how many it has, and when it's there.
     pub cells: List<(i32, i32, u8)>
+    /// The first box of each cursed piece, how many it has, and the block that draws it, from the one it stands in.
+    pub cursed: List<(i32, i32, Cell)>
+}
+
+/// The sides of all of a state's models, without those that only draw its shade.
+fn all_sides(state: String) -> List<Side> ! Error {
+    let (all, _) = try applied(try shown(state))
+    var out: List<Side> = []
+    for choices in all {
+        let name = (choices[0].get("model") ?? Json.Null).as_str() ?? ""
+        if not name.starts_with("backrooms:block/casts") {
+            out.extend(try sides_of(choices[0]))
+        }
+    }
+    return out
 }
 
 /// The boxes of all there is.
 pub fn things<P: Fn(f64, f64) -> [f64; 3]>(l: Level, sets: List<Furniture>, wrong: List<Made>, paint: P) -> Things ! Error {
     let laid = lay(l, sets)
-    var out = Things { solids: [], cells: [] }
+    var out = Things { solids: [], cells: [], cursed: [] }
     var shapes: Map<String, List<Solid>> = Map()
     var known: Map<String, (i32, i32)> = Map()
-    // the cursed furniture is drawn from a block beside the one it stands in, and its boxes belong to that one
-    var moved: Map<String, (Cell, List<Solid>, bool)> = Map()
-    for m in wrong {
-        var sides: List<Side> = []
-        let (all, _) = try applied(try shown("nowhere:{m.name}"))
-        for choices in all {
-            sides.extend(try sides_of(choices[0]))
-        }
-        let by = (f64(m.at.0), f64(m.at.1), f64(m.at.2))
-        for s in mut sides {
-            s.at = s.at.map(|p| (p.0 + by.0, p.1 + by.1, p.2 + by.2))
-        }
-        var those = boxes(cut(sides, paint), [(0, -1), (1, 0), (0, 1), (-1, 0)][m.facing])
-        if m.thing.askew() > 0.4 {
-            // Boxes go straight up, and one that leans would be in the shade of its own, which stick out of it
-            for s in mut those {
-                for j in 0usize..3 {
-                    let less = ((s.high[j] - s.low[j]) * 0.4).min(LEANS)
-                    s.low[j] += if j == 1 and s.low[1] < 0.02 { 0.0 } else { less }
-                    s.high[j] -= less
-                }
-            }
-        }
-        moved.insert("nowhere:{m.name}", (m.at, those, m.in_floors()))
-    }
+    let own_shade = turning(wrong).map(|name| "nowhere:{name}")
     for set in 0..i32.wrap(u32.wrap(sets.len())) + 1 {
-        var here: Map<(i32, i32), List<String>> = Map()
-        for y in 0..3 {
-            for z in 0..D {
-                for x in 0..W {
-                    let state = laid.palette.states[usize(laid.cells[usize.wrap(((set * LAYERS + y + 1) * D + z) * W + x)])].copy()
-                    if let (at, _, _) = moved.find(state) {
-                        let to = (x - at.0, z - at.2)
-                        if not here.contains(to) {
-                            here.insert(to, [])
-                        }
-                        here[to].push(state.copy())
-                    }
-                }
-            }
-        }
         for z in 0..D {
             for x in 0..W {
                 var key = String()
-                var mirrored = 0u8
                 var those: List<Solid> = []
-                if let names = here.find((x, z)) {
-                    for name in names {
-                        key.push_str("{name} ")
-                        those.extend(moved[name].1.copy())
-                        if moved[name].2 {
-                            mirrored = IN_FLOORS
-                        }
-                    }
-                }
                 var when = 0u8
                 for up in 0..3 {
                     let what = usize(laid.cells[usize.wrap(((set * LAYERS + up + 1) * D + z) * W + x)])
@@ -374,11 +347,7 @@ pub fn things<P: Fn(f64, f64) -> [f64; 3]>(l: Level, sets: List<Furniture>, wron
                         continue
                     }
                     if not shapes.contains(state) {
-                        let (all, _) = try applied(try shown(state.copy()))
-                        var sides: List<Side> = []
-                        for choices in all {
-                            sides.extend(try sides_of(choices[0]))
-                        }
+                        var sides = try all_sides(state.copy())
                         if l.cell(x, z) == WALL {
                             // the wall it's on comes with it
                             sides = sides.filter(|s| s.at.any(|p| p.0.min(p.2) < -0.001 or p.0.max(p.2) > 1.001))
@@ -389,10 +358,12 @@ pub fn things<P: Fn(f64, f64) -> [f64; 3]>(l: Level, sets: List<Furniture>, wron
                             "west" => (-1, 0),
                             _ => (0, 1),
                         }
-                        shapes.insert(state.copy(), boxes(cut(sides, paint), front))
+                        shapes.insert(state.copy(), boxes(USUAL, cut(USUAL, sides, paint), front))
                     }
                     if laid.palette.when[what].0 == WITH_CHAIR or laid.palette.when[what].0 == WITH_HOLE {
                         when = laid.palette.when[what].0
+                    } else if up == 0 and own_shade.contains(name) {
+                        when = CASTS
                     }
                     key.push_str("{up}{state} ")
                     for s in shapes[state] {
@@ -414,10 +385,28 @@ pub fn things<P: Fn(f64, f64) -> [f64; 3]>(l: Level, sets: List<Furniture>, wron
                     out.solids.extend(those)
                 }
                 let (first, count) = known[key]
-                out.cells.push((first, count, if when == 0 { mirrored } else { when }))
+                out.cells.push((first, count, when))
             }
         }
     }
-    println("{known.len()} different things that stand somewhere, of {out.solids.len()} boxes")
+    let usual = out.solids.len()
+    // each cursed piece where it stands, and not from the block that draws it
+    var placed: List<List<Side>> = []
+    for m in wrong {
+        let by = (f64(m.at.0), f64(m.at.1), f64(m.at.2))
+        placed.push((try all_sides("nowhere:{m.name}")).map(|s| Side { at: s.at.map(|p| (p.0 + by.0, p.1 + by.1, p.2 + by.2)), uv: s.uv, hidden: s.hidden }))
+    }
+    var cursed: List<List<Solid>> = []
+    for _ in wrong {
+        cursed.push([])
+    }
+    parallel for i in 0usize..wrong.len() {
+        cursed[i] = boxes(WIDER, cut(WIDER, placed[i], paint), [(0, -1), (1, 0), (0, 1), (-1, 0)][wrong[i].facing])
+    }
+    for (i, those) in cursed.enumerate() {
+        out.cursed.push((i32.wrap(u32.wrap(out.solids.len())), i32.wrap(u32.wrap(those.len())), wrong[i].at))
+        out.solids.extend(those.copy())
+    }
+    println("{known.len()} different things that stand somewhere, of {usual} boxes, and {out.solids.len() - usual} boxes of what's cursed")
     return out
 }

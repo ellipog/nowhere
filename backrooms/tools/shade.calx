@@ -1,4 +1,4 @@
-// The soft shadow under each of the Stitcher's feet and along its trunk.
+// What gets dark before the eyes of whoever the Stitcher eats: a face that item.vsh lays over the screen.
 //
 //   calx run --release tools/shade.calx
 

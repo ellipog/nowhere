@@ -1,8 +1,10 @@
 // calx run --release tools/stitcher.calx
 // Each part runs from 0 to 16 along Y. The plugin stretches it between two moving joints.
 
+import casts.{ROW, STITCHER}
 import noise.{clouds, hash, smooth}
 import place.{enter}
+import shapes.{face, model, part as block_part}
 import std.fs.{write_text}
 import std.image.{Image, Kind}
 import std.math.{PI, atan2, cos, sin}
@@ -75,6 +77,9 @@ fn skin() ! Error {
     try hide.save("{ROOT}/textures/item/stitcher_wet.png")
 }
 
+/// What casts shade: how thick it is from its middle, how long, and where in its model the middle of it is.
+const SHADE: [(str, f64, f64, f64); 7] = [("rib", 0.13, 0.18, 8.0), ("thigh", 0.055, 0.82, 8.0), ("shin", 0.045, 0.87, 0.0), ("neck", 0.060, 0.18, 8.0), ("arm", 0.045, 0.40, 8.0), ("throat", 0.12, 0.22, 8.0), ("mouth", 0.09, 0.33, 8.0)]
+
 struct Part {
     boxes: List<String> = []
 }
@@ -137,13 +142,25 @@ impl Part {
         let elements = self.boxes.join(",\n").replace("\"texture\":", "\"tintindex\":0,\"texture\":")
         try write_text("{ROOT}/models/item/{name}.json", "\{\n  \"textures\":\{\"0\":\"nowhere:item/stitcher\",\"particle\":\"nowhere:item/stitcher\"\},\n  \"elements\":[\n{elements}\n  ]\n\}\n")
         try write_text("{ROOT}/models/item/{name}_wet.json", "\{\"parent\":\"nowhere:item/{name}\",\"textures\":\{\"0\":\"nowhere:item/stitcher_wet\"\}\}\n")
-        // All three passes use the same interpolated pose. item.vsh projects the second into the floor and the third into glass.
+        // All of them use the same interpolated pose. item.vsh projects the second into the floor and the third into glass.
         let item = "\{\"type\":\"minecraft:model\",\"model\":\"nowhere:item/{name}\",\"tints\":["
         let real = "{item}\{\"type\":\"minecraft:constant\",\"value\":{0x252627}\}]\}"
         let wet = item.replace("item/{name}", "item/{name}_wet")
         let floor = "{wet}\{\"type\":\"minecraft:constant\",\"value\":{0x28292A}\}]\}"
         let glass = "{item}\{\"type\":\"minecraft:custom_model_data\",\"index\":0,\"default\":0\}]\}"
-        try write_text("{ROOT}/items/{name}.json", "\{\"model\":\{\"type\":\"minecraft:composite\",\"models\":[{real},{floor},{glass}]\}\}\n")
+        var all: List<String> = [real, floor, glass]
+        if let (_, thick, long, middle) = SHADE.find(|s| s.0 == part) {
+            // and its shade: faces in its middle, which item.vsh lays on the floor, four squares of it, and on the nearest wall each way, two squares of that
+            var faces: List<String> = []
+            for n in 0..12 {
+                let (u, v) = (f64(STITCHER + n), f64(ROW))
+                faces.push(block_part((7.99, middle, 7.99), (8.01, middle, 8.01), [face("up", u + 0.25, v + 0.25, u + 0.75, v + 0.75, "").replace("\"texture\"", "\"tintindex\": 0, \"texture\"")]))
+            }
+            try write_text("{ROOT}/models/item/{name}_casts.json", model(faces).replace("\": ", "\":"))
+            let tint = 43 << 16 | i32.saturate(thick * 500.0) << 8 | i32.saturate(long * 200.0)
+            all.push("\{\"type\":\"minecraft:model\",\"model\":\"nowhere:item/{name}_casts\",\"tints\":[\{\"type\":\"minecraft:constant\",\"value\":{tint}\}]\}")
+        }
+        try write_text("{ROOT}/items/{name}.json", "\{\"model\":\{\"type\":\"minecraft:composite\",\"models\":[{all.join(",")}]\}\}\n")
     }
 }
 

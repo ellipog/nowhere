@@ -369,6 +369,15 @@ impl Gl {
         }
     }
 
+    /// Has what's drawn from here on be blended over the rest, also where it's just as far off.
+    pub fn blend(self, on: bool) {
+        unsafe {
+            self.at(if on { "glEnable" } else { "glDisable" }).to_fn<One>()(0x0BE2)
+            self.at("glBlendFunc").to_fn<Two>()(0x0302, 0x0303)
+            self.at("glDepthFunc").to_fn<One>()(if on { 0x0203 } else { 0x0201 })
+        }
+    }
+
     /// Goes back to a program.
     pub fn use_again(self, program: u32) {
         unsafe { self.at("glUseProgram").to_fn<One>()(program) }

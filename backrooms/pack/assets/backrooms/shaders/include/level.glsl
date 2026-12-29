@@ -3,6 +3,7 @@
 #include <backrooms:places.glsl>
 #include <backrooms:light.glsl>
 #include <backrooms:solids.glsl>
+#include <backrooms:casts.glsl>
 #include <backrooms:programs.glsl>
 #include <backrooms:moves.glsl>
 #include <backrooms:signs.glsl>

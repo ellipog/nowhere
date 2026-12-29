@@ -1,4 +1,6 @@
 // Where our texture is in the game's.
+#ifndef SHEET_GLSL
+#define SHEET_GLSL
 
 const vec2 WHOLE = vec2(3072.0, 3840.0);
 // Where in it what's in each block of the level is. See light.glsl.
@@ -23,3 +25,4 @@ bool find_level(sampler2D atlas, vec2 uv, out ivec2 corner) {
     corner = ivec2(0);
     return false;
 }
+#endif

@@ -6,6 +6,7 @@
 {"when": {"extended": "false", "facing": "up"}, "apply": {"model": "backrooms:block/switch", "y": 90}},
 {"when": {"extended": "true", "facing": "up"}, "apply": {"model": "backrooms:block/ever_piston_base", "x": 270}},
 {"when": {"extended": "true", "facing": "up"}, "apply": {"model": "backrooms:block/table"}},
+{"when": {"extended": "true", "facing": "up"}, "apply": {"model": "backrooms:block/casts"}},
 {"when": {"extended": "false", "facing": "north"}, "apply": {"model": "backrooms:block/ever_piston"}},
 {"when": {"extended": "false", "facing": "north"}, "apply": {"model": "backrooms:block/films", "y": 270}},
 {"when": {"extended": "true", "facing": "north"}, "apply": {"model": "minecraft:block/piston_base"}},

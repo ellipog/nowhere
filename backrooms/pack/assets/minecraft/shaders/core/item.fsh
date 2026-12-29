@@ -19,6 +19,14 @@
 // level.glsl has it too
 #include <backrooms:glass.glsl>
 #endif
+#if defined(OIT_ALPHA_ONLY) && !defined(GLINT)
+// and the shade of the Stitcher
+#define SHADE
+#include <backrooms:pieces.glsl>
+#include <backrooms:light.glsl>
+#include <backrooms:solids.glsl>
+#include <backrooms:casts.glsl>
+#endif
 #include <backrooms:water.glsl>
 #ifdef LEVEL
 #include <backrooms:pieces.glsl>
@@ -57,6 +65,30 @@ layout(location = 15) flat in ivec2 door_is;
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
+#endif
+
+#ifdef LEVEL
+#define SHADE
+#endif
+
+#ifdef SHADE
+// How dark the shade of one of the Stitcher's bones is.
+float shade_there() {
+    ivec2 sheet;
+    if (!find_level(Sampler0, uv, sheet)) {
+        return 0.0;
+    }
+    ivec2 base = part_of(CameraBlockPos.xz, 240) * 240;
+    vec3 from = vec3(CameraBlockPos - ivec3(base.x, 64, base.y)) - CameraOffset;
+    Now now = now_at(area, lit.xy, vec3(0.0, 0.0, 1.0), GameTime * 1200.0);
+    float dark = shade_of_bone(Sampler0, sheet, eye + from, normal, base, deep.xyz + from, wide.xyz, deep.w, now) * smoothstep(26.0, 18.0, length(eye));
+    if (normal.y > 0.5) {
+        // a floor that shows what's over it has that and no shade, or this would hide it
+        vec2 on = on_floor(eye, origin, float(CameraBlockPos.y - 64) - CameraOffset.y, vec2(CameraBlockPos.xz % 240) - CameraOffset.xz);
+        dark *= 1.0 - smoothstep(0.02, 0.08, shown_of(area, normalize(eye - origin), on, 0.002));
+    }
+    return dark;
+}
 #endif
 
 #ifdef LEVEL
@@ -237,6 +269,24 @@ void main() {
         return;
     }
 #endif
+#ifdef SHADE
+    if (lit.w == 6.25) {
+        float dark = shade_there();
+        // the first of the game's passes for improved transparency leaves out less than 0.01, and then the others have to
+        if (dark < 0.0101) {
+            discard;
+        }
+#ifdef OIT_ALPHA_ONLY
+        executeAlphaOnlyPhase(gl_FragCoord.z, dark);
+#else
+        fragColor = vec4(0.0, 0.0, 0.0, dark);
+#ifdef OIT_ACCUMULATE
+        fragColor = sampleColorForAccumulation(fragColor);
+#endif
+#endif
+        return;
+    }
+#endif
 #ifdef LEVEL
     vec4 level;
     if (of_level(level)) {
@@ -320,22 +370,8 @@ void main() {
         discard;
     }
 #endif
-    if (lit.w == 6.25) {
-        // The shadow of what climbs there. tools/shade.calx has the same number
-        shown = max(c.a - 0.12, 0.0) / 0.88 * color.a;
-        if (normal.y > 0.5) {
-            // a floor that shows what's over it has that and no shadow, or this would hide it
-            vec2 on = on_floor(eye, origin, float(CameraBlockPos.y - 64) - CameraOffset.y, vec2(CameraBlockPos.xz % 240) - CameraOffset.xz);
-            shown *= 1.0 - smoothstep(0.02, 0.08, shown_of(area, normalize(eye - origin), on, 0.002));
-        }
-        if (shown < 0.004) {
-            discard;
-        }
-        // All those on one wall are as deep there to the last bit, or the first would hide the others where they meet
-        gl_FragDepth = uintBitsToFloat(floatBitsToUint(gl_FragCoord.z) & ~0x7FFu);
-    }
     c *= color * ColorModulator;
-    c.a = lit.w == 6.5 || lit.w == 6.25 ? shown : c.a;
+    c.a = lit.w == 6.5 ? shown : c.a;
 #ifdef GLINT
     c.a = max(c.a, GlintAlpha);
 #endif

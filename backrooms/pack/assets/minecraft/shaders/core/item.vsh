@@ -17,8 +17,10 @@
 // Furniture that's shown as items goes with what shines, so there's a program for just that
 #define THINGS
 #include <backrooms:moves.glsl>
+#endif
 #define CORNERS_ONLY
 #include <backrooms:sheet.glsl>
+#ifdef THINGS
 #include <backrooms:matter.glsl>
 #endif
 
@@ -32,8 +34,8 @@ layout(location = 5) in vec2 UV3;
 #endif
 layout(location = 6) in vec3 Normal;
 
-#ifndef OIT_ALPHA_ONLY
 uniform sampler2D Sampler0;
+#ifndef OIT_ALPHA_ONLY
 uniform sampler2D Sampler1;
 uniform sampler2D Sampler2;
 #endif
@@ -47,7 +49,8 @@ layout(location = 5) out vec3 normal;
 layout(location = 6) out vec2 area;
 // How bright the lamps are, the light there, and what it is: something in the level, 1 for what's on the screen, 2 for a sheet that someone
 // reads, 3 for a thing that's of the level itself, 4 for the rooms, and 5 for those one sees out of a lift's car, with what that does in its
-// light. 6 is for what's in the floor, and 6.5 if it's see-through. 6.25 is for a shadow, as dark as `color` is see-through.
+// light. 6 is for what's in the floor, and 6.5 if it's see-through. 6.25 is for the shade
+// of one of the Stitcher's bones, with its middle and how thick it is in `deep` and half of it in `wide`.
 // 7 is for what's in a mirror, which has what in_mirror needs in `wide`. 10
 // is for all that's outside of the level, with the game's own light in `wide`
 layout(location = 7) flat out vec4 lit;
@@ -128,6 +131,12 @@ void thing_at_last(vec3 at, bool through) {
     lit.w = through ? 8.0 : 9.0;
 }
 #endif
+
+// Whether there's wall in a block, by the plan.
+bool walled(ivec2 sheet, ivec2 cell) {
+    ivec2 at = (cell + to_sheet(cell) + SHEET * 4) % SHEET;
+    return (int(texelFetch(Sampler0, sheet + PLAN + ivec2(at.x * 4, at.y), 0).b * 255.0 + 0.5) & 16) != 0;
+}
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
@@ -226,7 +235,45 @@ void main() {
             color = vec4(0.0, 0.0, 0.0, float(c.g) / 255.0);
             lit.w = 6.125;
         } else if (c.r == 43) {
-            color = vec4(1.0, 1.0, 1.0, float(c.g) / 255.0);
+            // Its shade, on the floor or on the nearest wall one of the four ways. All of the face is in the middle of the bone, and faces along it.
+            // It's laid on squares that are the same for all bones, so those on one of them are just as deep and none hides another
+            const float FAR = 2.3;
+            // the furniture's is 0.002 off, and the game blends that first, so this has to be before it
+            const float OFF = 0.003;
+            const int SQUARE = 5;
+            const int CASTS_STITCHER = 256;
+            ivec2 sheet;
+            bool there_ = find_level(Sampler0, UV0, sheet);
+            int number = int(floor(UV0.x * float(textureSize(Sampler0, 0).x))) - sheet.x - CASTS_STITCHER;
+            deep = vec4(Position, float(c.g) / 500.0);
+            wide = vec4(normalize(Normal) * float(c.b) / 400.0, 0.0);
+            float up = float(CameraBlockPos.y - 64) - CameraOffset.y;
+            int n = gl_VertexIndex & 3;
+            ivec2 first = part_of(CameraBlockPos.xz + ivec2(floor(place - FAR)), SQUARE) * SQUARE;
+            if (number < 4) {
+                first += ivec2(number & 1, number >> 1) * SQUARE;
+                vec2 at = vec2(first + ivec2(n > 1, n == 1 || n == 2) * SQUARE - CameraBlockPos.xz) + CameraOffset.xz;
+                there_ = there_ && all(lessThan(vec2(first - CameraBlockPos.xz), place + FAR));
+                normal = vec3(0.0, 1.0, 0.0);
+                eye = vec3(at.x, OFF - up, at.y);
+            } else {
+                int way = (number - 4) >> 1;
+                ivec2 go = way == 0 ? ivec2(-1, 0) : way == 1 ? ivec2(1, 0) : way == 2 ? ivec2(0, -1) : ivec2(0, 1);
+                ivec2 cell = CameraBlockPos.xz + ivec2(floor(place));
+                int far = 0;
+                while (far < 3 && !walled(sheet, cell + go * (far + 1))) {
+                    far++;
+                }
+                first += (number & 1) * SQUARE;
+                bool x = go.x != 0;
+                there_ = there_ && far < 3 && float(x ? first.y - CameraBlockPos.z : first.x - CameraBlockPos.x) < (x ? place.y : place.x) + FAR;
+                normal = vec3(-go.x, 0.0, -go.y);
+                // where the wall begins
+                vec2 on = vec2(cell + go * far + max(go, 0) - CameraBlockPos.xz) + CameraOffset.xz - vec2(go) * OFF;
+                vec2 along = vec2(first + ((n > 1) == (way == 0 || way == 3) ? 0 : SQUARE) - CameraBlockPos.xz) + CameraOffset.xz;
+                eye = vec3(x ? on.x : along.x, (n == 0 || n == 3 ? 3.0 : 0.0) - up, x ? along.y : on.y);
+            }
+            gl_Position = there_ ? all_ * vec4(eye, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
             lit.w = 6.25;
         } else if (c != ivec3(37, 38, 39)) {
             vec3 seen;

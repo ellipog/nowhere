@@ -1,6 +1,8 @@
 {"multipart": [
 {"when": {"powered": "false"}, "apply": {"model": "backrooms:block/ever_acacia_pressure_plate"}},
 {"when": {"powered": "false"}, "apply": {"model": "backrooms:block/cursed_cabinet_walled_1"}},
+{"when": {"powered": "false"}, "apply": {"model": "backrooms:block/casts_cursed_cabinet_walled_1"}},
 {"when": {"powered": "true"}, "apply": {"model": "backrooms:block/ever_acacia_pressure_plate"}},
-{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/cursed_cabinet_walled_0"}}
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/cursed_cabinet_walled_0"}},
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/casts_cursed_cabinet_walled_0"}}
 ]}

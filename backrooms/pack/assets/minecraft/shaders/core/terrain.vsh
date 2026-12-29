@@ -21,6 +21,12 @@
 #include <backrooms:sheet.glsl>
 #ifdef ALPHA_CUTOUT
 #include <backrooms:matter.glsl>
+#include <backrooms:lamps.glsl>
+#include <backrooms:light.glsl>
+#include <backrooms:solids.glsl>
+#include <backrooms:casts.glsl>
+// The game builds this for what it blends, too, and all that's ours there is shade
+const bool CASTS = ALPHA_CUTOUT < 0.3;
 #endif
 
 #ifdef MULTIDRAW_TERRAIN
@@ -55,6 +61,8 @@ layout(location = 11) out vec3 level_flash;
 layout(location = 12) flat out vec3 level_from;
 // What it's of: see matter.glsl
 layout(location = 13) flat out vec4 level_matter;
+// For shade: the first box of what casts it, how many there are, and the block that is in. `level_matter` is the way the face looks
+layout(location = 14) flat out ivec4 level_cast;
 #endif
 uniform sampler2D Sampler0;
 
@@ -77,6 +85,69 @@ vec4 point_of(int shape, int corner) {
     return uintBitsToFloat(texelFetch(TerrainVertexBuffer, shape + corner * PER_BAKED_FACE_VERTEX_INCREMENT));
 }
 
+#ifdef ALPHA_CUTOUT
+// Lays a face of what casts shade on the floor, the ceiling or a wall, by its number. `at` is the block that draws it, and it comes back as the
+// block the face is in, with where in that the corner is. All the faces in one place are the same to the last bit, whichever piece they're of,
+// or one would hide the other. False if there's nothing to lay it on.
+bool laid(ivec2 sheet, int pixel, int number, int corner, inout ivec3 at, out vec3 inside, out vec3 n, out ivec4 of) {
+    of = ivec4(0);
+    inside = vec3(0.0);
+    n = vec3(0.0, 1.0, 0.0);
+    ivec2 stands = at.xz;
+    if (pixel == CASTS_RIGHT) {
+        of.xyz = thing_at(Sampler0, sheet, stands + to_sheet(stands), set_at(stands), stands);
+        if (at.y != GROUND) {
+            return false;
+        }
+    } else {
+        ivec3 t = whole_texel(Sampler0, sheet + ivec2(pixel, CASTS_ROW));
+        stands -= ivec2(t.b >> 4 & 3, t.b >> 6) - 1;
+        of.xy = ivec2(t.r + t.g * 256, 16 + (t.b & 15));
+    }
+    of.zw = stands;
+    if ((of.y & 15) == 0) {
+        return false;
+    }
+    vec2 square = vec2(corner > 1, corner == 1 || corner == 2);
+    if (number < CASTS_WALLS) {
+        bool over = number >= CASTS_CEILING;
+        number -= over ? CASTS_CEILING : 0;
+        ivec2 cell = stands + ivec2(number % CASTS_ACROSS, number / CASTS_ACROSS) - 3;
+        int what = plan(Sampler0, sheet, cell + to_sheet(cell), 0).b;
+        at = ivec3(cell.x, over ? GROUND + 3 : GROUND, cell.y);
+        inside = vec3(square.x, over ? -CASTS_OFF : CASTS_OFF, over ? 1.0 - square.y : square.y);
+        n.y = over ? -1.0 : 1.0;
+        // not where a tile is gone
+        return (what & (over ? 48 : 16)) == 0 && !(over && (what & 128) != 0 && hole_at(cell));
+    }
+    bool low = number >= CASTS_SKIRTING;
+    number -= low ? CASTS_SKIRTING : CASTS_WALLS;
+    int way = number / CASTS_ACROSS;
+    ivec2 go = way == 0 ? ivec2(-1, 0) : way == 1 ? ivec2(1, 0) : way == 2 ? ivec2(0, -1) : ivec2(0, 1);
+    ivec2 cell = stands + abs(go.yx) * (number % CASTS_ACROSS - 3);
+    if (is_wall(Sampler0, sheet, cell + to_sheet(cell))) {
+        return false;
+    }
+    int far = 0;
+    while (far < 3 && !is_wall(Sampler0, sheet, cell + go + to_sheet(cell + go))) {
+        cell += go;
+        far++;
+    }
+    if (far == 3) {
+        return false;
+    }
+    n = vec3(-go.x, 0.0, -go.y);
+    // from the left as one looks at it, the first two corners and then the others
+    float along = (corner > 1) == (way == 0 || way == 3) ? 0.0 : 1.0;
+    float off = low ? SKIRTING_OUT + CASTS_OFF : CASTS_OFF;
+    vec2 side = vec2(go.x + go.y > 0 ? 1.0 - off : off, along);
+    bool top = corner == 0 || corner == 3;
+    at = ivec3(cell.x, GROUND, cell.y);
+    inside = vec3(go.x != 0 ? side.x : side.y, low ? (top ? SKIRTING_HIGH : 0.0) : (top ? TOP : SKIRTING_HIGH), go.x != 0 ? side.y : side.x);
+    return true;
+}
+#endif
+
 void main() {
     int corner = gl_VertexIndex & 3;
     int at = BufferStartOffsets.x + (gl_VertexIndex >> 2) * PER_FACE_INCREMENT;
@@ -95,6 +166,41 @@ void main() {
     ivec2 sheet;
     bool ours = find_level(Sampler0, uv, sheet);
 #ifdef ALPHA_CUTOUT
+    level_cast = ivec4(0);
+    if (CASTS && ours) {
+        level_lit = 0.0;
+        level_sets = 0;
+        level_flash = vec3(0.0);
+        level_from = vec3(0.0);
+        level_dark = vec2(0.0);
+        level_area = vec2(0.0);
+        level_base = part_of(block.xz, REPEAT) * REPEAT;
+        level_place = vec3(0.0);
+        level_matter = vec4(0.0);
+        camera_place = vec3(0.0);
+        tint = vec4(0.0);
+        away = vec2(0.0);
+        shown = ChunkVisibility;
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        // as far as the rest of the shade goes
+        vec2 far = vec2(block.xz - CameraBlockPos.xz);
+        vec3 inside_;
+        ivec3 at_ = block;
+        ivec2 which = ivec2(pixel) - sheet;
+        if (!inside || dot(far, far) > 900.0 || !laid(sheet, which.x, int((point.y - 0.03125) * 256.0 + 0.5), corner, at_, inside_, level_matter.xyz, level_cast)) {
+            level_cast.y = 0;
+            return;
+        }
+        level_cast.zw -= level_base;
+        level_place = vec3(at_ - ivec3(level_base.x, GROUND, level_base.y)) + inside_;
+        camera_place = vec3(at_ - CameraBlockPos) + inside_ + CameraOffset;
+        gl_Position = ProjMat * ModelViewMat * vec4(camera_place, 1.0);
+        level_area = area_at(at_.xz, inside_.xz);
+#ifndef OIT_ALPHA_ONLY
+        level_dark = texelFetch(Sampler2, ivec2(0, 8), 0).rg;
+#endif
+        return;
+    }
     // only what's drawn with the furniture has any of this
     vec2 off = fract(pixel);
     bool moves = inside && is_moving(off);

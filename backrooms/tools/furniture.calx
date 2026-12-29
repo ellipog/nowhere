@@ -4,7 +4,8 @@
 module furniture
 
 import std.fs.{list, remove_file, write_text}
-import footprint.{blank, cursed_blocks, fillers, Made}
+import casts.{of_cursed, of_right}
+import footprint.{blank, cursed_blocks, fillers, Made, turning}
 import lifts.{CARS, LIFTS}
 import odd.{ALONE, FACINGS, Odd, bars, half, one, states_for, write_odd}
 import shapes.{OUT, SKIRT, cube, face, model, part, skirting}
@@ -226,21 +227,31 @@ pub fn parted(rows: List<String>) -> String {
     return "\{\"multipart\": [\n{rows.join(",\n")}\n]\}\n"
 }
 
+/// The same of something that stands there. What can turn brings its shade along.
+fn with_shade(name: str, turns: List<String>, turn: i32) -> List<String> {
+    var all = looks_of(String(if name == "tipped_chair" { "chair_tipped" } else { name }), turn)
+    if turns.any(|t| t == name) {
+        all.push(one("backrooms:block/casts", 0, 0))
+    }
+    return all
+}
+
 /// Which states are shown for the furniture, and as what.
-fn odd_ones() -> List<(Odd, List<String>)> {
+fn odd_ones(wrong: List<Made>) -> List<(Odd, List<String>)> {
     var out: List<(Odd, List<String>)> = []
+    let turns = turning(wrong)
     var full: List<str> = BIG.to_list()
     full.extend(HUNG)
     full.extend(lift_kinds())
     for name in full {
         for (i, o) in states_for(name).enumerate() {
-            out.push((o.copy(), looks_of(String(name), FACINGS[i].1)))
+            out.push((o.copy(), with_shade(name, turns, FACINGS[i].1)))
         }
     }
     out.push((states_for("nothing")[0].copy(), looks_of(String("nothing"), 0)))
     for (kind, name) in HALF.enumerate() {
         for (i, (_, turn)) in FACINGS.enumerate() {
-            out.push((half(kind * 4 + i), looks_of(String(if name == "tipped_chair" { "chair_tipped" } else { name }), turn)))
+            out.push((half(kind * 4 + i), with_shade(name, turns, turn)))
         }
     }
     let after = HALF.len() * 4
@@ -252,10 +263,10 @@ fn odd_ones() -> List<(Odd, List<String>)> {
     }
     for (facing, turn) in FACINGS {
         for (eye, name) in [("false", "desk"), ("true", "booth")] {
-            out.push((Odd { block: String("end_portal_frame"), props: "eye={eye},facing={facing}", hard: "" }, looks_of(String(name), turn)))
+            out.push((Odd { block: String("end_portal_frame"), props: "eye={eye},facing={facing}", hard: "" }, with_shade(name, turns, turn)))
         }
     }
-    out.push((Odd { block: String("piston"), props: String("extended=true,facing=up"), hard: "" }, looks_of(String("table"), 0)))
+    out.push((Odd { block: String("piston"), props: String("extended=true,facing=up"), hard: "" }, with_shade("table", turns, 0)))
     let (rod, how) = DRIP.trim_suffix(",waterlogged=false]").split_once("[") ?? (String(), String())
     out.push((Odd { block: rod, props: how, hard: "" }, looks_of(String("drip_stand"), 0)))
     return out
@@ -327,18 +338,24 @@ pub fn furniture_models(models: str, states: str, more: List<(Odd, List<String>)
         }
         drawn[i] = model(parts)
     }
+    try write_text("{models}/casts.json", of_right())
     var cursed_ones: List<(Odd, List<String>)> = []
     for (i, m) in wrong.enumerate() {
         try write_text("{models}/{m.name}.json", drawn[i].copy())
         files.push("{m.name}.json")
-        cursed_ones.push((blank(i), looks_of(m.name.copy(), 0)))
+        let shade = "casts_{m.name}"
+        try write_text("{models}/{shade}.json", of_cursed(i, m))
+        files.push("{shade}.json")
+        var its = looks_of(m.name.copy(), 0)
+        its.push(one("backrooms:block/{shade}", 0, 0))
+        cursed_ones.push((blank(i), its))
     }
     for o in fillers() {
         cursed_ones.push((o.copy(), looks_of(String("nothing"), 0)))
     }
     // variations there were before and aren't anymore
     for file in try list(String(models)) {
-        if file.starts_with("cursed_") and not files.contains(file) {
+        if (file.starts_with("cursed_") or file.starts_with("casts_")) and not files.contains(file) {
             try remove_file("{models}/{file}")
             continue
         }
@@ -357,7 +374,7 @@ pub fn furniture_models(models: str, states: str, more: List<(Odd, List<String>)
     }
 
     // ---- and which states look like them
-    var all = odd_ones()
+    var all = odd_ones(wrong)
     all.extend(more)
     all.extend(cursed_ones)
     try write_odd(models, states, all)

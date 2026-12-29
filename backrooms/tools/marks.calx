@@ -4,6 +4,7 @@
 /// furniture gets one pixel that is. The pack's shaders don't look at that, and those whose game doesn't use them see a nick.
 module marks
 
+import casts.{blend}
 import std.fs.{read_text, walk}
 import std.json
 import std.json.{Json}
@@ -46,6 +47,9 @@ pub fn mark(pixels: mut List<u8>) ! Error {
     }
     var all: List<(usize, Area)> = []
     for file in try walk("pack/assets/backrooms/models/block") {
+        if file.path.contains("casts") {
+            continue
+        }
         let model = try json.parse((try read_text(file.path)) ?? "")
         let elements = model.get("elements") ?? Json.Null
         for i in 0usize..elements.len() {
@@ -69,5 +73,6 @@ pub fn mark(pixels: mut List<u8>) ! Error {
             many += 1
         }
     }
+    blend(mut pixels)
     println("{many} see-through pixels for {all.len()} sides")
 }

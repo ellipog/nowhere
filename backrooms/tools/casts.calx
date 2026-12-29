@@ -1,0 +1,71 @@
+/// The shade that furniture brings along, as it can turn: faces of its model that terrain.vsh lays on the floor, the ceiling and the walls
+/// around it, a block each, and that the game blends over those. casts.glsl works out how dark they are.
+///
+/// Each has a place in a row of the texture, which says what casts it, and how high up it is in its block says where it goes.
+module casts
+
+import footprint.{Made}
+import patches.{WIDE}
+import shapes.{face, model, part}
+
+/// The row, the pixel in it for furniture that's right, and the first of those for the Stitcher. Before them there's one for each cursed piece,
+/// with its first box, how many it has and which block draws it.
+pub const ROW: i32 = 3839
+pub const RIGHT: i32 = 255
+pub const STITCHER: i32 = 256
+const LAST: usize = 272
+
+/// How far shade goes, as in art.calx.
+const REACH: f64 = 1.6
+/// Blocks across, up to 3 each way from where it stands. The floor's come first, then the ceiling's, then the walls' for each of the four
+/// ways, and the skirting's.
+const ACROSS: i32 = 7
+const CEILING: i32 = 49
+const WALLS: i32 = 98
+const SKIRTING: i32 = 126
+
+/// The game blends what's a little see-through in the texture.
+pub fn blend(pixels: mut List<u8>) {
+    for x in 0usize..LAST {
+        pixels[(usize.wrap(ROW) * WIDE + x) * 4 + 3] = 128
+    }
+}
+
+fn one(n: i32, pixel: i32) -> String {
+    let y = 0.5 + 0.0625 * f64(n)
+    let (u, v) = (f64(pixel), f64(ROW))
+    return part((7.99, y, 7.99), (8.01, y, 8.01), [face("up", u + 0.25, v + 0.25, u + 0.75, v + 0.75, "")])
+}
+
+/// The faces for something that goes from and to these blocks, counted from where it stands.
+fn faces(pixel: i32, low: (f64, f64, f64), high: (f64, f64, f64)) -> String {
+    let first = |v: f64| i32.saturate((v - REACH).floor()).max(-3)
+    let last = |v: f64| i32.saturate((v + REACH).ceil()).min(4)
+    var out: List<String> = []
+    for k in first(low.2)..last(high.2) {
+        for i in first(low.0)..last(high.0) {
+            out.push(one((k + 3) * ACROSS + i + 3, pixel))
+            if high.1 > 2.0 {
+                out.push(one(CEILING + (k + 3) * ACROSS + i + 3, pixel))
+            }
+        }
+    }
+    for way in 0..4 {
+        let (from, to) = if way < 2 { (first(low.2), last(high.2)) } else { (first(low.0), last(high.0)) }
+        for i in from..to {
+            out.push(one(WALLS + way * ACROSS + i + 3, pixel))
+            out.push(one(SKIRTING + way * ACROSS + i + 3, pixel))
+        }
+    }
+    return model(out)
+}
+
+pub fn of_right() -> String {
+    return faces(RIGHT, (-0.4, 0.0, -0.4), (1.4, 1.9, 1.4))
+}
+
+pub fn of_cursed(i: usize, m: Made) -> String {
+    let e = m.thing.extent()
+    let (x, y, z) = (f64(m.at.0), f64(m.at.1), f64(m.at.2))
+    return faces(i32.wrap(u32.wrap(i)), (e.low.0 / 16.0 + x, e.low.1 / 16.0 + y, e.low.2 / 16.0 + z), (e.high.0 / 16.0 + x, e.high.1 / 16.0 + y, e.high.2 / 16.0 + z))
+}

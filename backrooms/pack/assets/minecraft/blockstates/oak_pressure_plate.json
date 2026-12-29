@@ -1,6 +1,8 @@
 {"multipart": [
 {"when": {"powered": "false"}, "apply": {"model": "backrooms:block/ever_oak_pressure_plate"}},
 {"when": {"powered": "false"}, "apply": {"model": "backrooms:block/cursed_chair_beside_1"}},
+{"when": {"powered": "false"}, "apply": {"model": "backrooms:block/casts_cursed_chair_beside_1"}},
 {"when": {"powered": "true"}, "apply": {"model": "backrooms:block/ever_oak_pressure_plate"}},
-{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/cursed_chair_beside_0"}}
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/cursed_chair_beside_0"}},
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/casts_cursed_chair_beside_0"}}
 ]}

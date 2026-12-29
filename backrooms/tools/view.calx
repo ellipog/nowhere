@@ -37,6 +37,7 @@ import std.image.{Image, Kind}
 import std.math.{PI, atan2, cos, sin, tan}
 import std.process.{Command, Stdio}
 import std.zip.{Zip}
+import casts.{ROW as CASTS}
 import marks.{has_mark, touches}
 import patches.{TALL, WIDE, is_thing}
 import camcorder.{Camcorder}
@@ -70,28 +71,32 @@ const FACE: i32 = 2
 const SHAPE: i32 = 8
 const POINT: i32 = 2
 
-/// A model that's ready to draw: where its sides begin among all of them, what hides each, and which are drawn after the walls.
+/// A model that's ready to draw: where its sides begin among all of them, and what hides each.
 struct Model {
     first: i32
     hidden: List<V?>
-    after: List<bool>
+    /// Which of the three passes each side is drawn in: the walls, what stands there, or the shade that's blended over both.
+    after: List<usize>
 }
 
 /// Whether the game draws a side after the walls, as marks.calx has it do with the furniture's.
-fn is_after(side: Side, pixels: List<u8>) -> bool ! Error {
+fn is_after(side: Side, pixels: List<u8>) -> usize ! Error {
     let (a, b) = (side.uv[0], side.uv[2])
+    if a.1 * f64.nearest(TALL) > f64(CASTS) {
+        return 2
+    }
     let most = touches(a.0, a.1, b.0, b.1, true)
     let after = is_thing(most.2 - 1, most.3 - 1)
     if has_mark(pixels, most) != after or has_mark(pixels, touches(a.0, a.1, b.0, b.1, false)) != after {
         fail "a side whose pixels are {most} isn't drawn with the rest of its kind"
     }
-    return after
+    return if after { 1 } else { 0 }
 }
 
 // ---- the shaders
 
-fn terrain(end: str, after: bool, jar: Zip) -> String ! Error {
-    let cut = if after { "#define ALPHA_CUTOUT 0.5\n" } else { "" }
+fn terrain(end: str, after: usize, jar: Zip) -> String ! Error {
+    let cut = ["", "#define ALPHA_CUTOUT 0.5\n", "#define ALPHA_CUTOUT 0.1\n"][after]
     return try shader("minecraft:core/terrain", end, "{cut}#define PER_FACE_INCREMENT {FACE}\n#define PER_BAKED_FACE_INCREMENT {SHAPE}\n#define PER_BAKED_FACE_VERTEX_INCREMENT {POINT}", jar)
 }
 
@@ -239,13 +244,15 @@ struct Pass {
 
 fn draw(g: Gl, passes: List<Pass>) {
     g.clear()
-    for p in passes {
+    for (i, p) in passes.enumerate() {
         g.use_again(p.program)
+        g.blend(i == 2)
         for (section, count) in p.sections {
             g.bind(4, section)
             g.draw(count * 6)
         }
     }
+    g.blend(false)
     g.use_again(passes[0].program)
 }
 
@@ -414,7 +421,7 @@ fn main() ! Error {
                             }
                         }
                     }
-                    var after: List<bool> = []
+                    var after: List<usize> = []
                     for side in sides {
                         after.push(try is_after(side, level.pixels))
                     }
@@ -433,7 +440,7 @@ fn main() ! Error {
     let jar = try game()
     let g = try Gl.open(ACROSS, DOWN)
     var both: List<u32> = []
-    for after in [false, true] {
+    for after in 0usize..3 {
         var places = try terrain("vsh", after, jar)
         if area.len() > 0 {
             places = places.replace("AREAS[int(pick(nearest, 79u) % 16u)]", area)
@@ -449,7 +456,9 @@ fn main() ! Error {
         both.push(try g.program(places, surface))
     }
     let program = both[0]
-    g.share(both[1], [("Globals", 0), ("Projection", 1), ("TerrainUniform", 2), ("Fog", 3), ("ChunkSection", 4)], [("Sampler0", 0), ("Sampler2", 1), ("TerrainVertexBuffer", 2)])
+    for other in both[1..] {
+        g.share(other, [("Globals", 0), ("Projection", 1), ("TerrainUniform", 2), ("Fog", 3), ("ChunkSection", 4)], [("Sampler0", 0), ("Sampler2", 1), ("TerrainVertexBuffer", 2)])
+    }
     let camera = if cam { some(try Camcorder.open(g, jar)) } else { none }
     g.use_again(program)
 
@@ -489,8 +498,8 @@ fn main() ! Error {
         let eye = v.y + 1.62
         let (bx, by, bz) = (i32.saturate(v.x.floor()), i32.saturate(eye.floor()), i32.saturate(v.z.floor()))
         numbers.truncate(atlas_start)
-        // each section, and its first face and how many it has, for each of the two programs
-        var sections: [List<(i32, i32, i32, i32, i32)>; 2] = [[], []]
+        // each section, and its first face and how many it has, for each of the programs
+        var sections: [List<(i32, i32, i32, i32, i32)>; 3] = [[], [], []]
         var most = 0
         // how many of a block's faces are drawn, by the side they're on
         var kinds: LinkedMap<String, (i32, i32, i32, i32)> = LinkedMap()
@@ -504,7 +513,7 @@ fn main() ! Error {
         for sy in stories {
             for sz in bz.floor_div(16) - REACH..bz.floor_div(16) + REACH + 1 {
                 for sx in bx.floor_div(16) - REACH..bx.floor_div(16) + REACH + 1 {
-                    var words: [List<u8>; 2] = [[], []]
+                    var words: [List<u8>; 3] = [[], [], []]
                     for i in 0..4096 {
                         let (ox, oy, oz) = (i % 16, i / 256, i / 16 % 16)
                         let (x, y, z) = (sx * 16 + ox, sy * 16 + oy, sz * 16 + oz)
@@ -537,12 +546,12 @@ fn main() ! Error {
                                 }
                                 let at = u32.wrap(ox * 15 + 7) | u32.wrap(oy * 15 + 7) << 8 | u32.wrap(oz * 15 + 7) << 16
                                 for n in [at, 0xFFFFFFFFu32, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, u32.wrap(made[which].first) + u32.wrap(k), 0, 0] {
-                                    word(mut words[if made[which].after[k] { 1 } else { 0 }], n)
+                                    word(mut words[made[which].after[k]], n)
                                 }
                             }
                         }
                     }
-                    for i in 0usize..2 {
+                    for i in 0usize..3 {
                         let count = i32.wrap(u32.wrap(words[i].len() / 32))
                         if count > 0 {
                             sections[i].push((sx * 16, sy * 16, sz * 16, i32.wrap(u32.wrap(numbers.len() / 16)), count))
@@ -553,7 +562,7 @@ fn main() ! Error {
                 }
             }
         }
-        println("{v.name}: {sections[0].map(|s| s.4).sum()} faces and {sections[1].map(|s| s.4).sum()} of what stands there")
+        println("{v.name}: {sections[0].map(|s| s.4).sum()} faces and {sections[1].map(|s| s.4).sum()} of what stands there, {sections[2].map(|s| s.4).sum()} of its shade")
         if count_them {
             for (name, (up, down, across, inner)) in kinds {
                 println("  {up + down + across + inner} {name}: {up} up, {down} down, {across} across, {inner} within")
@@ -572,7 +581,7 @@ fn main() ! Error {
         let globals = aimed.globals.copy()
         // the nearest first, as the game does, so what's behind them costs nothing
         var ready: List<Pass> = []
-        for i in 0usize..2 {
+        for i in 0usize..3 {
             sections[i].sort_by(|a, b| ((a.0 - bx).abs() + (a.2 - bz).abs()).cmp((b.0 - bx).abs() + (b.2 - bz).abs()))
             var pass = Pass { program: both[i], sections: [] }
             for (x, y, z, start, count) in sections[i] {

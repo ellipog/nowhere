@@ -41,6 +41,8 @@ layout(location = 11) in vec3 level_flash;
 #ifdef ALPHA_CUTOUT
 layout(location = 12) flat in vec3 level_from;
 layout(location = 13) flat in vec4 level_matter;
+layout(location = 14) flat in ivec4 level_cast;
+const bool CASTS = ALPHA_CUTOUT < 0.3;
 #endif
 
 #ifndef OIT_ALPHA_ONLY
@@ -82,6 +84,35 @@ void main() {
 #ifndef ALPHA_CUTOUT
     gl_FragDepth = gl_FragCoord.z;
 #endif
+#ifdef ALPHA_CUTOUT
+    if (CASTS && level_cast.y > 0) {
+        // the shade of what can turn
+        float dark = 0.0;
+        ivec2 sheet;
+        if (find_level(Sampler0, uv, sheet)) {
+            Now now = now_at(level_area, level_dark, vec3(0.0, 0.0, 1.0), GameTime * 1200.0);
+            dark = shade_of(Sampler0, sheet, level_place, level_matter.xyz, level_base, level_cast, now) * shown * smoothstep(26.0, 18.0, length(camera_place));
+        }
+        if (level_matter.y > 0.5) {
+            // what a wet floor shows isn't in the shade of anything
+            vec2 on = on_floor(camera_place, vec3(0.0), float(CameraBlockPos.y - 64) - CameraOffset.y, vec2(CameraBlockPos.xz % 240) - CameraOffset.xz);
+            dark *= 1.0 - shown_of(level_area, normalize(camera_place), on, 0.002);
+        }
+        // the first of the game's passes for improved transparency leaves out less than 0.01, and then the others have to
+        if (dark < 0.0101) {
+            discard;
+        }
+#ifdef OIT_ALPHA_ONLY
+        executeAlphaOnlyPhase(gl_FragCoord.z, dark);
+#else
+        fragColor = vec4(0.0, 0.0, 0.0, dark);
+#ifdef OIT_ACCUMULATE
+        fragColor = sampleColorForAccumulation(fragColor);
+#endif
+#endif
+        return;
+    }
+#endif
 #if !defined(OIT) && !defined(OIT_ALPHA_ONLY)
     // Taken before anything branches, or they're nonsense along the edges of blocks
     vec3 px = dFdx(camera_place);
@@ -93,7 +124,11 @@ void main() {
     float mirrored_wide = max(max(length(dFdx(mirrored_on)), length(dFdy(mirrored_on))), 0.0005);
 #endif
     ivec2 corner;
+#ifdef ALPHA_CUTOUT
+    if (!CASTS && level_sets >= 0 && find_level(Sampler0, uv, corner)) {
+#else
     if (level_sets >= 0 && find_level(Sampler0, uv, corner)) {
+#endif
         if (within(uv * vec2(textureSize(Sampler0, 0)) - vec2(corner), DOORWAY)) {
             // inside of a wall that somebody walks through. The camcorder has only static in there, and meter.fsh knows it by this
             fragColor = vec4(1.0, 0.0, 2.0, 255.0) / 255.0;

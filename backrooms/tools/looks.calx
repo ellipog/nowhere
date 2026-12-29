@@ -114,8 +114,8 @@ fn choice(of: Json) -> List<(String, i32)> ! Error {
     for i in 0usize..many {
         let one = if of.get("model") == none { of.at(i) ?? Json.Null } else { of.copy() }
         let name = (one.get("model") ?? Json.Null).as_str() else fail "a part without a model"
-        if name.starts_with("backrooms:block/ever_") {
-            // what it looks like anywhere else
+        if name.starts_with("backrooms:block/ever_") or name.starts_with("backrooms:block/casts") {
+            // what it looks like anywhere else, and its shade, which only a block has
             return []
         }
         if one.get("x") != none and name.starts_with("backrooms:") {

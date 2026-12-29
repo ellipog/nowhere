@@ -1,5 +1,5 @@
 /// The Stitcher, for one player only. hunt.calx makes up its mind and crawl.calx has it move. This tells them what's around it, and sends
-/// that player's game its bones and its shadows.
+/// that player's game its bones.
 module stitcher
 
 import around.{missed, those_in}
@@ -32,7 +32,7 @@ const EVERY: i32 = 2
 const FIRST: usize = 2147480100
 const DISPLAY: usize = 75
 const PAPER: usize = 1169
-/// How many numbers each of them has, for its bones, its shadows and whoever it has. Several can be about at once.
+/// How many numbers each of them has, for its bones and whoever it has. Several can be about at once.
 const EACH: usize = 100
 const DOLL: usize = 90
 /// And what gets dark before the eyes of whoever that is.
@@ -193,32 +193,6 @@ fn in_sight(from: Point, to: Point) -> bool {
     return true
 }
 
-/// The shadow of something at a place, on the wall, floor or ceiling that's nearest, and how dark that is, from 0 to 15. It's wider and
-/// lighter the further off that is.
-fn shade(around: Room, p: Point, wide: f64, dark: f64) -> (Bone, i32) {
-    let (x, y, z) = (floor(p.x), floor(p.y).max(0).min(2), floor(p.z))
-    let (ox, oy, oz) = (p.x - f64(x), p.y - f64(y), p.z - f64(z))
-    var far = 1.5
-    var out = Point { y: 1.0 }
-    for (off, dx, dy, dz) in [(oy, 0, -1, 0), (1.0 - oy, 0, 1, 0), (ox, -1, 0, 0), (1.0 - ox, 1, 0, 0), (oz, 0, 0, -1), (1.0 - oz, 0, 0, 1)] {
-        for n in 0..2 {
-            // the next block, or the one behind that
-            if around.at(x + dx * (n + 1), y + dy * (n + 1), z + dz * (n + 1)) == 1 {
-                let all = (off + f64(n)).max(0.0)
-                if all < far {
-                    far = all
-                    out = Point { x: f64(-dx), y: f64(-dy), z: f64(-dz) }
-                }
-                break
-            }
-        }
-    }
-    // a foot on a lamp's frame or the skirting has it right there
-    let at = p - out * (if far < 0.04 { 0.0 } else { far }) + out * 0.004
-    let much = if far >= 1.5 { 0.0 } else { dark / (1.0 + 5.0 * far) }
-    return (Bone { model: "shade", start: at - out * 0.5, end: at + out * 0.5, width: wide + far * 0.7 }, i32.saturate(15.0 * much + 0.5))
-}
-
 /// Someone whose game shows it, and the mirror they're before.
 @nbt
 pub struct Watcher {
@@ -259,8 +233,6 @@ pub struct Stitcher {
     /// Whom it's after, and whether it has them.
     pub mark: Uuid = Uuid {}
     pub has: bool = false
-    /// How dark each of its shadows was last.
-    pub shades: List<i32> = []
     /// Where they were in the last step.
     pub was_x: f64 = 0.0
     pub was_z: f64 = 0.0
@@ -588,7 +560,7 @@ fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     }
     s.later = i32(part.later)
     s.body.midway = []
-    try draw(ctx, mut s, den, around, them, part)
+    try draw(ctx, mut s, den, them, part)
 
     let head = jaws(s) + corner
     if s.has and not had {
@@ -749,17 +721,9 @@ fn follow(ctx: RegionCtx, s: mut Stitcher) ! AbiError {
 }
 
 /// Sends everyone near it where everything of it is now.
-fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, around: Room, them: List<Someone>, part: Glide) ! AbiError {
+fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, them: List<Someone>, part: Glide) ! AbiError {
     let bones = part.bones.copy()
     let corner = den.corner()
-    var shades: List<(Bone, i32)> = []
-    for bone in if s.weight.on() { bones.copy() } else { s.body.bones() } {
-        if bone.model == "shin" {
-            shades.push(shade(around, bone.end, 0.42, 0.66))
-        } else if bone.model == "rib" {
-            shades.push(shade(around, (bone.start + bone.end) * 0.5, 0.75, 0.80))
-        }
-    }
     let lights = bones.map(|bone| den.lit((bone.start + bone.end) * 0.5))
     let doll = part.doll.copy()
     let first_of = usize.wrap(s.number)
@@ -771,10 +735,6 @@ fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, around: Room, them: List<Some
         let glass = try mirror_of(ctx, one.player, s.body.spot().at + corner)
         for (i, bone) in bones.enumerate() {
             try show(ctx, one.player, ANCHOR, corner, first_of + i, bone, some(lights[i]), first, glass, first or glass != old.glass, part.ticks)
-        }
-        for (i, (bone, dark)) in shades.enumerate() {
-            let tint = 43 << 16 | (dark * 17) << 8
-            try show(ctx, one.player, ANCHOR, corner, first_of + bones.len() + i, bone, some(8), first, tint, first or s.shades.len() <= i or s.shades[i] != dark, u8.wrap(EVERY))
         }
         if not doll.is_empty() {
             if let ok(v) = ctx.player_by_uuid(s.mark) {
@@ -819,10 +779,9 @@ fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, around: Room, them: List<Some
         }
     }
     s.watchers = watchers
-    s.shades = shades.map(|one| one.1)
 }
 
-/// Protocol 779, like cover.calx. The items are only sent again when their tint changes: the mirror, or how dark a shadow is.
+/// Protocol 779, like cover.calx. The items are only sent again when their tint changes: the mirror, or how dark it gets for someone.
 fn show(ctx: RegionCtx, p: Player, anchor: Point, corner: Point, index: usize, bone: Bone, light: usize?, first: bool, tint: i32, item: bool, soon: u8) ! AbiError {
     if first {
         let o = corner + anchor

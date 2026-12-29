@@ -25,7 +25,7 @@ ivec3 whole_texel(sampler2D atlas, ivec2 at) {
 }
 
 // What stands in a block of the sheet that is at `world` in the level: its first box, how many it has, and how high they go,
-// in steps of 0.6 blocks after the first.
+// in steps of 0.6 blocks after the first. That has 4 more if it draws its own shade, as furniture that can turn does. See casts.glsl.
 ivec3 thing_at(sampler2D atlas, ivec2 corner, ivec2 cell, int set, ivec2 world) {
     ivec2 c = (cell + SHEET * 4) % SHEET;
     ivec3 t = whole_texel(atlas, corner + things_at(set) + c);
@@ -34,12 +34,7 @@ ivec3 thing_at(sampler2D atlas, ivec2 corner, ivec2 cell, int set, ivec2 world) 
     if (when == 1 && !chair_at(world) || when == 2 && !hole_at(world)) {
         count = 0;
     }
-    return ivec3(t.r + t.g * 256, count, t.b >> 6);
-}
-
-// Whether wet floors show what stands in a block as it is, and not its boxes. See IN_FLOORS in tools/solids.calx.
-bool in_floors(sampler2D atlas, ivec2 corner, ivec2 cell, int set) {
-    return (whole_texel(atlas, corner + things_at(set) + (cell + SHEET * 4) % SHEET).b >> 4 & 3) == 3;
+    return ivec3(t.r + t.g * 256, count, t.b >> 6 | (when & 1) << 2);
 }
 
 // Where a number of the boxes is. There are 1024 in a row, and each box has three.
@@ -139,6 +134,16 @@ struct Beam {
     float under;
 };
 
+// How much is left of the light at a place, `lit`, with this much of each lamp and of all the rest still there.
+float light_left(vec4 gives, vec4 stays, float open, float lit) {
+    float sum = dot(gives, vec4(1.0));
+    // the light has been through a curve that makes more of its shade
+    float before = pow(max(lit, 0.001) * 0.807, 0.704);
+    float straight = min(sum, 0.80 * before);
+    float after = (sum > 0.0 ? straight * dot(gives, stays) / sum : 0.0) + (before - straight) * mix(1.0, open, 0.9);
+    return mix(0.08, 1.0, pow(clamp(after / before, 0.0, 1.0), 2.3));
+}
+
 // How much of its light a place keeps, with the furniture around it. `p` is from `base`, `n` is the way its surface faces, and
 // `lit` is how bright it is with nothing there. What it's part of itself doesn't count for furniture: that's what `own` is for.
 // The second number is for the light of `beam`.
@@ -184,10 +189,16 @@ vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cel
             } else {
                 thing = thing_at(atlas, corner, base + there + to_sheet(base + there), set_of(sets, base + there), base + there);
             }
-            if (n.y > 0.5 && p.y > 0.62 + 0.6 * float(thing.z) && thing.z < 3) {
+            if (n.y > 0.5 && p.y > 0.62 + 0.6 * float(thing.z & 3) && (thing.z & 3) < 3) {
                 thing.y = 0;
             }
         }
+#if !defined(ROOMS_ONLY) && !defined(THINGS)
+        // what's drawn without the blocks has nothing else for it
+        if (!own && thing.z > 3) {
+            thing.y = 0;
+        }
+#endif
         if (thing.y > 0) {
             vec3 low;
             vec3 high;
@@ -223,10 +234,5 @@ vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cel
             }
         }
     }
-    float sum = dot(gives, vec4(1.0));
-    // the light has been through a curve that makes more of its shade
-    float before = pow(max(lit, 0.001) * 0.807, 0.704);
-    float straight = min(sum, 0.80 * before);
-    float after = (sum > 0.0 ? straight * dot(gives, stays) / sum : 0.0) + (before - straight) * mix(1.0, open, 0.9);
-    return vec2(mix(0.08, 1.0, pow(clamp(after / before, 0.0, 1.0), 2.3)), past);
+    return vec2(light_left(gives, stays, open, lit), past);
 }

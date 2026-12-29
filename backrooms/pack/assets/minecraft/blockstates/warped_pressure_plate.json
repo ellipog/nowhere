@@ -1,6 +1,8 @@
 {"multipart": [
 {"when": {"powered": "false"}, "apply": {"model": "backrooms:block/ever_warped_pressure_plate"}},
 {"when": {"powered": "false"}, "apply": {"model": "backrooms:block/cursed_chair_legs_0"}},
+{"when": {"powered": "false"}, "apply": {"model": "backrooms:block/casts_cursed_chair_legs_0"}},
 {"when": {"powered": "true"}, "apply": {"model": "backrooms:block/ever_warped_pressure_plate"}},
-{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/cursed_shelf_split_1"}}
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/cursed_shelf_split_1"}},
+{"when": {"powered": "true"}, "apply": {"model": "backrooms:block/casts_cursed_shelf_split_1"}}
 ]}

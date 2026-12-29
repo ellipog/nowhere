@@ -114,10 +114,21 @@ fn mixes(of: List<str>) -> List<String> {
 
 const OIT: [str; 3] = ["OIT|OIT_NUMBER_OF_DEPTH_BINS=64|OIT_TRANSMITTANCE_TARGET_COUNT=4|OIT_ALPHA_ONLY|OIT_DEPTH_BOUNDS", "OIT|OIT_NUMBER_OF_DEPTH_BINS=64|OIT_TRANSMITTANCE_TARGET_COUNT=4|OIT_ALPHA_ONLY|OIT_TRANSMITTANCE", "OIT|OIT_NUMBER_OF_DEPTH_BINS=64|OIT_TRANSMITTANCE_TARGET_COUNT=4|OIT_ACCUMULATE"]
 
+/// The terrain is built for what's whole, for what has holes and for what's blended.
+fn terrains(of: List<str>) -> List<String> {
+    var out: List<String> = []
+    for f in mixes(of) {
+        for cut in ["", "ALPHA_CUTOUT=0.5", "ALPHA_CUTOUT=0.1"] {
+            out.push(if cut == "" { f.copy() } else if f.is_empty() { String(cut) } else { "{cut}|{f}" })
+        }
+    }
+    return out
+}
+
 /// The features a shader can be built with, by its name.
 fn features(name: String) -> List<String> {
     let base = match name {
-        "minecraft:core/terrain" => mixes(["ALPHA_CUTOUT=0.5", "MULTIDRAW_TERRAIN", "IMPROVED_FOG", "CLOUDS_IN_FOG", "CHECK_WATER_MASK"]),
+        "minecraft:core/terrain" => terrains(["MULTIDRAW_TERRAIN", "IMPROVED_FOG", "CLOUDS_IN_FOG", "CHECK_WATER_MASK"]),
         "minecraft:core/entity" => mixes(["ALPHA_CUTOUT=0.1", "PER_FACE_LIGHTING", "NO_CARDINAL_LIGHTING", "NO_OVERLAY", "EMISSIVE", "GLINT", "DISSOLVE", "APPLY_TEXTURE_MATRIX"]).filter(|f| not (f.contains("PER_FACE") and f.contains("NO_CARDINAL"))),
         "minecraft:core/item" => mixes(["GLINT", "GLINT_SPECIAL"]).map(|f| if f.is_empty() { String("ALPHA_CUTOUT=0.1") } else { "ALPHA_CUTOUT=0.1|{f}" }),
         _ => [String()],
