@@ -106,11 +106,16 @@ pub fn end(ctx: RegionCtx, p: Player, at: Sight) -> u64 ! AbiError {
     return camera.raw
 }
 
-pub fn home(ctx: RegionCtx, p: Player, camera: u64, to: Location) ! AbiError {
+/// Takes both cameras away.
+pub fn no_camera(ctx: RegionCtx, p: Player, camera: u64) ! AbiError {
     try ctx.virtual_destroy(VirtualObject { raw: camera })
     var out: List<u8> = [1]
     varint(mut out, NUMBER)
     try send(ctx, p, REMOVE, out)
+}
+
+pub fn home(ctx: RegionCtx, p: Player, camera: u64, to: Location) ! AbiError {
+    try no_camera(ctx, p, camera)
     // they may have moved their mouse meanwhile
     try ctx.player_teleport(p, to)
 }

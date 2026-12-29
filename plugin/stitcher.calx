@@ -17,7 +17,7 @@ import load.{room}
 import mirror.{put_text}
 import noises.{EYES, floor}
 import plan.{is_wall}
-import sight.{ADD, DATA, REMOVE, Sight, begin, end, go_to, home, send, varint}
+import sight.{ADD, DATA, REMOVE, Sight, begin, end, go_to, home, no_camera, send, varint}
 import shifts.{own_eyes}
 import sounds.{chance, play}
 import terminal.{Screen}
@@ -327,6 +327,19 @@ fn let_go(ctx: RegionCtx, v: Player) ! AbiError {
     try ctx.entity_remove_effect(try ctx.player_entity(v), try ctx.id_resolve(REGISTRY_MOB_EFFECT, "minecraft:invisibility"))
 }
 
+/// There's nothing left of them, so they die of it. They stay out of sight until they're elsewhere, as whoever watches would see them stand
+/// there whole again.
+fn finish(ctx: RegionCtx, v: Player, camera: u64) ! AbiError {
+    try Eaten.clear(ctx, v)
+    let body = try ctx.player_entity(v)
+    let unseen = try ctx.id_resolve(REGISTRY_MOB_EFFECT, "minecraft:invisibility")
+    try ctx.entity_remove_effect(body, unseen)
+    try ctx.entity_add_effect(body, unseen, 12, 0, 0)
+    try no_camera(ctx, v, camera)
+    try own_eyes(ctx, v)
+    try ctx.entity_damage(body, 100000.0f32, try ctx.id_resolve(REGISTRY_DAMAGE_TYPE, "minecraft:generic_kill"), none)
+}
+
 fn remove(ctx: RegionCtx, p: Player, s: Stitcher) ! AbiError {
     if s.task != 0 {
         match ctx.task_cancel(Task { raw: s.task }) {
@@ -618,9 +631,7 @@ fn hold(ctx: RegionCtx, s: mut Stitcher, corner: Point) ! AbiError {
             }
         }
         if e.camera != 0 {
-            try let_go(ctx, v)
-            let kind = try ctx.id_resolve(REGISTRY_DAMAGE_TYPE, "minecraft:generic_kill")
-            try ctx.entity_damage(try ctx.player_entity(v), 100000.0f32, kind, none)
+            try finish(ctx, v, e.camera)
         } else if e.y != 0.0 {
             if let (eyes, to) = s.body.view() {
                 // a bite is felt less than being thrown at a wall
