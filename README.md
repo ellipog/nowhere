@@ -188,6 +188,10 @@ The level is offices for the most part. Some way in there are places with dead l
 - **The furniture** turns while nobody looks: into walls, into the floor, or into something that shouldn't be there. If there are others near, the one who has been in there for longest decides how much of it has.
 - **The Stitcher** gets around on the floor, the walls and the ceiling. It stops while you look at it and comes nearer while you don't. If it gets hold of you it eats you, and everyone near sees that.
 
+[![The Stitcher hangs from the ceiling behind a player](https://raw.githubusercontent.com/ellipog/nowhere/media/stitcher/behind.jpg)](https://github.com/ellipog/nowhere/blob/media/stitcher/stitcher.mp4)
+
+[Video of the Stitcher, 34 seconds with sound](https://github.com/ellipog/nowhere/blob/media/stitcher/stitcher.mp4)
+
 ### Sodium
 
 The pack draws the level with its own terrain shaders. Mods that draw terrain themselves, such as Sodium, don't use those, and everything looks like plain yellow rooms. A player who has one runs `/sodium true` once. The rooms, the light, the water and the reflections are right then. They have the resource pack only while they're in the Backrooms, which takes a loading screen on the way in and out. Furniture is simpler: clocks have no hands, windows no view, and there are small nicks in door frames.
