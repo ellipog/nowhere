@@ -113,15 +113,92 @@ final class Human {
 
     /** Some way about like this one, but nobody looks at a wall right before them when there's a room to look at. */
     private static double worth(Minecraft mc, double yaw, double wide) {
-        double best = yaw, most = -1;
-        for (int i = 0; i < 7; i++) {
-            double way = yaw + RANDOM.nextGaussian() * wide * (1 + 0.35 * i), much = Math.min(open(mc, way), 9) + some(0, 3) - 0.6 * i;
+        double best = yaw, most = -1e9;
+        for (int i = 0; i < 16; i++) {
+            // all around if need be, but rather not
+            double off = i < 8 ? RANDOM.nextGaussian() * wide : some(-180, 180), way = yaw + off;
+            double much = 1.6 * Math.min(open(mc, way), 7) + some(0, 3) - Math.abs(off) * 0.022;
             if (much > most) {
                 most = much;
                 best = way;
             }
         }
         return best;
+    }
+
+    private static final int REACH = 26;
+
+    /** Whether somebody fits in a block of the floor. */
+    private static boolean free(Minecraft mc, int x, int y, int z) {
+        for (int up = 0; up < 2; up++) {
+            var at = new net.minecraft.core.BlockPos(x, y + up, z);
+            if (!mc.level.getBlockState(at).getCollisionShape(mc.level, at).isEmpty()) return false;
+        }
+        return true;
+    }
+
+    /**
+     * A way over the floor that one can walk: to a place, or with none to wherever is best to be from `from`. It only turns where it has to, and
+     * a little off the middle, as nobody walks from block to block.
+     */
+    private static List<double[]> route(Minecraft mc, Vec3 me, double[] to, Vec3 from) {
+        int wide = 2 * REACH + 1, x0 = (int) Math.floor(me.x) - REACH, z0 = (int) Math.floor(me.z) - REACH, y = (int) Math.floor(me.y + 0.01);
+        int[] back = new int[wide * wide], far = new int[wide * wide];
+        java.util.Arrays.fill(far, -1);
+        ArrayDeque<Integer> next = new ArrayDeque<>();
+        int start = REACH * wide + REACH, goal = start;
+        far[start] = 0;
+        next.add(start);
+        double best = -1e9;
+        while (!next.isEmpty()) {
+            int c = next.poll(), cx = c % wide, cz = c / wide;
+            double wx = x0 + cx + 0.5, wz = z0 + cz + 0.5, much;
+            if (to != null) {
+                much = -Math.hypot(wx - to[0], wz - to[1]);
+            } else {
+                Vec3 at = new Vec3(wx, me.y + 1.6, wz);
+                double off = Math.hypot(wx - from.x, wz - from.z);
+                much = far[c] < 7 || far[c] > 22 ? -1e6 : off * 0.6 - far[c] * 0.25 + some(0, 2)
+                    + (off > 6 && mc.level.clip(new ClipContext(at, from, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player)).getType() != HitResult.Type.MISS ? 6 : 0);
+            }
+            if (much > best) {
+                best = much;
+                goal = c;
+            }
+            for (int[] by : new int[][] { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) {
+                int nx = cx + by[0], nz = cz + by[1], n = nz * wide + nx;
+                if (nx < 0 || nz < 0 || nx >= wide || nz >= wide || far[n] >= 0 || !free(mc, x0 + nx, y, z0 + nz)) continue;
+                // not right past it
+                if (from != null && Math.hypot(x0 + nx + 0.5 - from.x, z0 + nz + 0.5 - from.z) < 2.6) continue;
+                far[n] = far[c] + 1;
+                back[n] = c;
+                next.add(n);
+            }
+        }
+        ArrayDeque<double[]> all = new ArrayDeque<>();
+        for (int c = goal; c != start; c = back[c]) all.addFirst(new double[] { x0 + c % wide + 0.5, z0 + c / wide + 0.5 });
+        List<double[]> out = new ArrayList<>();
+        double[] last = { me.x, me.z }, before = null;
+        for (double[] p : all) {
+            if (before != null && !straight(mc, y, last, p)) {
+                out.add(before);
+                last = before;
+            }
+            before = p;
+        }
+        if (before != null) out.add(before);
+        for (int i = 0; i < out.size(); i++) out.set(i, new double[] { out.get(i)[0] + some(-0.16, 0.16), out.get(i)[1] + some(-0.16, 0.16) });
+        return out;
+    }
+
+    /** Whether one can walk straight from a place to another, as wide as people are. */
+    private static boolean straight(Minecraft mc, int y, double[] a, double[] b) {
+        double long_ = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        for (double d = 0; d <= long_; d += 0.25) {
+            double x = a[0] + (b[0] - a[0]) * d / long_, z = a[1] + (b[1] - a[1]) * d / long_;
+            for (int i = -1; i <= 1; i += 2) for (int k = -1; k <= 1; k += 2) if (!free(mc, (int) Math.floor(x + 0.42 * i), y, (int) Math.floor(z + 0.42 * k))) return false;
+        }
+        return true;
     }
 
     /** What they do in this moment. */
@@ -233,11 +310,11 @@ final class Human {
             boolean leads = with == null || !ABOUT.isEmpty();
             if (leads && !ABOUT.isEmpty()) {
                 double[] to = ABOUT.poll();
-                Act.go(false, List.of(new double[] { to[0] + some(-0.5, 0.5), to[1] + some(-0.5, 0.5) }));
+                Act.go(false, route(mc, me, new double[] { to[0] + some(-0.5, 0.5), to[1] + some(-0.5, 0.5) }, null));
             } else if (with != null && with.distanceTo(mc.player) > some(2.4, 4.0)) {
                 double a = Math.toRadians(with.getYRot());
                 double x = with.getX() + Math.sin(a) * behind - Math.cos(a) * beside, z = with.getZ() - Math.cos(a) * behind - Math.sin(a) * beside;
-                Act.go(with.distanceTo(mc.player) > 8, List.of(new double[] { x, z }));
+                Act.go(with.distanceTo(mc.player) > 8, route(mc, me, new double[] { x, z }, null));
             }
         }
         if (t < looksUntil) {
@@ -248,7 +325,7 @@ final class Human {
         atFriend = with != null && what < 0.24 && with.distanceTo(mc.player) < 12;
         if (atFriend) {
             looksUntil = t + some(0.5, 1.7);
-        } else if (what < 0.62) {
+        } else if (what < 0.62 && Act.going()) {
             // where they're going
             Act.look(null, 0.8);
             looksUntil = t + some(0.8, 2.8);
@@ -261,13 +338,11 @@ final class Human {
     /** Off, along the places to run to that don't lead past it, or just away from it. */
     private static void begin(Minecraft mc, double t, Vec3 me) {
         backNext = t + some(0.7, 1.6);
-        List<double[]> way = new ArrayList<>();
-        if (mood == Mood.BACKS || AWAY.isEmpty()) {
-            Vec3 off = me.subtract(threat).multiply(1, 0, 1).normalize().scale(mood == Mood.BACKS ? 2.5 : 7);
-            way.add(new double[] { me.x + off.x + some(-0.6, 0.6), me.z + off.z + some(-0.6, 0.6) });
+        if (mood == Mood.BACKS) {
+            Vec3 off = me.subtract(threat).multiply(1, 0, 1).normalize().scale(2.5);
+            Act.go(false, route(mc, me, new double[] { me.x + off.x + some(-0.6, 0.6), me.z + off.z + some(-0.6, 0.6) }, null));
         } else {
-            for (double[] p : AWAY) way.add(new double[] { p[0] + some(-0.35, 0.35), p[1] + some(-0.35, 0.35) });
+            Act.go(true, AWAY.isEmpty() ? route(mc, me, null, threat) : route(mc, me, AWAY.remove(0), threat));
         }
-        Act.go(mood == Mood.RUNS, way);
     }
 }
