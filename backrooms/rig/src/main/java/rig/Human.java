@@ -35,6 +35,9 @@ final class Human {
     /** Where it last knew it to be. */
     private static Vec3 threat;
     private static boolean atFriend;
+    private static boolean watches, blind;
+    private static Vec3 gaze, down;
+    private static double gone, flinch, wall;
     /** How far to which side of the friend they like to walk. */
     private static double beside, behind;
 
@@ -52,7 +55,9 @@ final class Human {
                 friend = to.length > 1 ? to[1] : "";
                 mood = Mood.STROLLS;
                 threat = null;
-                seen = lost = until = looksUntil = pauseUntil = backNext = backUntil = 0;
+                seen = lost = until = looksUntil = pauseUntil = backNext = backUntil = gone = flinch = 0;
+                ABOUT.clear();
+                AWAY.clear();
                 pauseNext = now() + some(2, 6);
                 beside = (RANDOM.nextBoolean() ? 1 : -1) * some(0.8, 1.7);
                 behind = some(-0.4, 1.8);
@@ -63,6 +68,15 @@ final class Human {
                 fill(AWAY, rest);
             }
             case "nerve" -> nerve = Double.parseDouble(rest);
+            // stays and looks for as long as it has their friend
+            case "watches" -> watches = rest.equals("on");
+            // doesn't notice a thing
+            case "blind" -> blind = rest.equals("on");
+            // what they look at once they've been everywhere
+            case "gaze" -> {
+                String[] n = rest.split(" ");
+                gaze = n.length < 3 ? null : new Vec3(Double.parseDouble(n[0]), Double.parseDouble(n[1]), Double.parseDouble(n[2]));
+            }
             default -> {
                 return false;
             }
@@ -215,7 +229,7 @@ final class Human {
         } else if (t - lost > 0.4) {
             seen = 0;
         }
-        boolean knows = visible && seen > 0 && t > seen;
+        boolean knows = visible && seen > 0 && t > seen && !blind;
         if (knows) threat = face;
         double near = threat == null ? 99 : threat.distanceTo(me);
         if (keyUntil > 0 && t > keyUntil) {
@@ -245,6 +259,10 @@ final class Human {
                 }
             }
             case STARES -> {
+                if (watches) {
+                    watch(mc, t, me, with);
+                    return;
+                }
                 Act.fear(0.75);
                 if (with != null && near > 4 && RANDOM.nextDouble() < 0.004) looksUntil = t + some(0.3, 0.6);
                 // did you see that too
@@ -291,6 +309,30 @@ final class Human {
         }
     }
 
+    /** Too scared to do anything while it has their friend. They only run once that's over and it has looked at them for a moment. */
+    private static void watch(Minecraft mc, double t, Vec3 me, Player with) {
+        Act.fear(gone == 0 ? 0.8 : 1);
+        boolean away = with == null || with.distanceTo(mc.player) > 30;
+        if (gone == 0 && away) gone = t + some(1.0, 1.5);
+        if (t > flinch) {
+            // half a step back, without looking where
+            flinch = t + some(1.3, 2.8);
+            Vec3 to = AWAY.isEmpty() ? me.add(me.subtract(threat)) : new Vec3(AWAY.get(0)[0], me.y, AWAY.get(0)[1]);
+            Vec3 off = to.subtract(me).multiply(1, 0, 1).normalize().scale(some(0.4, 0.8));
+            Act.go(false, List.of(new double[] { me.x + off.x, me.z + off.z }));
+        }
+        // eyes that can't stay on it all the time
+        if (t > looksUntil + 1.4 && RANDOM.nextDouble() < 0.012) {
+            looksUntil = t + some(0.18, 0.4);
+            down = new Vec3(some(-1.6, 1.6), some(-1.8, -0.6), some(-1.6, 1.6));
+        }
+        Act.look(t < looksUntil && down != null ? threat.add(down) : threat, 1.6);
+        if (gone != 0 && t > gone) {
+            mood = Mood.RUNS;
+            begin(mc, t, me);
+        }
+    }
+
     private static void stroll(Minecraft mc, double t, Vec3 me, Player with) {
         if (t > pauseNext) {
             pauseUntil = t + some(0.5, 2.4);
@@ -317,11 +359,28 @@ final class Human {
                 Act.go(with.distanceTo(mc.player) > 8, route(mc, me, new double[] { x, z }, null));
             }
         }
+        if (open(mc, mc.player.getYRot()) > 1.8) {
+            wall = t;
+        } else if (t > wall + 0.6) {
+            // nothing to see there
+            wall = t + 0.8;
+            atFriend = false;
+            Act.turn(worth(mc, mc.player.getYRot(), 60), some(-10, 8), 1.0);
+            looksUntil = t + some(0.9, 1.8);
+            return;
+        }
         if (t < looksUntil) {
             if (atFriend && with != null) Act.look(with.getEyePosition().subtract(0, 0.15, 0), 0.9);
             return;
         }
         double what = RANDOM.nextDouble();
+        if (gaze != null && ABOUT.isEmpty() && !Act.going() && what < 0.8) {
+            // something about that is odd
+            atFriend = false;
+            Act.look(gaze.add(some(-0.5, 0.5), some(-0.35, 0.35), some(-0.5, 0.5)), 0.8);
+            looksUntil = t + some(0.7, 1.9);
+            return;
+        }
         atFriend = with != null && what < 0.24 && with.distanceTo(mc.player) < 12;
         if (atFriend) {
             looksUntil = t + some(0.5, 1.7);
@@ -341,6 +400,12 @@ final class Human {
         if (mood == Mood.BACKS) {
             Vec3 off = me.subtract(threat).multiply(1, 0, 1).normalize().scale(2.5);
             Act.go(false, route(mc, me, new double[] { me.x + off.x + some(-0.6, 0.6), me.z + off.z + some(-0.6, 0.6) }, null));
+        } else if (watches && AWAY.size() > 1) {
+            // they came this way, so they know it
+            List<double[]> way = new ArrayList<>(route(mc, me, AWAY.remove(0), null));
+            way.addAll(AWAY);
+            AWAY.clear();
+            Act.go(true, way);
         } else {
             Act.go(true, AWAY.isEmpty() ? route(mc, me, null, threat) : route(mc, me, AWAY.remove(0), threat));
         }

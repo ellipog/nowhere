@@ -107,7 +107,8 @@ public final class Film {
     }
 
     public static void frame(Minecraft mc) {
-        if (!on || mc.player == null) {
+        // whoever acts also does so while only somebody else films
+        if (mc.player == null || !on && !(Act.on() && Human.on)) {
             return;
         }
         long now = System.nanoTime();
@@ -118,7 +119,7 @@ public final class Film {
         } else {
             look(mc, now, dt);
         }
-        if (now < next) return;
+        if (!on || now < next) return;
         long each = 1_000_000_000L / rate;
         int times = 1 + (int) ((now - next) / each);
         next += each * times;
