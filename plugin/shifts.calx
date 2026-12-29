@@ -4,7 +4,7 @@
 /// their eyes and so on. It has the same times. They go from one place to the other while there's nothing to be seen.
 module shifts
 
-import calcite.{AbiError, BlockPos, CALL_KIND_PACKET, Connection, DIRECTION_CLIENTBOUND, GlobalCtx, Location, NetCtx, PRIORITY_OBSERVE, PROTOCOL_STATE_PLAY, Player, RegionCtx, SOUND_CATEGORY_AMBIENT, Task, Uuid, Vec3, World}
+import calcite.{AbiError, BlockPos, CALL_KIND_PACKET, Connection, DIRECTION_CLIENTBOUND, GlobalCtx, Location, NetCtx, PRIORITY_OBSERVE, PROTOCOL_STATE_PLAY, Player, RegionCtx, STATUS_STALE_HANDLE, SOUND_CATEGORY_AMBIENT, Task, Uuid, Vec3, World}
 import calcite.attrs.{Owner, session, task}
 import calcite.kit.{Part, TaskOn, from_bytes, to_bytes}
 import around.{missed}
@@ -294,6 +294,16 @@ fn go_to(ctx: RegionCtx, p: Player, to: Sight) ! AbiError {
 @task
 pub fn shift_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     if let err(why) = shift_on_now(ctx, captures) {
+        if why.code == STATUS_STALE_HANDLE {
+            // The server stopped while they were on their way, and where to is another world to it now. It would fail with every tick, and the
+            // server turns the plugin off for that. The next beat takes them in anew
+            let ok(who) = Uuid.from_nbt(try from_bytes(captures)) else return
+            let ok(p) = ctx.player_by_uuid(who) else return
+            if let err(_) = ends(ctx, p, try Shift.of(ctx, p)) {
+                try Shift.clear(ctx, p)
+            }
+            return
+        }
         try missed(why)
     }
 }

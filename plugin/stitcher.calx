@@ -4,7 +4,7 @@ module stitcher
 
 import around.{missed, those_in}
 import config.{Config}
-import calcite.{AbiError, BlockBox, Location, Player, REGISTRY_DAMAGE_TYPE, REGISTRY_MOB_EFFECT, RegionCtx, Task, Uuid, World}
+import calcite.{AbiError, BlockBox, Location, Player, REGISTRY_DAMAGE_TYPE, REGISTRY_MOB_EFFECT, RegionCtx, STATUS_STALE_HANDLE, Task, Uuid, World}
 import calcite.attrs.{Owner, nbt, on, session, task}
 import calcite.kit.{Event, TaskOn, from_bytes, to_bytes}
 import crawl.{Crawler, Room, Stance, Want}
@@ -34,6 +34,8 @@ const EACH: usize = 100
 const DOLL: usize = 90
 /// And what gets dark before the eyes of whoever that is.
 const LID: usize = 89
+/// From here on it counts the steps that stays after there's nobody left to see it.
+const STAYS: i32 = 100
 /// How far off others see it, and how near its face has to be to somebody's to have them.
 const SEEN_FROM: i32 = 40
 const BITES: f64 = 1.5
@@ -315,7 +317,10 @@ fn let_go(ctx: RegionCtx, v: Player) ! AbiError {
     let to = Location { world: (try ctx.player_location(v)).world, x: e.x, y: e.y, z: e.z, yaw: f32.nearest(e.yaw), pitch: 0.0f32 }
     try Eaten.clear(ctx, v)
     let camera = if e.camera != 0 { e.camera } else { try end(ctx, v, Sight { x: e.x, y: e.y + EYES, z: e.z, yaw: e.yaw, pitch: 0.0 }) }
-    try home(ctx, v, camera, to)
+    if let err(_) = home(ctx, v, camera, to) {
+        // there's no such camera since the server started again
+        try ctx.player_teleport(v, to)
+    }
     try ctx.entity_remove_effect(try ctx.player_entity(v), try ctx.id_resolve(REGISTRY_MOB_EFFECT, "minecraft:invisibility"))
 }
 
@@ -362,7 +367,34 @@ pub fn stop_climb(ctx: RegionCtx, e: Event) ! AbiError {
 @task
 pub fn climb(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     if let err(why) = climb_on(ctx, captures) {
+        if why.code == STATUS_STALE_HANDLE {
+            // Something it had isn't there any more, as when the server stopped while it was about. It would be the same every time
+            if let err(again) = forget(ctx, captures) {
+                try missed(again)
+            }
+            return
+        }
         try missed(why)
+    }
+}
+
+/// Lets go of all it has, whatever of that there still is.
+fn forget(ctx: RegionCtx, captures: List<u8>) ! AbiError {
+    let ok(uuid) = Uuid.from_nbt(try from_bytes(captures)) else return
+    let ok(p) = ctx.player_by_uuid(uuid) else return
+    let s = try Stitcher.of(ctx, p)
+    try Den.clear(ctx, p)
+    try Stitcher.clear(ctx, p)
+    if s.has {
+        if let ok(v) = ctx.player_by_uuid(s.mark) {
+            try let_go(ctx, v)
+        }
+    }
+    if s.task != 0 {
+        if let err(_) = ctx.task_cancel(Task { raw: s.task }) {
+            // it's one from before, and ends by itself
+            return
+        }
     }
 }
 
@@ -424,6 +456,11 @@ fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     }
     let world = World { raw: at.world }
     var den = try Den.of(ctx, p)
+    if den.light.len() != usize.wrap(WIDE * WIDE) or den.cells.len() != usize.wrap(WIDE * WIDE * 3) {
+        // from another version of this, before the server started again
+        try remove(ctx, p, s)
+        return
+    }
     if den.got < CHUNKS * CHUNKS or now % 10 < i64(EVERY) {
         try den.look(ctx, world)
         try den.put(ctx, p)
@@ -682,6 +719,9 @@ fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, around: Room, them: List<Some
                 let lid = Bone { model: "shade", start: s.body.spot().at, end: s.body.spot().at + Point { y: 1.0 }, width: 0.1 }
                 try show(ctx, one.player, anchor, corner, first_of + LID, lid, 8, old.dark < 0, 44 << 16 | (dark * 17) << 8, true, 1)
             }
+        } else if old.dark >= 0 and old.dark < STAYS + 4 {
+            // until they're where they wake up, or they'd see it all once more for a moment
+            dark = old.dark.max(STAYS) + 1
         } else if old.dark >= 0 {
             var out: List<u8> = [1]
             varint(mut out, FIRST + first_of + LID)
