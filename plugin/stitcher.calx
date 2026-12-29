@@ -17,8 +17,8 @@ import load.{room}
 import mirror.{put_text}
 import noises.{EYES, floor}
 import plan.{is_wall}
-import sight.{ADD, DATA, REMOVE, Sight, begin, end, go_to, home, no_camera, send, varint}
-import shifts.{own_eyes}
+import sight.{ADD, DATA, REMOVE, Sight, begin, go_to, home, no_camera, send, varint}
+import shifts.{last_sight, own_eyes}
 import sounds.{chance, play}
 import terminal.{Screen}
 import std.bytes.{put_f32_be, put_f64_be, put_i32_be}
@@ -317,7 +317,7 @@ fn let_go(ctx: RegionCtx, v: Player) ! AbiError {
     }
     let to = Location { world: (try ctx.player_location(v)).world, x: e.x, y: e.y, z: e.z, yaw: f32.nearest(e.yaw), pitch: 0.0f32 }
     try Eaten.clear(ctx, v)
-    let camera = if e.camera != 0 { e.camera } else { try end(ctx, v, Sight { x: e.x, y: e.y + EYES, z: e.z, yaw: e.yaw, pitch: 0.0 }) }
+    let camera = if e.camera != 0 { e.camera } else { try last_sight(ctx, v, Sight { x: e.x, y: e.y + EYES, z: e.z, yaw: e.yaw, pitch: 0.0 }) }
     if let err(_) = home(ctx, v, camera, to) {
         // there's no such camera since the server started again
         try ctx.player_teleport(v, to)
@@ -335,8 +335,8 @@ fn finish(ctx: RegionCtx, v: Player, camera: u64) ! AbiError {
     let unseen = try ctx.id_resolve(REGISTRY_MOB_EFFECT, "minecraft:invisibility")
     try ctx.entity_remove_effect(body, unseen)
     try ctx.entity_add_effect(body, unseen, 12, 0, 0)
-    try no_camera(ctx, v, camera)
     try own_eyes(ctx, v)
+    try no_camera(ctx, v, camera)
     try ctx.entity_damage(body, 100000.0f32, try ctx.id_resolve(REGISTRY_DAMAGE_TYPE, "minecraft:generic_kill"), none)
 }
 
@@ -477,7 +477,8 @@ fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try remove(ctx, p, s)
         return
     }
-    if den.got < CHUNKS * CHUNKS or now % 10 < i64(EVERY) {
+    // it doesn't go far while it eats
+    if den.got < CHUNKS * CHUNKS or (now % 10 < i64(EVERY) and not s.has) {
         try den.look(ctx, world)
         try den.put(ctx, p)
         if den.got < CHUNKS * CHUNKS {
@@ -642,13 +643,13 @@ fn hold(ctx: RegionCtx, s: mut Stitcher, corner: Point) ! AbiError {
                 var sight = Sight { x: a.x, y: a.y, z: a.z, yaw: looks, pitch: tilts }
                 sight.y -= [0.0, 0.10, 0.03, 0.0][usize.wrap(e.steps)]
                 if s.body.swallowed() {
-                    e.camera = try end(ctx, v, sight)
+                    e.camera = try last_sight(ctx, v, sight)
                     try e.put(ctx, v)
                 } else {
                     try go_to(ctx, v, sight)
                 }
             } else if s.body.swallowed() {
-                e.camera = try end(ctx, v, Sight { x: e.x, y: e.y + EYES, z: e.z, yaw: e.yaw, pitch: 0.0 })
+                e.camera = try last_sight(ctx, v, Sight { x: e.x, y: e.y + EYES, z: e.z, yaw: e.yaw, pitch: 0.0 })
                 try e.put(ctx, v)
             }
         }

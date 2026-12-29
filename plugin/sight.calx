@@ -106,9 +106,14 @@ pub fn end(ctx: RegionCtx, p: Player, at: Sight) -> u64 ! AbiError {
     return camera.raw
 }
 
+/// Instead of a camera of Calcite's, for whoever can be given their own eyes back without one.
+pub const NO_NEED: u64 = 1
+
 /// Takes both cameras away.
 pub fn no_camera(ctx: RegionCtx, p: Player, camera: u64) ! AbiError {
-    try ctx.virtual_destroy(VirtualObject { raw: camera })
+    if camera != NO_NEED {
+        try ctx.virtual_destroy(VirtualObject { raw: camera })
+    }
     var out: List<u8> = [1]
     varint(mut out, NUMBER)
     try send(ctx, p, REMOVE, out)

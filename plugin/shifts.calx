@@ -15,7 +15,7 @@ import load.{room_first, spend}
 import noises.{EYES, floor}
 import pack.{show_mode}
 import place.{is_level}
-import sight.{ADD, DATA, REMOVE, Sight, TELEPORT, send, turned, varint}
+import sight.{ADD, DATA, NO_NEED, REMOVE, Sight, TELEPORT, end, send, turned, varint}
 import std.bytes.{put_f32_be, put_f64_be, put_i32_be}
 import std.math.{PI, cos, sin}
 
@@ -266,6 +266,12 @@ impl Part for Numbers {
         }
         return some(0)
     }
+}
+
+/// As `end`, but only with a camera of Calcite's if there's no other way. One of those can come up after it was taken away again, and then
+/// they're stuck with it.
+pub fn last_sight(ctx: RegionCtx, p: Player, at: Sight) -> u64 ! AbiError {
+    return if (try known(ctx, p)) == none { try end(ctx, p, at) } else { NO_NEED }
 }
 
 /// Has their game see with their own eyes. With a camera that isn't there any more it would neither move nor turn.

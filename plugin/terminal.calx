@@ -17,8 +17,8 @@ import pieces.{SIDE, pick as by_place}
 import place.{along_with}
 import plan.{is_wall}
 import screens.{SCREENS}
-import shifts.{own_eyes}
-import sight.{Sight, begin, end, go_to, home}
+import shifts.{last_sight, own_eyes}
+import sight.{Sight, begin, go_to, home}
 import slips.{way_out}
 import sounds.{play}
 import std.math.{PI, asin, atan2}
@@ -229,7 +229,7 @@ fn sits_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     }
     if s.leaves != 0 {
         if now >= s.leaves + FLIGHT {
-            s.camera = try end(ctx, p, eyes(s))
+            s.camera = try last_sight(ctx, p, eyes(s))
             try s.put(ctx, p)
         }
     } else {
