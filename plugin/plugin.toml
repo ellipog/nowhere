@@ -1,6 +1,6 @@
 id = "nowhere"
 name = "Nowhere"
-version = "1.2.0"
+version = "1.2.1"
 api_version = "1.35"
 capabilities = ["commands", "dynamic_worlds", "events", "messaging", "persistence", "providers", "raw_packets", "registries", "virtual", "world_write"]
 protocol = [779]
@@ -14,7 +14,7 @@ homepage = "https://github.com/ellipog/nowhere"
 source = "https://github.com/ellipog/nowhere"
 issues = "https://github.com/ellipog/nowhere/issues"
 license = "MIT"
-notes = "The Stitcher climbs the floors, walls and ceilings and eats whoever it catches. Set stitcher_eats = false to have it only frighten people, or stitcher_minutes = 0 to leave it out. The furniture turns wrong the longer someone stays, which cursed = \"never\" turns off."
+notes = "Fixes: the Stitcher and furniture that has turned wrong throw the right shade, wet floors mirror furniture as it is and not see-through, and carpet stains no longer end in a straight line."
 description_file = "assets/description.md"
 commands = ["/nowhere in [player] [spot]", "/nowhere out [player]", "/nowhere who", "/nowhere mark [spot] [x y z]", "/nowhere set <setting> <value> [x y z]", "/nowhere private <group> [player] [spot]", "/nowhere close <group>", "/nowhere spot <name>", "/nowhere dark [seconds]", "/nowhere figure [player]", "/nowhere stitcher [player]", "/nowhere try <transition> [player]", "/mywalls <true|false>", "/sodium <true|false>"]
 

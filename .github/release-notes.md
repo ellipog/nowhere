@@ -1,12 +1,12 @@
-[![The Stitcher hangs from the ceiling behind a player](https://raw.githubusercontent.com/ellipog/nowhere/media/stitcher/behind.jpg)](https://github.com/ellipog/nowhere/blob/media/stitcher/stitcher.mp4)
+Fixes to how the Stitcher and the furniture that turns wrong look:
 
-[Video of the Stitcher, 34 seconds with sound](https://github.com/ellipog/nowhere/blob/media/stitcher/stitcher.mp4)
+- The Stitcher throws real shade on the floor and the walls, in the shape of its body and legs. It had round blobs under it, on the ceiling too.
+- Furniture that has turned wrong throws the shade of what it is now. It had that of the furniture it was before, or none.
+- Furniture is lit by what stands around it, also once some of that has turned.
+- Wet floors mirror furniture as it is. It was see-through in there, and showed what it was before it turned.
+- Stains on the carpet no longer end in a straight line where a flooded area begins.
 
-- **The Stitcher** has many legs and gets around on the floor, the walls and the ceiling. It stops while you look at it and comes nearer while you don't. If it gets hold of you it eats you, and everyone near sees that. It turns up about once in 24 minutes. `/nowhere stitcher [player]` sends it.
-- **The furniture** turns wrong the longer someone stays and the further they go, where nobody sees it: into walls, into the floor, or into something that shouldn't be there.
-- The plugin is no longer switched off after a restart when the server stopped while someone was on their way in.
-
-Both are on after the update. In `plugins/nowhere/config.toml`, `stitcher_eats = false` has the Stitcher only frighten people, `stitcher_minutes = 0` leaves it out, and `cursed = "never"` keeps the furniture as it was. Marked blocks can have their own `cursed` and `cursed_minutes`.
+Rooms full of furniture in flooded areas take the graphics card a little longer, about 1 ms a frame.
 
 `nowhere.calcite` is the one to use. It needs Calcite 1.2, or a nightly from 27 December 2026 or later. On Calcite 1.0 and 1.1, stay on [1.0.0](https://github.com/ellipog/nowhere/releases/tag/v1.0.0).
 
