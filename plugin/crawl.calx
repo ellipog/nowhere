@@ -65,7 +65,7 @@ impl Room {
         return self.cells[usize.wrap((y * self.d + z) * self.w + x)]
     }
 
-    fn cell(self, p: Point) -> u8 {
+    pub fn cell(self, p: Point) -> u8 {
         return self.at(block(p.x), block(p.y), block(p.z))
     }
 
@@ -780,6 +780,12 @@ impl Meal {
     }
 }
 
+/// Into how many parts a step is split while it runs.
+const SOLVES: i32 = 5
+
+/// How many of them it would take to turn as far as in a slow step.
+const TURNS: f64 = 2.8
+
 @nbt
 pub struct Crawler {
     pub snap: bool = false
@@ -943,11 +949,13 @@ impl Crawler {
         for _ in 0..2 {
             centre = room.fit(centre, centre + delta * 0.5, 0.35)
         }
-        let n = if not moving { self.normal } else { direction(self.normal + limited(guide - self.normal, 0.23 + self.velocity.length() * 0.38) * fraction, guide) }
+        // Several solves in one step must not turn it several times as far.
+        let share = if rushing { TURNS / f64(SOLVES) } else { 1.0 }
+        let n = if not moving { self.normal } else { direction(self.normal + limited(guide - self.normal, (0.23 + self.velocity.length() * 0.38) * share) * fraction, guide) }
         let f = direction(tangent(self.forward, n), perpendicular(n))
         let right = n.cross(f)
         let goal = tangent(to, n)
-        let turn = if retreat { random(mut self.seed) - 0.5 } else if moving and goal.length() > 0.08 { clamp(atan2(goal.dot(right), goal.dot(f)), -0.33, 0.33) } else { 0.0 }
+        let turn = if retreat { random(mut self.seed) - 0.5 } else if moving and goal.length() > 0.08 { clamp(atan2(goal.dot(right), goal.dot(f)), -0.33 * share, 0.33 * share) } else { 0.0 }
         self.normal = n
         self.forward = f * cos(turn * fraction) + right * sin(turn * fraction)
         self.centre = centre
@@ -1628,15 +1636,19 @@ impl Crawler {
                 self.burst -= 1
                 if self.burst == 0 { self.burst = -1 }
                 self.snap = true
-                // Two contact solves in a single display step. At eight
+                // Several contact solves in a single display step. At eight
                 // blocks/s a planted foot can unload and land between packets.
+                // With fewer, the body gets out of a foot's reach before the
+                // one beside it is down, and it stumbles instead of running.
                 var stride = want.copy()
-                stride.pace = want.pace.min(8.0) * 0.5
+                stride.pace = want.pace.min(8.0) / f64(SOLVES)
                 let start = self.centre
-                if not self.advance(room, stride) { return }
-                let first = self.landed.copy()
-                _ = self.advance(room, stride)
-                self.landed.extend(first)
+                var all: List<Point> = []
+                for n in 0..SOLVES {
+                    if not self.advance(room, stride) and n == 0 { return }
+                    all.extend(self.landed)
+                }
+                self.landed = all
                 for i in 0usize..10usize {
                     if self.landed.contains(self.feet[i].toe.at) { self.feet[i].rest = 0.0 }
                 }

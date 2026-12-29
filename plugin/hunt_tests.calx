@@ -69,7 +69,8 @@ fn visit(seed: u32, staring: bool) -> (i32, List<i32>, List<i32>) {
         if want.stance == Stance.Walk {
             let to = want.way[0].at - at.at
             let far = to.length()
-            assert(far < 2.3, "its way begins {far} off")
+            // in a hurry it goes straight across to a place on the same side
+            assert(far < 2.3 or (want.way[0].out - at.out).length() == 0.0, "its way begins {far} off")
             at = Spot { at: at.at + to * (want.pace * 0.1 / far.max(0.001)).min(1.0), out: want.way[0].out }
         } else {
             assert(want.way.is_empty() or want.stance != Stance.Still)
@@ -148,7 +149,8 @@ fn check_crawl(room: Room, c: Crawler, rest: List<Bone>, old: List<Bone>, step: 
         let axis = b.end - b.start
         assert((axis.length() - (rest[i].end - rest[i].start).length()).abs() < 0.000001, "stretch at step {step}: {b}")
         if step > 0 {
-            let limit = if c.coil > 0 and i >= 37 { 1.65 } else if not c.sharp() { 1.0 } else if c.airborne or c.stepped().len() > 5 { 5.2 } else { 1.6 }
+            // a foot in the air goes from as far back to as far ahead as it can reach, while the body goes 0.8 when it runs
+            let limit = if c.coil > 0 and i >= 37 { 1.65 } else if not c.sharp() { 1.0 } else if c.airborne or c.stepped().len() > 5 { 5.2 } else { 3.0 }
             assert((b.end - old[i].end).length() < limit, "jump at step {step}: {i} {old[i].end} to {b.end} sharp {c.sharp()}")
         }
         // Don't classify the actual contact point as inside the adjacent solid block.
@@ -583,6 +585,41 @@ fn the_stitcher_bursts_then_stops_dead() {
         if not c.stepped().is_empty() { steps += 1 }
     }
     assert(peak >= 0.799 and peak <= 0.801 and stops >= 2 and steps >= 8)
+}
+
+/// Someone who runs has to be caught up with, wherever it is.
+@test
+fn the_stitcher_outruns_a_sprint() {
+    var room = Room { w: 48, d: 12 }
+    for _ in 0..3 {
+        for z in 0..12 {
+            for x in 0..48 {
+                room.cells.push(if z == 0 or z == 11 or x == 0 or x == 47 or (x % 12 == 6 and z == 5) { 1u8 } else { 0u8 })
+            }
+        }
+    }
+    let up = Point { y: 1.0 }
+    let places = [Spot { at: Point { x: 44.5, z: 7.5 }, out: up }, Spot { at: Point { x: 44.5, y: 3.0, z: 7.5 }, out: up * -1.0 }, Spot { at: Point { x: 44.5, y: 3.0, z: 1.5 }, out: up * -1.0 }, Spot { at: Point { x: 44.5, y: 1.5, z: 1.0 }, out: Point { z: 1.0 } }]
+    var far = 0.0
+    for start in places {
+        for seed in 1u32..6u32 {
+            var c = Crawler.start(start, Point { x: -1.0 }, seed * 77)
+            var h = Hunt { seed: seed * 13, mood: RUSHES }
+            let rest = c.bones()
+            for step in 0..50 {
+                let eyes = Point { x: (36.0 - 0.56 * f64(step)).max(2.0), y: 1.62, z: 6.5 }
+                h.left = 900
+                let old = c.bones()
+                let want = h.think(room, c.spot(), old.map(|b| b.start), Prey { eyes: eyes, gaze: Point { x: -1.0 }, speed: 5.6 })
+                c.step(room, want)
+                check_crawl(room, c, rest, old, step)
+            }
+            let ran = 44.5 - c.spot().at.x
+            assert(ran > 23.0, "only {ran} in five seconds from {start}")
+            far += ran
+        }
+    }
+    assert(far / 20.0 > 28.0, "{far / 20.0} on average")
 }
 
 @test

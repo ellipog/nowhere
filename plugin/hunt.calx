@@ -110,6 +110,78 @@ struct Reach {
     far: List<i32>
 }
 
+/// Whether a wall or an edge is right beside a face. Its legs get in each other's way there, so it's a lot slower.
+fn tight(room: Room, face: i32) -> bool {
+    let (x, y, z) = cell(room, face)
+    for t in 0..6 {
+        let (dx, dy, dz) = WAYS[usize.wrap(t)]
+        if t / 2 != face % 6 / 2 and not holds(room, x + dx, y + dy, z + dz, face % 6) {
+            return true
+        }
+    }
+    return false
+}
+
+/// As `reach`, but a step along a wall or an edge counts as three, so it goes where it's open if it can.
+fn reach_openly(room: Room, start: i32, most: i32) -> Reach {
+    let all = usize.wrap(room.w * room.d * 3 * 6)
+    var none_yet: List<i32> = []
+    none_yet.reserve(all)
+    for _ in 0..all {
+        none_yet.push(-1)
+    }
+    var r = Reach { order: [], from: none_yet.copy(), far: none_yet }
+    r.far[usize.wrap(start)] = 0
+    // what's next, by how far it is
+    var next_up: List<List<i32>> = []
+    for _ in 0..most + 4 {
+        next_up.push([])
+    }
+    next_up[0].push(start)
+    for far in 0..most + 1 {
+        var i = 0usize
+        while i < next_up[usize.wrap(far)].len() {
+            let face = next_up[usize.wrap(far)][i]
+            i += 1
+            if r.far[usize.wrap(face)] != far {
+                // there was a shorter way to it
+                continue
+            }
+            r.order.push(face)
+            for next in beside(room, face) {
+                let so_far = far + (if tight(room, next) { 3 } else { 1 })
+                let known = r.far[usize.wrap(next)]
+                if so_far <= most and (known < 0 or known > so_far) {
+                    r.far[usize.wrap(next)] = so_far
+                    r.from[usize.wrap(next)] = face
+                    next_up[usize.wrap(so_far)].push(next)
+                }
+            }
+        }
+    }
+    return r
+}
+
+/// Whether it can go straight from one place to another on the same side, with room for its body.
+fn straight(room: Room, a: Spot, b: Spot) -> bool {
+    let to = b.at - a.at
+    let far = to.length()
+    if far < 0.01 or (b.out - a.out).length() > 0.3 or to.dot(b.out).abs() > 0.2 {
+        return false
+    }
+    let aside = to.cross(b.out) * (0.4 / far)
+    let n = i32.saturate(far * 4.0) + 1
+    for i in 1..n + 1 {
+        let p = a.at + to * (f64(i) / f64(n)) - b.out * to.dot(b.out) * (f64(i) / f64(n) - 1.0)
+        for q in [p + aside, p - aside] {
+            if room.cell(q + b.out * 0.4) != 0 or room.cell(q - b.out * 0.1) != 1 {
+                return false
+            }
+        }
+    }
+    return true
+}
+
 fn reach(room: Room, start: i32, most: i32) -> Reach {
     let all = usize.wrap(room.w * room.d * 3 * 6)
     var none_yet: List<i32> = []
@@ -241,7 +313,7 @@ impl Hunt {
             self.way = []
             return
         }
-        let r = reach(room, start, if self.mood == FLEES { 30 } else { 16 })
+        let r = if self.mood == RUSHES { reach_openly(room, start, 24) } else { reach(room, start, if self.mood == FLEES { 30 } else { 16 }) }
         var best = -1.0e9
         var goal = start
         for face in r.order {
@@ -360,6 +432,10 @@ impl Hunt {
             while not self.way.is_empty() and has_got_to(spot(room, self.way[0]), at) {
                 _ = self.way.remove(0)
             }
+            // From the middle of one block to the next it would slow down before each, so in a hurry it cuts across
+            while (self.mood == RUSHES or self.mood == FLEES) and self.way.len() > 1 and straight(room, at, spot(room, self.way[1])) {
+                _ = self.way.remove(0)
+            }
             // another way each time would have it turn back and forth, so only once this one doesn't lead to them any more
             let astray = self.mood == RUSHES and not self.way.is_empty() and (spot(room, self.way[self.way.len() - 1]).at - prey.eyes).length() > 3.4
             let again = (astray and self.age % 6 == 0) or (self.mood == FLEES and self.age % 15 == 0 and self.hidden == 0)
@@ -383,7 +459,7 @@ impl Hunt {
         let pace = if self.mood == FLEES {
             7.5
         } else if self.mood == RUSHES {
-            7.0
+            8.0
         } else if self.mood == SCUTTLES {
             5.5
         } else {
