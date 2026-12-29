@@ -50,8 +50,9 @@ float left_long(float big) {
 }
 
 // How deep water stands on the floor, in no particular unit: over 0 there's some, and just under it's wet.
+// Where another area only just begins there's none, or it'd end along the edge of a block, as `much` is 0 from there on.
 float depth_of(float big, float mid, float much) {
-    return much * 1.12 - 0.92 + (big - 0.5) * 1.5 + (mid - 0.5) * 0.35;
+    return 0.6 * smoothstep(0.0, 0.12, much) - 0.6 + much * 1.12 - 0.92 + (big - 0.5) * 1.5 + (mid - 0.5) * 0.35;
 }
 
 // How much of another area it takes until its own floor shows, where the carpet is torn. It would be `when` if that ended straight.
