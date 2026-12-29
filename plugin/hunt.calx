@@ -122,44 +122,66 @@ fn tight(room: Room, face: i32) -> bool {
     return false
 }
 
-/// As `reach`, but a step along a wall or an edge counts as three, so it goes where it's open if it can.
-fn reach_openly(room: Room, start: i32, most: i32) -> Reach {
+/// The way to get at someone fast. A step along a wall or an edge counts as three, so it goes where it's open if it can. It looks toward them
+/// first and stops as soon as it has a way, as there's no time to look everywhere.
+fn chase(room: Room, start: i32, eyes: Point) -> List<i32> {
     let all = usize.wrap(room.w * room.d * 3 * 6)
-    var none_yet: List<i32> = []
-    none_yet.reserve(all)
+    var far: List<i32> = []
+    far.reserve(all)
     for _ in 0..all {
-        none_yet.push(-1)
+        far.push(-1)
     }
-    var r = Reach { order: [], from: none_yet.copy(), far: none_yet }
-    r.far[usize.wrap(start)] = 0
-    // what's next, by how far it is
-    var next_up: List<List<i32>> = []
-    for _ in 0..most + 4 {
-        next_up.push([])
-    }
-    next_up[0].push(start)
-    for far in 0..most + 1 {
+    var from = far.copy()
+    far[usize.wrap(start)] = 0
+    // what's next, by how long a way that goes through it is at least
+    var next_up: List<List<(i32, i32)>> = [[(start, 0)]]
+    let least = i32.saturate((spot(room, start).at - eyes).length())
+    var goal = start
+    var nearest = 1.0e9
+    var looked = 0
+    var at = 0usize
+    while at < next_up.len() and looked < 700 and nearest > 2.4 {
         var i = 0usize
-        while i < next_up[usize.wrap(far)].len() {
-            let face = next_up[usize.wrap(far)][i]
+        while i < next_up[at].len() and looked < 700 and nearest > 2.4 {
+            let (face, was) = next_up[at][i]
             i += 1
-            if r.far[usize.wrap(face)] != far {
+            if far[usize.wrap(face)] != was {
                 // there was a shorter way to it
                 continue
             }
-            r.order.push(face)
+            looked += 1
+            let off = (spot(room, face).at - eyes).length()
+            if off >= 1.3 and off < nearest and was >= 2 {
+                nearest = off
+                goal = face
+            }
             for next in beside(room, face) {
-                let so_far = far + (if tight(room, next) { 3 } else { 1 })
-                let known = r.far[usize.wrap(next)]
-                if so_far <= most and (known < 0 or known > so_far) {
-                    r.far[usize.wrap(next)] = so_far
-                    r.from[usize.wrap(next)] = face
-                    next_up[usize.wrap(so_far)].push(next)
+                let known = far[usize.wrap(next)]
+                if known >= 0 and known <= was + 1 {
+                    continue
                 }
+                let so_far = was + (if tight(room, next) { 3 } else { 1 })
+                if known >= 0 and known <= so_far {
+                    continue
+                }
+                far[usize.wrap(next)] = so_far
+                from[usize.wrap(next)] = face
+                let slot = usize.wrap((so_far + i32.saturate((spot(room, next).at - eyes).length()) - least).max(0)).max(at)
+                while next_up.len() <= slot {
+                    next_up.push([])
+                }
+                next_up[slot].push((next, so_far))
             }
         }
+        at += 1
     }
-    return r
+    var back: List<i32> = []
+    while goal != start and goal >= 0 {
+        back.push(goal)
+        goal = from[usize.wrap(goal)]
+    }
+    back.reverse()
+    return back
 }
 
 /// Whether it can go straight from one place to another on the same side, with room for its body.
@@ -313,7 +335,11 @@ impl Hunt {
             self.way = []
             return
         }
-        let r = if self.mood == RUSHES { reach_openly(room, start, 24) } else { reach(room, start, if self.mood == FLEES { 30 } else { 16 }) }
+        if self.mood == RUSHES {
+            self.way = chase(room, start, prey.eyes)
+            return
+        }
+        let r = reach(room, start, if self.mood == FLEES { 30 } else { 16 })
         var best = -1.0e9
         var goal = start
         for face in r.order {
@@ -332,9 +358,7 @@ impl Hunt {
                 much += (if sees(room, prey.eyes, s.at + s.out * 0.4) { 0.0 } else { 9.0 }) + off * 0.25
             } else {
                 let aside = 1.0 - (to.x * prey.gaze.x + to.y * prey.gaze.y + to.z * prey.gaze.z) / off
-                if self.mood == RUSHES {
-                    much -= 3.0 * (off - 2.0).abs()
-                } else if self.mood == SCUTTLES {
+                if self.mood == SCUTTLES {
                     much += (if face % 6 == start % 6 { 0.0 } else { 2.2 }) - 0.7 * (off - 3.6).abs()
                 } else {
                     much += 1.5 * aside.min(1.2) + (if face % 6 == UP { 0.6 } else if face % 6 > UP { 0.8 } else { 0.0 }) - 0.8 * (off - (3.6 - 0.006 * f64(self.age)).max(2.2)).abs()
