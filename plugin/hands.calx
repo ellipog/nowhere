@@ -7,6 +7,7 @@ import calcite.kit.{Event, to_bytes}
 import around.{missed}
 import config.{Config}
 import copier.{copy}
+import curses.{of_guest}
 import doors.{try_door}
 import glows.{flash, monitor}
 import held.{clicked}
@@ -160,7 +161,7 @@ fn answer(ctx: RegionCtx, p: Player, name: String, state: String, at: BlockPos, 
             if name != "room_door" and (try Config.get(ctx)).doors {
                 let world = World { raw: (try ctx.player_location(p)).world }
                 let its = try ctx.block_state_name(try ctx.block_get(world, BlockPos { x: at.x, y: 64, z: at.z }))
-                if try try_door(ctx, world, at.x, at.z, its, now) {
+                if try try_door(ctx, world, at.x, at.z, its, try of_guest(ctx, p), now) {
                     return 16
                 }
             }

@@ -16,9 +16,21 @@ pub struct Thing {
     pub state: String
 }
 
-/// All the pieces with one set of furniture.
+/// Something that can turn into what isn't right: what goes, and what comes. The first of what comes is the block that draws it.
+pub struct Change {
+    pub column: i32
+    pub row: i32
+    /// Whether it's one more thing, and not another instead of one that's there.
+    pub stray: bool
+    pub gone: List<Thing>
+    pub come: List<Thing>
+}
+
+/// All the pieces with one set of furniture, as it is when all of it is right, and what can change about it. No two changes share a block, so
+/// any of them can be there without the others.
 pub struct Furniture {
     pub things: List<Thing>
+    pub changes: List<Change>
 }
 
 const FACES: [str; 4] = ["north", "east", "south", "west"]
@@ -92,6 +104,9 @@ struct Room {
     hung: List<(i32, i32, i32)>
     bars: List<(i32, i32)>
     things: List<Thing>
+    changes: List<Change>
+    /// The blocks that are part of a change, with it or without.
+    taken: List<(i32, i32, i32)>
     /// How many lifts of the set face each way so far. The next goes where there are fewest, as one only takes people to another that
     /// faces the same way, and there aren't many in a ward or by a pool.
     lifts: [i32; 4]
@@ -146,7 +161,7 @@ fn any_facing(r: mut Random) -> String {
 impl Room {
     fn new(l: Level, column: i32, row: i32) -> Room {
         let n = usize.wrap(SIDE * SIDE)
-        var room = Room { cells: l.cells.copy(), x: column * SIDE, z: row * SIDE, keep: filled(n, false), used: filled(n, false), solid: filled(n, false), lamps: filled(n, false), hung: [], bars: [], things: [], lifts: [0; 4] }
+        var room = Room { cells: l.cells.copy(), x: column * SIDE, z: row * SIDE, keep: filled(n, false), used: filled(n, false), solid: filled(n, false), lamps: filled(n, false), hung: [], bars: [], things: [], changes: [], taken: [], lifts: [0; 4] }
         for z in 0..SIDE {
             for x in 0..SIDE {
                 room.lamps[cell_of(x, z)] = l.lamp(room.x + x, room.z + z) != NO_LAMP or l.missing(room.x + x, room.z + z)
@@ -220,8 +235,12 @@ impl Room {
         return open == 0
     }
 
+    fn thing(self, at: (i32, i32), y: i32, state: String) -> Thing {
+        return Thing { x: self.x + at.0, y: y, z: self.z + at.1, state: "nowhere:{state}" }
+    }
+
     fn put(mut self, at: (i32, i32), y: i32, state: String) {
-        self.things.push(Thing { x: self.x + at.0, y: y, z: self.z + at.1, state: "nowhere:{state}" })
+        self.things.push(self.thing(at, y, state))
     }
 
     /// Something on the floor.
@@ -1476,6 +1495,9 @@ impl Room {
             if self.things.any(|t| t.x == self.x + cx and t.z == self.z + cz and t.y == dy and not own_.contains((t.x, t.y, t.z))) {
                 return false
             }
+            if self.taken.contains((self.x + cx, dy, self.z + cz)) {
+                return false
+            }
             if solid and dy < 2 {
                 if self.keep[cell_of(cx, cz)] or (self.used[cell_of(cx, cz)] and (dx, dz) != (0, 0)) {
                     return false
@@ -1488,14 +1510,28 @@ impl Room {
         return self.passes(shut)
     }
 
-    fn lay_down(mut self, m: Made, x: i32, z: i32) {
-        self.put((x + m.at.0, z + m.at.2), m.at.1, m.name.copy())
+    /// Notes that one of the cursed pieces can be there, with what's gone then. What there is until then stays what it is.
+    fn lay_down(mut self, m: Made, x: i32, z: i32, gone: List<Thing>) {
+        var come: List<Thing> = [self.thing((x + m.at.0, z + m.at.2), m.at.1, m.name.copy())]
         for ((dx, dy, dz), k) in m.fills {
             let (cx, cz) = (x + dx, z + dz)
             if self.get(cx, cz) != OPEN {
                 continue
             }
-            self.put((cx, cz), dy, filler_name(k))
+            come.push(self.thing((cx, cz), dy, filler_name(k)))
+        }
+        for t in come {
+            self.taken.push((t.x, t.y, t.z))
+        }
+        for t in gone {
+            self.taken.push((t.x, t.y, t.z))
+        }
+        self.changes.push(Change { column: self.x / SIDE, row: self.z / SIDE, stray: gone.is_empty(), gone: gone.copy(), come: come })
+        for ((dx, dy, dz), _) in m.fills {
+            let (cx, cz) = (x + dx, z + dz)
+            if self.get(cx, cz) != OPEN {
+                continue
+            }
             if dy < 2 {
                 self.used[cell_of(cx, cz)] = true
                 self.solid[cell_of(cx, cz)] = true
@@ -1512,11 +1548,14 @@ impl Room {
         }
     }
 
-    /// Changes this share of the pieces for ones that aren't right.
+    /// Has this share of the pieces turn into ones that aren't right.
     fn swap(mut self, r: mut Random, all: List<Made>, share: f64) {
         for was in self.things.copy() {
             let state = was.state["nowhere:".len()..].copy()
             let (name, _) = state.split_once("[") ?? (state.copy(), String())
+            if self.taken.contains((was.x, was.y, was.z)) {
+                continue
+            }
             if was.y != 0 or not all.any(|m| m.of == name) or not r.chance(share) {
                 continue
             }
@@ -1531,8 +1570,7 @@ impl Room {
             r.shuffle(mut those)
             for m in those {
                 if self.has_room(m, x, z, gone) {
-                    self.things = self.things.filter(|t| not gone.contains((t.x, t.y, t.z)))
-                    self.lay_down(m, x, z)
+                    self.lay_down(m, x, z, own_)
                     break
                 }
             }
@@ -1547,7 +1585,7 @@ impl Room {
             for _ in 0..60 {
                 let (x, z) = (between(mut r, 1, SIDE - 2), between(mut r, 1, SIDE - 2))
                 if (m.place == Where.Ceiling or self.free(x, z)) and self.has_room(m, x, z, []) {
-                    self.lay_down(m, x, z)
+                    self.lay_down(m, x, z, [])
                     return
                 }
             }
@@ -1557,6 +1595,12 @@ impl Room {
     /// Most rooms have a few things that are wrong, some have none, and in a few hardly anything is right. A piece only looks wrong next to one
     /// that doesn't.
     fn curse(mut self, use: Use, r: mut Random, all: List<Made>) {
+        for t in self.things {
+            // one bumps into it, which doesn't matter where it's put, but a place could be shut off by it and something that's wrong
+            if t.state == "nowhere:drip_stand" {
+                self.solid[cell_of(t.x - self.x, t.z - self.z)] = true
+            }
+        }
         let much = r.float()
         let (share, strays) = if much < 0.12 { (0.0, 0) } else if much < 0.75 { (0.4, 2) } else { (0.9, 5) }
         self.swap(mut r, all, share)
@@ -1564,6 +1608,21 @@ impl Room {
             self.stray(mut r, all)
         }
     }
+}
+
+/// The sets with everything about them that can be wrong.
+pub fn all_wrong(sets: List<Furniture>) -> List<Furniture> {
+    return sets.map(|set| {
+        var gone: List<(i32, i32, i32)> = []
+        var come: List<Thing> = []
+        for c in set.changes {
+            gone.extend(c.gone.map(|t| (t.x, t.y, t.z)))
+            come.extend(c.come.copy())
+        }
+        var things = set.things.filter(|t| not gone.contains((t.x, t.y, t.z)))
+        things.extend(come)
+        Furniture { things: things, changes: [] }
+    })
 }
 
 /// Every set of furniture for the whole sheet.
@@ -1575,7 +1634,7 @@ pub fn furnish(l: Level, seed: u64) -> List<Furniture> {
 pub fn furnish_with(l: Level, seed: u64, wrong: List<Made>) -> List<Furniture> {
     var out: List<Furniture> = []
     for set in 0usize..SETS {
-        var all = Furniture { things: [] }
+        var all = Furniture { things: [], changes: [] }
         var lifts: [i32; 4] = [0; 4]
         for row in 0..DOWN {
             for column in 0..ACROSS {
@@ -1587,6 +1646,7 @@ pub fn furnish_with(l: Level, seed: u64, wrong: List<Made>) -> List<Furniture> {
                 room.curse(use, mut r, wrong)
                 lifts = room.lifts
                 all.things.extend(room.things)
+                all.changes.extend(room.changes)
             }
         }
         out.push(all)

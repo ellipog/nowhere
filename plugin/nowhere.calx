@@ -4,6 +4,7 @@ import calcite.attrs.{plugin}
 import commands.{MyWalls, Nowhere, WithSodium}
 import config.{Admin, Config}
 import copier.{Copying, Sweeps}
+import curses.{Turns, Views}
 import cover.{Cover, Drawn}
 import things.{Things}
 import doors.{Creak, Doors, Hinges}
@@ -96,6 +97,8 @@ pub struct NowherePlugin {
     held: Held
     copying: Copying
     sweeps: Sweeps
+    turns: Turns
+    views: Views
     cover: Cover
     drawn: Drawn
     with_sodium: WithSodium

@@ -1,0 +1,373 @@
+/// Has the furniture turn, the more the longer someone is in the level and the further they've gone, and turn back where somebody new is.
+///
+/// It's never where anyone sees it: behind walls, or far behind someone's back. So all there is to it is a room that isn't as it was. Of
+/// those who are near, the one who has been in there for longest decides.
+module curses
+
+import calcite.{AbiError, BlockBox, BlockPos, Location, Player, PlayerInfo, RegionCtx, STATUS_NOT_FOUND, STATUS_OUT_OF_REGION, World}
+import calcite.attrs.{Owner, nbt, session}
+import changes.{Cell, cells_of, changes_in, goes_to, is_there, turns_at}
+import config.{Config}
+import copier.{Copying}
+import hidden.{Patch, Walls, behind_back, behind_walls, in_view}
+import inside.{Inside}
+import level.{STATES}
+import load.{room}
+import pieces.{SIDE}
+import std.bytes.{u32_le}
+import std.math.{PI, cos, sin}
+import terminal.{Screen}
+
+/// How near someone has to be to a piece of the level to have a say, in blocks from its middle.
+const HEARD: f64 = 60.0
+/// Pieces each way that are looked at often, and those that are now and then, so what's far off has turned before anyone gets there.
+const NEAR: i32 = 2
+const FURTHER: i32 = 5
+/// Ticks after someone got in there in which it doesn't matter what they see. Their game is still building the rooms then.
+const ARRIVES: i64 = 40
+/// Nothing turns this near to anyone, whatever is between, or right beside whoever just got in.
+const CLOSE: f64 = 6.5
+const BESIDE: f64 = 2.5
+/// How far someone can have turned since the last look and still count as looking that way, in degrees.
+const TURNED: f64 = 25.0
+/// How far off anyone can still see something.
+const SEEN: f64 = 130.0
+/// What a look at some pieces takes, in microseconds, see load.calx, and what a change that turns does.
+const LOOK: i32 = 200
+const TURN: i32 = 60
+/// And what it takes to see to it that one of those who are there doesn't see that.
+const EYE: i32 = 40
+/// How many turn at most in one go.
+const AT_ONCE: i32 = 8
+/// And while someone gets in there.
+const AT_FIRST: i32 = 22
+/// How far one sees from a door or a lift that's open, as in views.calx, and a little more.
+const VIEW: f64 = 44.0
+
+/// How it is for someone in the level.
+@session(per: Owner.Player)
+pub struct Turns {
+    /// When they were first seen in there.
+    pub came: i64 = 0
+    /// How long they've been in there, and how far it goes for them.
+    pub since: i32 = 0
+    pub much: i32 = 0
+    /// Which way they looked last, and whether that was about the same as the time before.
+    pub yaw: f64 = 0.0
+    pub still: bool = false
+    /// Which of the pieces near them, and further off, are next.
+    pub near: i32 = 0
+    pub further: i32 = 0
+}
+
+/// A place that somebody sees through a door or out of a lift. What's there stays as it is until then.
+@nbt
+pub struct Held {
+    pub world: u64 = 0
+    pub x: i32 = 0
+    pub z: i32 = 0
+    pub until: i64 = 0
+}
+
+@session(per: Owner.Global)
+pub struct Views {
+    pub all: List<Held> = []
+}
+
+/// Someone in the level.
+struct Someone {
+    who: u64
+    x: f64
+    y: f64
+    z: f64
+    since: i32
+    much: i32
+    still: bool
+}
+
+/// Where someone's eyes are, and which way they look, if that's known well enough to count on it.
+struct Eye {
+    x: f64
+    z: f64
+    ahead: (f64, f64)?
+    /// Whether they've just got in, and don't see anything yet.
+    arrives: bool
+}
+
+fn floor(v: f64) -> i32 {
+    return i32.saturate(v.floor())
+}
+
+// ---- who's there
+
+/// Everyone in a level up to so far from a place.
+fn people(ctx: RegionCtx, world: World, x: f64, z: f64, far: f64) -> List<Someone> ! AbiError {
+    var out: List<Someone> = []
+    for i in try ctx.server_players() {
+        if i.world != world.raw or (i.x - x).abs() > far or (i.z - z).abs() > far {
+            continue
+        }
+        out.push(try someone(ctx, i))
+    }
+    return out
+}
+
+fn someone(ctx: RegionCtx, i: PlayerInfo) -> Someone ! AbiError {
+    // they can have left, and then they've nothing to say
+    let t = match Turns.of(ctx, Player { raw: i.player }) {
+        ok(its) => its,
+        err(_) => Turns {},
+    }
+    return Someone { who: i.player, x: i.x, y: i.y, z: i.z, since: t.since, much: t.much, still: t.still }
+}
+
+/// How far it goes in a piece of the level: as for the one who's been in there for longest of all who are near, or for whoever is nearest.
+/// `guest` is somebody who's about to get there: how long they've been in, and how far it goes for them.
+fn how_far(them: List<Someone>, px: i32, pz: i32, guest: (i32, i32)?) -> i32? {
+    let (mx, mz) = (f64(px * SIDE + SIDE / 2), f64(pz * SIDE + SIDE / 2))
+    var longest = guest
+    var nearest: (f64, i32)? = none
+    for s in them {
+        let far = ((s.x - mx) * (s.x - mx) + (s.z - mz) * (s.z - mz)).sqrt()
+        if far < HEARD and (longest == none or s.since > longest!.0) {
+            longest = some((s.since, s.much))
+        }
+        if nearest == none or far < nearest!.0 {
+            nearest = some((far, s.much))
+        }
+    }
+    if let l = longest {
+        return some(l.1)
+    }
+    return if let n = nearest { some(n.1) } else { none }
+}
+
+/// Everyone's eyes. Not of those who are in a lift's car, far under it.
+fn eyes(ctx: RegionCtx, them: List<Someone>, arrives: u64) -> List<Eye> ! AbiError {
+    var out: List<Eye> = []
+    for s in them {
+        if s.y < 30.0 {
+            continue
+        }
+        var eye = Eye { x: s.x, z: s.z, ahead: none, arrives: s.who == arrives }
+        let p = Player { raw: s.who }
+        // where they are now, unless that's in another region
+        if let ok(at) = ctx.player_location(p) {
+            eye.x = at.x
+            eye.z = at.z
+            let sits = match Screen.of(ctx, p) {
+                ok(screen) => screen.task != 0,
+                err(_) => true,
+            }
+            if s.still and not sits {
+                let yaw = f64(at.yaw) * PI / 180.0
+                eye.ahead = some((-sin(yaw), cos(yaw)))
+            }
+        }
+        out.push(eye)
+    }
+    return out
+}
+
+/// Whether something can turn without anyone who'd see it or be in its way.
+fn unseen(all: List<Eye>, walls: mut Walls, p: Patch) -> bool {
+    // those who could see it if it weren't for walls
+    var them: List<(f64, f64)> = []
+    for e in all {
+        let far = p.away(e.x, e.z)
+        if far < (if e.arrives { BESIDE } else { CLOSE }) {
+            return false
+        }
+        if e.arrives or far > SEEN {
+            continue
+        }
+        let back = if let ahead = e.ahead { behind_back(e.x, e.z, ahead, p) } else { false }
+        if not back {
+            // most who do see it see all of it, and to find that out takes far less than to be sure that nobody does
+            if in_view(mut walls, e.x, e.z, p) {
+                return false
+            }
+            them.push((e.x, e.z))
+        }
+    }
+    for (x, z) in them {
+        if not behind_walls(mut walls, x, z, p) {
+            return false
+        }
+    }
+    return true
+}
+
+// ---- turning it
+
+/// What a look at the furniture has found out so far, so it's asked only once, and only if something is to turn.
+struct Watch {
+    them: List<Someone>
+    arrives: u64
+    eyes: List<Eye>?
+    walls: Walls
+    views: List<Held>
+    left: i32
+}
+
+/// Has what's in a piece of the level be as it should be, where nobody sees that. `own_` is an open door or lift it's for, which has it stay.
+fn turn_piece(ctx: RegionCtx, world: World, px: i32, pz: i32, w: mut Watch, guest: (i32, i32)?, own_: (i32, i32)?) ! AbiError {
+    let (first, last) = changes_in(px, pz)
+    if first == last {
+        return
+    }
+    let much = how_far(w.them, px, pz, guest) else return
+    for n in first..last {
+        if w.left <= 0 {
+            return
+        }
+        let wrong = much >= turns_at(n, px, pz)
+        if (try is_there(ctx, world, n, px, pz)) == wrong {
+            continue
+        }
+        let cells = cells_of(n, px, pz)
+        let p = Patch.of(cells)
+        let (mx, mz) = ((p.x0 + p.x1) / 2.0, (p.z0 + p.z1) / 2.0)
+        if w.views.any(|v| own_ != some((v.x, v.z)) and p.away(f64(v.x) + 0.5, f64(v.z) + 0.5) < VIEW) {
+            continue
+        }
+        if not (try all_are(ctx, world, cells, not wrong)) or (try copies(ctx, world, floor(mx), floor(mz))) {
+            continue
+        }
+        if w.eyes == none {
+            w.eyes = some(try eyes(ctx, w.them, w.arrives))
+        }
+        // it's counted before it's done, and if there's no room now there will be the next time
+        if not (try room(ctx, TURN + EYE * i32.wrap(u32.wrap(w.eyes!.len())))) {
+            w.left = 0
+            return
+        }
+        if not unseen(w.eyes!, mut w.walls, p) {
+            continue
+        }
+        for c in cells {
+            // seen by clients, with no neighbour updated
+            try ctx.block_set(world, BlockPos { x: c.x, y: c.y, z: c.z }, try ctx.block_state_resolve(String(STATES[if wrong { c.wrong } else { c.right }])), 18)
+        }
+        w.left -= 1
+    }
+}
+
+/// Whether all blocks of a change are as they are with it, or as they are without. If somebody built there, or something is open or in use,
+/// they're neither, and stay that way.
+fn all_are(ctx: RegionCtx, world: World, cells: List<Cell>, wrong: bool) -> bool ! AbiError {
+    let p = Patch.of(cells)
+    var (low, high) = (i32.MAX, i32.MIN)
+    for c in cells {
+        low = low.min(c.y)
+        high = high.max(c.y)
+    }
+    let box = BlockBox { min_x: floor(p.x0), min_y: low, min_z: floor(p.z0), max_x: floor(p.x1) - 1, max_y: high, max_z: floor(p.z1) - 1 }
+    let there = match ctx.blocks_read(world, box) {
+        ok(all) => all,
+        err(e) => {
+            if e.code == STATUS_NOT_FOUND or e.code == STATUS_OUT_OF_REGION {
+                return false
+            }
+            fail e
+        },
+    }
+    let (wide, deep) = (box.max_x - box.min_x + 1, box.max_z - box.min_z + 1)
+    for c in cells {
+        let at = usize.wrap(((c.y - low) * deep + c.z - box.min_z) * wide + c.x - box.min_x) * 4
+        if u32_le(there, at) != (try ctx.block_state_resolve(String(STATES[if wrong { c.wrong } else { c.right }]))) {
+            return false
+        }
+    }
+    return true
+}
+
+/// Whether a copier there is at it.
+fn copies(ctx: RegionCtx, world: World, x: i32, z: i32) -> bool ! AbiError {
+    let ok(chunk) = ctx.chunk_at(world, x >> 4, z >> 4) else return true
+    return (try Copying.of(ctx, chunk)).until > (try ctx.server_tick())
+}
+
+/// The pieces near someone, from their own outwards.
+const OUTWARDS: [(i32, i32); 25] = [(0, 0), (0, -1), (1, 0), (0, 1), (-1, 0), (1, -1), (1, 1), (-1, 1), (-1, -1), (0, -2), (2, 0), (0, 2), (-2, 0), (1, -2), (2, -1), (2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1), (-1, -2), (2, -2), (2, 2), (-2, 2), (-2, -2)]
+
+/// The place of one of the pieces around someone, by its number in a square of them.
+fn nth(n: i32, reach: i32) -> (i32, i32) {
+    let side = 2 * reach + 1
+    return (n % side - reach, n / side - reach)
+}
+
+/// Has the level around someone go on turning. It's a few pieces at a time, over and over.
+pub fn haunt(ctx: RegionCtx, p: Player, world: World, at: Location, inside: Inside, cfg: Config, now: i64) ! AbiError {
+    var t = try Turns.of(ctx, p)
+    if t.came == 0 {
+        t.came = now
+    }
+    let yaw = f64(at.yaw)
+    let by = (yaw - t.yaw).abs() % 360.0
+    t.still = by.min(360.0 - by) < TURNED
+    t.yaw = yaw
+    t.since = inside.since
+    t.much = goes_to(cfg.cursed, cfg.cursed_minutes, inside.since, inside.far)
+    let arrives = now < t.came + ARRIVES
+    if try room(ctx, LOOK) {
+        var w = Watch { them: try people(ctx, world, at.x, at.z, f64(FURTHER * SIDE) + SEEN), arrives: if arrives { p.raw } else { 0 }, eyes: none, walls: Walls.around(at.x, at.z), views: (try Views.of(ctx)).all.filter(|v| v.world == world.raw and v.until > now), left: if arrives { AT_FIRST } else { AT_ONCE } }
+        let (px, pz) = (floor(at.x).floor_div(SIDE), floor(at.z).floor_div(SIDE))
+        // where they come in it can still be as it was for somebody else, and has to be right before they see it
+        for _ in 0..if arrives { 9 } else { 2 } {
+            let (i, k) = OUTWARDS[usize.wrap(t.near)]
+            try turn_piece(ctx, world, px + i, pz + k, mut w, none, none)
+            if w.left <= 0 {
+                // there's more to do in this one next time
+                break
+            }
+            t.near = (t.near + 1) % 25
+        }
+        for _ in 0..2 {
+            if w.left <= 0 {
+                break
+            }
+            let (i, k) = nth(t.further, FURTHER)
+            if i.abs().max(k.abs()) > NEAR {
+                try turn_piece(ctx, world, px + i, pz + k, mut w, none, none)
+            }
+            t.further = (t.further + 1) % ((2 * FURTHER + 1) * (2 * FURTHER + 1))
+        }
+    }
+    // the others go by what was so a tick ago
+    try t.put(ctx, p)
+}
+
+// ---- for doors and lifts
+
+/// How long someone has been in there, and how far it goes for them.
+pub fn of_guest(ctx: RegionCtx, p: Player) -> (i32, i32) ! AbiError {
+    let t = try Turns.of(ctx, p)
+    return (t.since, t.much)
+}
+
+/// How many goes `settle` takes.
+pub const GOES: i32 = 2
+
+/// Has a place be as it should be for somebody who's about to see it through a door or out of a lift, a part of it in each go. It begins at x
+/// and z, and one looks that way.
+pub fn settle(ctx: RegionCtx, world: World, x: i32, z: i32, way: (i32, i32), go: i32, guest: (i32, i32), now: i64) ! AbiError {
+    var w = Watch { them: try people(ctx, world, f64(x), f64(z), 2.0 * SEEN), arrives: 0, eyes: none, walls: Walls.around(f64(x), f64(z)), views: (try Views.of(ctx)).all.filter(|v| v.world == world.raw and v.until > now), left: 2 * AT_ONCE }
+    for n in 0..25 {
+        let (i, k) = nth(n, 2)
+        if n % GOES == go and i * way.0 + k * way.1 >= -1 {
+            try turn_piece(ctx, world, x.floor_div(SIDE) + i, z.floor_div(SIDE) + k, mut w, some(guest), some((x, z)))
+        }
+    }
+}
+
+/// Has what one sees of a place stay as it is for so many ticks. It takes until the next tick for all to know that.
+pub fn hold(ctx: RegionCtx, world: World, x: i32, z: i32, now: i64, ticks: i64) ! AbiError {
+    var v = try Views.of(ctx)
+    if v.all.any(|h| h.world == world.raw and h.x == x and h.z == z and h.until > now + ticks / 2 and h.until <= now + ticks) {
+        return
+    }
+    v.all.retain(|h| h.until > now and h.until < now + 1200 and (h.world != world.raw or h.x != x or h.z != z))
+    v.all.push(Held { world: world.raw, x: x, z: z, until: now + ticks })
+    try v.put(ctx)
+}

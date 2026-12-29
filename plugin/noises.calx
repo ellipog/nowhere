@@ -1,7 +1,7 @@
 /// What someone in the level hears: the lamps, what stands near them, and what's somewhere else in there.
 module noises
 
-import calcite.{AbiError, Location, Player, REGISTRY_PARTICLE_TYPE, RegionCtx, Uuid, Vec3, World}
+import calcite.{AbiError, BlockPos, Location, Player, REGISTRY_PARTICLE_TYPE, RegionCtx, Uuid, Vec3, World}
 import calcite.attrs.{Owner, nbt, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import around.{missed}
@@ -114,6 +114,28 @@ struct Source {
     away: f64
 }
 
+/// Those of them that are still there. Some of the machines turn into what isn't right, see changes.calx, and that's quiet.
+fn standing(ctx: RegionCtx, at: Location, all: own List<Source>) -> List<Source> ! AbiError {
+    var out: List<Source> = []
+    for s in all {
+        let name = match s.kind {
+            VENDING => "nowhere:vending",
+            COPIER => "nowhere:copier",
+            COOLER => "nowhere:cooler",
+            _ => "",
+        }
+        if name != "" {
+            if let ok(state) = ctx.terrain_block_get(World { raw: at.world }, BlockPos { x: floor(s.x), y: floor(s.y), z: floor(s.z) }) {
+                if not (try ctx.block_state_name(state)).starts_with(name) {
+                    continue
+                }
+            }
+        }
+        out.push(s)
+    }
+    return out
+}
+
 /// All that makes a sound within so many blocks of someone.
 fn sources(at: Location, reach: f64) -> List<Source> {
     var out: List<Source> = []
@@ -205,7 +227,7 @@ pub fn listen(ctx: RegionCtx, p: Player, at: Location, now: i64, ears: mut Ears)
             try play(ctx, p, "wade", at.x, at.y, at.z, 0.4 + 0.2 * try chance(ctx), 0.9 + 0.2 * try chance(ctx))
         }
     }
-    let around = sources(at, 13.0)
+    let around = try standing(ctx, at, sources(at, 13.0))
     try machines(ctx, p, around, now, mut ears)
     // clocks tick on the second, as their hands jump, and that's between two looks at most players
     let wait = (20 - now % 20) % 20
@@ -421,7 +443,7 @@ pub fn ring_near(at: Location, reach: f64, ears: mut Ears) -> bool {
 /// Something not far from someone does what it does, with nobody at it.
 fn something(ctx: RegionCtx, p: Player, at: Location, ears: mut Ears) ! AbiError {
     var could: List<Source> = []
-    for s in sources(at, 22.0) {
+    for s in try standing(ctx, at, sources(at, 22.0)) {
         if s.kind == RADIATOR or (s.away > 6.0 and [COMPUTER, PHONE, COPIER, COOLER].contains(s.kind)) {
             could.push(s)
         }

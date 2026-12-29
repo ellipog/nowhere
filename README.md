@@ -53,6 +53,8 @@ The settings are in `plugins/nowhere/config.toml`:
 | `figure_minutes` | `15.0` | someone stands far off, about once in this many minutes |
 | `stitcher_minutes` | `24.0` | the Stitcher turns up near someone about once in this many minutes, or never with `0` |
 | `stitcher_eats` | `true` | the Stitcher eats whoever it catches, and they die as `dying` says. With `false` it only frightens people |
+| `cursed` | `"grows"` | the furniture is right when you come in, and with `"grows"` more and more of it turns wrong the longer you stay and the further you go, where nobody sees it. With `"always"` all has turned from the start, and with `"never"` nothing does |
+| `cursed_minutes` | `20.0` | minutes until everything has turned that can, or down to half of that for those who go far |
 | `almond_water` | `true` | the machines sell a bottle to each player every five minutes |
 | `computers` | `true` | people can use the computers that are on |
 | `papers` | `true` | papers, boards, drawers and beds have something to read |
@@ -91,7 +93,7 @@ Operators have `nowhere.admin`. The console can run `in`, `out`, `private`, `clo
 
 Marked blocks with the same spot lead to the same place in the level. That's the wall somebody named, or one of its own if nobody did.
 
-A marked block can have settings of its own, which go before those in the file for whoever slips there, until they're out: `private`, `group_seconds`, `time_limit`, `dying`, `items`, `back_through_the_wall`, `other_peoples_walls`, `exits_to_find` and `building`. All blocks around with the same spot get them too, and so does one that's marked later. `default` takes a setting away.
+A marked block can have settings of its own, which go before those in the file for whoever slips there, until they're out: `private`, `group_seconds`, `time_limit`, `dying`, `items`, `back_through_the_wall`, `other_peoples_walls`, `exits_to_find`, `building`, `cursed` and `cursed_minutes`. All blocks around with the same spot get them too, and so does one that's marked later. `default` takes a setting away.
 
 So a pad in a lobby can send each group into a level of its own for 20 minutes, while the rest of the server shares one:
 
@@ -183,6 +185,7 @@ The level is offices for the most part. Some way in there are places with dead l
 - **Lifts** come when someone presses the button beside them. Inside there's a button for the hotel, the ward, the pools, the offices and the cellar, and the doors open on another lift of that kind somewhere else in the level.
 - **Doors** are locked, but for one in four. Through one of those you see another part of the level, mostly of a different kind, and you can walk there. There's only a wall behind you then. A door shuts by itself after 13 seconds.
 - **Phones, machines, fuse boxes and valves** answer a click.
+- **The furniture** turns while nobody looks: into walls, into the floor, or into something that shouldn't be there. If there are others near, the one who has been in there for longest decides how much of it has.
 - **The Stitcher** gets around on the floor, the walls and the ceiling. It stops while you look at it and comes nearer while you don't. If it gets hold of you it eats you, and everyone near sees that.
 
 ### Sodium

@@ -11,6 +11,7 @@ import calcite.attrs.{Owner, nbt, save, session, task}
 import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import around.{missed, those_in}
 import cover.{cover}
+import curses.{GOES, hold, settle}
 import load.{spend}
 import noises.{AHEAD, floor}
 import picks.{pick as choose, seed_at}
@@ -20,7 +21,7 @@ import plan.{door_at, facing, leads}
 import slips.{Landing}
 import std.math.{PI, atan2, cos, sin}
 import things.{keeps, reveal}
-import views.{AT_ONCE, Opening, Thing, behind}
+import views.{AT_ONCE, Opening, Thing, begins, behind}
 import std.nbt.{parse_snbt}
 
 /// Ticks it stays open for, and takes to swing.
@@ -30,6 +31,11 @@ const SWING: i64 = 14
 const AFTER: i64 = 50
 /// Ticks its items are there for before its blocks go, and after they're back, so there's always one or the other.
 const BOTH: i64 = 3
+/// Ticks until what's behind it is as it should be for whoever opened it. It opens a little after that.
+const SETTLES: i64 = 1 + i64(GOES)
+const READY: i64 = SETTLES + 2
+/// Ticks that stays as it is for each time it's asked for.
+const STAYS_SO: i64 = 40
 /// Ticks someone's game may take to build the rooms they got to.
 const LOADS: i64 = 40
 /// How far it opens, in degrees, and how far where something is in its way.
@@ -58,6 +64,9 @@ pub struct Door {
     pub faces: i32 = 0
     pub since: i64 = 0
     pub until: i64 = 0
+    /// How long whoever opened it has been in there, and how far it goes for them, see curses.calx.
+    pub inside: i32 = 0
+    pub much: i32 = 0
     /// Whether it swung open, and shut again, and its blocks are back.
     pub open: bool = false
     pub shut: bool = false
@@ -112,18 +121,25 @@ fn color_of(d: Door, to: Landing) -> i32 {
     return a << 18 | b << 12 | to.x.floor_mod(SIDE) << 7 | to.z.floor_mod(SIDE) << 2 | way
 }
 
+/// What one sees through it.
+fn opening(d: Door, to: Landing) -> Opening {
+    return Opening { x: d.x, z: d.z, way: (d.faces + 2) % 4, dx: to.x - d.x + 2 * to.dx, dz: to.z - d.z + 2 * to.dz, car: 0 }
+}
+
 // ---- opening and shutting it
 
 /// Opens a door for someone who tried it. False if it's locked.
-pub fn try_door(ctx: RegionCtx, world: World, x: i32, z: i32, state: String, now: i64) -> bool ! AbiError {
+pub fn try_door(ctx: RegionCtx, world: World, x: i32, z: i32, state: String, guest: (i32, i32), now: i64) -> bool ! AbiError {
     let chunk = try ctx.chunk_at(world, x >> 4, z >> 4)
     var doors = try Doors.of(ctx, chunk)
     if doors.all.any(|d| d.x == x and d.z == z) {
         try push_shut(ctx, world, x, z, now)
         return true
     }
-    let d = Door { x: x, z: z, faces: facing(state), since: now, until: now + STAYS }
+    let d = Door { x: x, z: z, faces: facing(state), since: now, until: now + STAYS, inside: guest.0, much: guest.1 }
     let to = leads(x, z, d.faces) else return false
+    let (sx, sz) = begins(opening(d, to))
+    try hold(ctx, world, sx, sz, now, STAYS_SO)
     // the level there can come along meanwhile
     try ctx.terrain_request(world, to.x, to.z)
     try wipe(ctx, world, d)
@@ -311,14 +327,20 @@ fn creak_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             d.since = now - STAYS
             d.until = now
         }
-        if not d.open and now >= d.since + BOTH {
+        if now <= d.since + i64(GOES) and not d.open {
+            if let to = leads(d.x, d.z, d.faces) {
+                let (sx, sz) = begins(opening(d, to))
+                try settle(ctx, world, sx, sz, (to.dx, to.dz), i32.wrap(now - d.since - 1), (d.inside, d.much), now)
+            }
+        }
+        if not d.open and now >= d.since + READY {
             // those near have the items by now
             try blocks(ctx, world, d, false)
             try swing(ctx, world, d, try width(ctx, world, d))
             d.open = true
             changed = true
         }
-        if not d.back and (now % 5 == 0 or not d.open) {
+        if not d.back and now >= d.since + SETTLES and (now % 5 == 0 or not d.open) {
             try furnish(ctx, world, d, now)
         }
         if d.open and not d.back {
@@ -363,7 +385,9 @@ fn creak_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
 /// Has those who can look through it see what stands there, and those near it have the same where it is, for when they've walked through.
 fn furnish(ctx: RegionCtx, world: World, d: Door, now: i64) ! AbiError {
     let to = leads(d.x, d.z, d.faces) else return
-    let o = Opening { x: d.x, z: d.z, way: (d.faces + 2) % 4, dx: to.x - d.x + 2 * to.dx, dz: to.z - d.z + 2 * to.dz, car: 0 }
+    let o = opening(d, to)
+    let (sx, sz) = begins(o)
+    try hold(ctx, world, sx, sz, now, STAYS_SO)
     // only so many sets at a time, or it can be too much for a tick
     var gave = 0
     var all: List<Thing>? = none
@@ -379,7 +403,7 @@ fn furnish(ctx: RegionCtx, world: World, d: Door, now: i64) ! AbiError {
                 continue
             }
             if all == none {
-                all = some(behind(o))
+                all = some(try behind(ctx, world, o))
             }
             try reveal(ctx, p, o, all!, there, now, 12)
             gave += 1

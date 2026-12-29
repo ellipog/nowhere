@@ -5,7 +5,7 @@
 //   calx run --release tools/find.calx -- spark 0 0         the torn cables that spark, and the first few times they do, in seconds
 
 import std.env.{args}
-import furnish.{furnish}
+import furnish.{all_wrong, furnish}
 import level.{FLOOR_Y, make}
 import pieces.{ACROSS, SIDE, SPARKS_EVERY, hole_at, piece_at, sparks_at}
 import sheet.{LAYERS, cables, lay}
@@ -36,7 +36,8 @@ fn main() ! Error {
         }
         return
     }
-    let world = World { laid: lay(l, furnish(l, 1)), more: Map() }
+    let sets = furnish(l, 1)
+    let world = World { laid: lay(l, if given[0].starts_with("cursed_") { all_wrong(sets) } else { sets }), more: Map() }
     let states = world.laid.palette.states.map(|s| s == "nowhere:{given[0]}" or s.starts_with("nowhere:{given[0]}["))
     var found: List<(i32, String)> = []
     for bz in z - FAR..z + FAR {

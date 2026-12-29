@@ -2,13 +2,16 @@
 //
 //   calx test --release plugin/tests.calx
 
-import level.{BLOCKS, FIRST, LANDINGS, STATES}
-import pieces.{ACROSS, DOWN, SIDE, kind_at, kind_of, looks_at, piece_at, set_at}
+import changes.{ALL, Cell, cells_of, changes_in, goes_to, turns_at}
+import hidden.{Patch, Walls, behind_back, behind_walls, in_view}
+import level.{BLOCKS, BOTTOM, CHANGES, D, FIRST, FURNITURE_FIRST, LANDINGS, LAYERS, LEVEL, STATES, W, WHEN, WITH_CHAIR, WITH_HOLE}
+import pieces.{ACROSS, DOWN, SIDE, chair_at, hole_at, kind_at, kind_of, looks_at, piece_at, set_at}
 import config.{Config}
 import plan.{is_wall, leads, lift_in}
 import rules.{DEFAULT, NAMES, over, problem, with}
 import slips.{Landing, MIDDLE, hidden_spot, landing, named, slip_at, way_out}
 import std.fs.{read_text}
+import std.math.{PI, cos, sin}
 
 const SHADERS: str = "backrooms/pack/assets/backrooms/shaders/include"
 
@@ -233,6 +236,249 @@ fn a_block_goes_before_the_file() ! Error {
     let c = over(Config {}, rules)
     assert(c.time_limit == 5 and c.dying == "leave" and not c.exits_to_find and c.back_through_the_wall)
     assert(over(Config {}, with(rules, String("time_limit"), String(DEFAULT))).time_limit == 0)
+}
+
+// ---- what can turn
+
+/// A place in the level for each piece with each set of furniture.
+fn every_piece() -> List<(i32, i32)> {
+    var known: List<usize> = []
+    var out: List<(i32, i32)> = []
+    for z in -70..70 {
+        for x in -70..70 {
+            let (first, last) = changes_in(x, z)
+            if first != last and not known.contains(first) {
+                known.push(first)
+                out.push((x, z))
+            }
+        }
+    }
+    return out
+}
+
+/// The blocks of a piece of the level as it's made, a layer at a time.
+fn made(px: i32, pz: i32) -> List<usize> {
+    let (column, row) = piece_at(px, pz)
+    var out: List<usize> = []
+    for y in 0..LAYERS {
+        for z in 0..SIDE {
+            for x in 0..SIDE {
+                let cell = usize(LEVEL[usize.wrap((y * D + row * SIDE + z) * W + column * SIDE + x)])
+                let (when, otherwise) = WHEN[cell]
+                let there = (when != WITH_CHAIR or chair_at(px * SIDE + x, pz * SIDE + z)) and (when != WITH_HOLE or hole_at(px * SIDE + x, pz * SIDE + z))
+                out.push(if there { cell } else { usize(otherwise) })
+            }
+        }
+    }
+    let set = set_at(px, pz)
+    if set != 0 {
+        let piece = (set - 1) * usize.wrap(ACROSS * DOWN) + usize.wrap(row * ACROSS + column)
+        for k in FURNITURE_FIRST[piece]..FURNITURE_FIRST[piece + 1] {
+            let at = usize.wrap(W * D * LAYERS) + k * 3
+            let (a, b, c) = (i32(LEVEL[at]), i32(LEVEL[at + 1]), i32(LEVEL[at + 2]))
+            out[usize.wrap(((a >> 5) * SIDE + (b & 31)) * SIDE + (a & 31))] = usize.wrap((b >> 5 << 8) | c)
+        }
+    }
+    return out
+}
+
+fn at_cell(c: Cell, px: i32, pz: i32) -> usize {
+    return usize.wrap(((c.y - BOTTOM) * SIDE + c.z - pz * SIDE) * SIDE + c.x - px * SIDE)
+}
+
+/// How far up one bumps into each of the states, in pixels. One just walks onto what's as low as a chair.
+fn heights() -> List<f64> {
+    return STATES.to_list().map(|state| {
+        let name = if state.starts_with("nowhere:") { String(state)["nowhere:".len()..state.find("[") ?? state.len()].copy() } else { String() }
+        var high = 0.0
+        if let (_, what) = BLOCKS.find(|b| b.0 == name) {
+            if not what.contains("template:\"minecraft:structure_void\"") {
+                high = 16.0
+                if let (_, rest) = String(what).split_once("collision:[") {
+                    let (boxes, _) = rest.split_once("]]") ?? (String("]"), String())
+                    high = 0.0
+                    for box in boxes.split("[")[1..] {
+                        high = high.max(f64.parse(box.split(",")[4].trim_suffix("d")) ?? 16.0)
+                    }
+                }
+            }
+        }
+        high
+    })
+}
+
+/// Where in a piece one can stand, and where of that one gets to from its corner.
+fn free_places(blocks: List<usize>, high: List<f64>) -> (List<bool>, List<bool>) {
+    var shut: List<bool> = []
+    for i in 0usize..usize.wrap(SIDE * SIDE) {
+        let layer = usize.wrap(SIDE * SIDE)
+        shut.push(high[blocks[layer + i]] > 9.0 or high[blocks[2 * layer + i]] > 0.0)
+    }
+    let free = shut.map(|s| not s)
+    var reached = shut.map(|_| false)
+    reached[0] = true
+    var todo: List<(i32, i32)> = [(0, 0)]
+    shut[0] = true
+    while let (x, z) = todo.pop() {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let (nx, nz) = (x + dx, z + dz)
+            if nx >= 0 and nz >= 0 and nx < SIDE and nz < SIDE and not shut[usize.wrap(nz * SIDE + nx)] {
+                shut[usize.wrap(nz * SIDE + nx)] = true
+                reached[usize.wrap(nz * SIDE + nx)] = true
+                todo.push((nx, nz))
+            }
+        }
+    }
+    return (free, reached)
+}
+
+@test
+fn what_turns_can_turn_back() {
+    let all = every_piece()
+    assert(all.len() > 240, "only {all.len()} pieces have something that turns")
+    for (px, pz) in all {
+        let calm = made(px, pz)
+        var blocks = calm.copy()
+        var of: List<usize> = []
+        let (first, last) = changes_in(px, pz)
+        for n in first..last {
+            let cells = cells_of(n, px, pz)
+            assert(String(STATES[cells[0].wrong]).starts_with("nowhere:cursed_"), "nothing draws change {n}")
+            for c in cells {
+                let at = at_cell(c, px, pz)
+                assert(not of.contains(at), "two changes of the piece at {px} {pz} are in the same block")
+                of.push(at)
+                assert(calm[at] == c.right, "change {n} says {STATES[c.right]} is at {c.x} {c.y} {c.z}, and it's {STATES[calm[at]]}")
+                assert(c.right != c.wrong, "a block of change {n} doesn't change")
+                blocks[at] = c.wrong
+            }
+        }
+        assert(blocks != calm)
+        // and back, in another order
+        for n in first..last {
+            for c in cells_of(last - 1 - (n - first), px, pz) {
+                let at = at_cell(c, px, pz)
+                assert(blocks[at] == c.wrong)
+                blocks[at] = c.right
+            }
+        }
+        assert(blocks == calm, "the piece at {px} {pz} isn't as it was")
+    }
+}
+
+@test
+fn one_gets_through_however_much_has_turned() {
+    let high = heights()
+    for (px, pz) in every_piece() {
+        let calm = made(px, pz)
+        let (first, last) = changes_in(px, pz)
+        let (_, before) = free_places(calm, high)
+        // none, all, every other one, the rest, and as it goes with time
+        for how in 0..10 {
+            var blocks = calm.copy()
+            for n in first..last {
+                let on = if how == 0 { false } else if how == 1 { true } else if how < 4 { n % 2 == usize.wrap(how - 2) } else { turns_at(n, px, pz) <= how * 100 }
+                if on {
+                    for c in cells_of(n, px, pz) {
+                        blocks[at_cell(c, px, pz)] = c.wrong
+                    }
+                }
+            }
+            // what's between chairs without any of it can't be got to then either, and what's low enough to step on is still a part of what turned
+            let (free, reached) = free_places(blocks, high)
+            for i in 0usize..free.len() {
+                let same = blocks[i + 576] == calm[i + 576] and blocks[i + 1152] == calm[i + 1152]
+                assert(reached[i] or not free[i] or not before[i] or not same, "one can't get to {i % 24} {i / 24} in the piece at {px} {pz} any more, turned as in {how}")
+            }
+        }
+    }
+}
+
+@test
+fn the_level_is_made_with_all_of_it_right() {
+    for (px, pz) in every_piece() {
+        for state in made(px, pz) {
+            assert(not STATES[state].starts_with("nowhere:cursed_") and not STATES[state].starts_with("nowhere:filler"), "{STATES[state]} is there from the start")
+        }
+        let (first, last) = changes_in(px, pz)
+        for n in first..last {
+            assert(goes_to(String("never"), 20.0, 1000000, 100000) < turns_at(n, px, pz), "change {n} is there with never")
+            assert(goes_to(String("grows"), 20.0, 0, 0) < turns_at(n, px, pz), "change {n} is there as somebody comes in")
+            assert(goes_to(String("always"), 20.0, 0, 0) >= turns_at(n, px, pz), "change {n} isn't there with always")
+            assert(goes_to(String("grows"), 20.0, 24000, 0) >= turns_at(n, px, pz), "change {n} isn't there after all the time")
+        }
+    }
+}
+
+@test
+fn it_only_gets_worse() {
+    var last = 0
+    for ticks in 0..3000 {
+        let much = goes_to(String("grows"), 20.0, ticks * 10, ticks / 5)
+        assert(much >= last and much <= ALL, "it's {much} after {ticks * 10} ticks, and was {last}")
+        last = much
+    }
+    assert(last == ALL)
+    assert(goes_to(String("grows"), 20.0, 6000, 600) == 2 * goes_to(String("grows"), 20.0, 6000, 0), "it isn't twice as fast far out")
+    // pieces go wrong before there's anything that shouldn't be there, and it's the same each time
+    var (swaps, strays) = ((0, 0), (0, 0))
+    for (px, pz) in every_piece() {
+        let (first, end) = changes_in(px, pz)
+        for n in first..end {
+            let at = turns_at(n, px, pz)
+            assert(at == turns_at(n, px, pz))
+            if CHANGES[n].1 {
+                strays = (strays.0 + at, strays.1 + 1)
+            } else {
+                swaps = (swaps.0 + at, swaps.1 + 1)
+            }
+        }
+    }
+    assert(swaps.1 > 500 and strays.1 > 200, "{swaps.1} pieces and {strays.1} more things")
+    assert(strays.0 / strays.1 > swaps.0 / swaps.1 + 200, "they come at {strays.0 / strays.1} and the pieces turn at {swaps.0 / swaps.1}")
+}
+
+@test
+fn nothing_turns_in_view() {
+    var (hidden, seen) = (0, 0)
+    for (px, pz) in every_piece() {
+        let (first, last) = changes_in(px, pz)
+        var walls = Walls.around(f64(px * SIDE), f64(pz * SIDE))
+        for x in px * SIDE - 30..px * SIDE + 50 {
+            assert(walls.at(x, pz * SIDE + 7) == is_wall(x, pz * SIDE + 7), "the walls aren't where they are at {x} {pz * SIDE + 7}")
+        }
+        for n in first..last {
+            let p = Patch.of(cells_of(n, px, pz))
+            let (mx, mz) = ((p.x0 + p.x1) / 2.0, (p.z0 + p.z1) / 2.0)
+            for k in 0..24 {
+                let turn = f64(k) * PI / 12.0
+                let far = 4.0 + f64(k * 7 % 30)
+                let (x, z) = (mx + far * cos(turn), mz + far * sin(turn))
+                if is_wall(i32.saturate(x.floor()), i32.saturate(z.floor())) {
+                    continue
+                }
+                // straight there in small steps
+                var clear = true
+                for i in 0..200 {
+                    let part = f64(i) / 200.0
+                    let (ax, az) = (x + (mx - x) * part, z + (mz - z) * part)
+                    // not between two walls that only touch at a corner
+                    for (ox, oz) in [(0.05, 0.05), (-0.05, 0.05), (0.05, -0.05), (-0.05, -0.05)] {
+                        clear = clear and not is_wall(i32.saturate((ax + ox).floor()), i32.saturate((az + oz).floor()))
+                    }
+                }
+                let behind = behind_walls(mut walls, x, z, p)
+                assert(not behind or not in_view(mut walls, x, z, p))
+                assert(not clear or not behind, "one sees change {n} from {x} {z}, and it's said to be behind walls. It's at {p.x0} {p.z0} to {p.x1} {p.z1}")
+                hidden += if behind { 1 } else { 0 }
+                seen += if clear { 1 } else { 0 }
+                // whoever looks at it doesn't have it behind them
+                assert(not behind_back(x, z, ((mx - x) / far, (mz - z) / far), p))
+                assert(p.away(x, z) < 12.0 or behind_back(x, z, ((x - mx) / far, (z - mz) / far), p))
+            }
+        }
+    }
+    assert(hidden > 500 and seen > 500, "{hidden} hidden and {seen} seen")
 }
 
 /// The numbers in all of a model's lists with this name.

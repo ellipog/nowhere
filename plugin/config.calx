@@ -29,6 +29,10 @@ pub struct Config {
     pub stitcher_minutes: f64 = 24.0
     /// Whether the Stitcher eats those it catches, which they die of as `dying` says. Without this it only frightens them.
     pub stitcher_eats: bool = true
+    /// The furniture. "grows" has all of it be right when someone comes in, and more and more of it turn wrong the longer they stay and the further they go, but never where anyone sees it. With "always" all has turned from the start, and with "never" nothing does.
+    pub cursed: String = "grows"
+    /// Minutes someone has to stay until everything has turned that can. It's down to half of that for those who go far. If there are others near, the one who's been in there for longest counts.
+    pub cursed_minutes: f64 = 20.0
     /// The machines in there sell almond water, one bottle to a player every five minutes.
     pub almond_water: bool = true
     /// People can use the computers that are on. There's a board on them that everyone in there writes on, which /nowhere wipe empties.

@@ -1,7 +1,9 @@
 /// What there is to see of the level's furniture from somewhere, worked out from its plan: through a door, out of a lift, or just the models
-/// of one thing.
+/// of one thing. Only which of it has turned is looked up in the world.
 module views
 
+import calcite.{AbiError, RegionCtx, World}
+import changes.{cells_of, changes_in, is_there}
 import level.{BOTTOM, D, FURNITURE_FIRST, LAYERS as HIGH, LEVEL, STATES, W, WHEN, WITH_CHAIR, WITH_HOLE}
 import looks.{BARE, BARE_FIRST, LAYERS, LAYERS_FIRST, MODELS}
 import picks.{pick as choose, seed_at}
@@ -52,17 +54,33 @@ pub fn begins(o: Opening) -> (i32, i32) {
 }
 
 /// The states of the level in a piece that have some furniture to them: where each is, and its number.
-fn states_in(px: i32, pz: i32, found: mut List<(i32, i32, i32, usize)>) {
+fn states_in(ctx: RegionCtx, world: World, px: i32, pz: i32, found: mut List<(i32, i32, i32, usize)>) ! AbiError {
     let (column, row) = piece_at(px, pz)
     let set = set_at(px, pz)
     var taken: List<i32> = []
+    let (first, last) = changes_in(px, pz)
+    for n in first..last {
+        if try is_there(ctx, world, n, px, pz) {
+            for c in cells_of(n, px, pz) {
+                taken.push((c.y - BOTTOM) * 1024 + (c.z - pz * SIDE) * 32 + c.x - px * SIDE)
+                if LAYERS_FIRST[c.wrong + 1] > LAYERS_FIRST[c.wrong] {
+                    found.push((c.x, c.y, c.z, c.wrong))
+                }
+            }
+        }
+    }
+    let turned = taken.copy()
     if set != 0 {
         let piece = (set - 1) * usize.wrap(ACROSS * DOWN) + usize.wrap(row * ACROSS + column)
         for k in FURNITURE_FIRST[piece]..FURNITURE_FIRST[piece + 1] {
             let at = usize.wrap(W * D * HIGH) + k * 3
             let (a, b, c) = (i32(LEVEL[at]), i32(LEVEL[at + 1]), i32(LEVEL[at + 2]))
             let state = usize.wrap((b >> 5 << 8) | c)
-            taken.push((a >> 5) * 1024 + (b & 31) * 32 + (a & 31))
+            let place = (a >> 5) * 1024 + (b & 31) * 32 + (a & 31)
+            if turned.contains(place) {
+                continue
+            }
+            taken.push(place)
             if LAYERS_FIRST[state + 1] > LAYERS_FIRST[state] {
                 found.push((px * SIDE + (a & 31), BOTTOM + (a >> 5), pz * SIDE + (b & 31), state))
             }
@@ -143,7 +161,7 @@ impl Walls {
 }
 
 /// What there is to see behind an opening, the nearest first.
-pub fn behind(o: Opening) -> List<Thing> {
+pub fn behind(ctx: RegionCtx, world: World, o: Opening) -> List<Thing> ! AbiError {
     let (sx, sz) = begins(o)
     let (ax, az) = way(o.way)
     var walls = Walls.around(sx, sz)
@@ -153,7 +171,7 @@ pub fn behind(o: Opening) -> List<Thing> {
         for i in -2..3 {
             // none of those behind it
             if (i * ax + j * az) >= -1 {
-                states_in(px + i, pz + j, mut found)
+                try states_in(ctx, world, px + i, pz + j, mut found)
             }
         }
     }

@@ -22,7 +22,7 @@ import patches.{TALL, WIDE, matter, patches}
 import plain.{make_plain}
 import pieces.{ACROSS, DOWN, SIDE}
 import programs.{AMBER, CAMERA, COLOR, DEFRAG, LAND, GREEN, HALL, HEART, LOGO, MAP, PAPER, PONG, Program, STARS, WHITE, programs}
-import sheet.{LAYERS, LEVELS, WITH_CHAIR, WITH_HOLE, cables, lay}
+import sheet.{LAYERS, LEVELS, Sheet, WITH_CHAIR, WITH_HOLE, cables, lay}
 import std.math.{pow}
 
 const ROOT: str = "."
@@ -115,9 +115,54 @@ fn noisy(state: String) -> (usize, usize)? {
     return none
 }
 
+/// What can turn about the furniture, as the plugin has it: each change, the bytes of all their blocks, and the first change of each piece.
+fn changes_of(laid: mut Sheet, sets: List<Furniture>) -> (List<String>, List<u8>, List<String>) {
+    let bare = usize.wrap(W * D * LAYERS)
+    var changes: List<String> = []
+    var firsts: List<String> = []
+    var bytes: List<u8> = []
+    for (n, set) in sets.enumerate() {
+        for row in 0..DOWN {
+            for column in 0..ACROSS {
+                firsts.push("{changes.len()}")
+                for c in set.changes {
+                    if c.column != column or c.row != row {
+                        continue
+                    }
+                    changes.push("({bytes.len() / 5}, {c.stray})")
+                    var all: List<(i32, i32, i32, u16)> = []
+                    for t in c.come {
+                        all.push((t.x, t.y, t.z, laid.palette.of(t.state.copy())))
+                    }
+                    for t in c.gone {
+                        if not all.any(|a| a.0 == t.x and a.1 == t.y and a.2 == t.z) {
+                            all.push((t.x, t.y, t.z, laid.cells[usize.wrap(((t.y + 1) * D + t.z) * W + t.x)]))
+                        }
+                    }
+                    for (x, y, z, wrong) in all {
+                        let calm = i32(laid.cells[(n + 1) * bare + usize.wrap(((y + 1) * D + z) * W + x)])
+                        assert(calm < 2048)
+                        bytes.push(u8.wrap(x % SIDE | ((y + 1) << 5)))
+                        bytes.push(u8.wrap(z % SIDE | ((calm >> 8) << 5)))
+                        bytes.push(u8.wrap(calm))
+                        bytes.push(u8.wrap(i32(wrong) >> 8))
+                        bytes.push(u8.wrap(wrong))
+                    }
+                }
+            }
+        }
+    }
+    firsts.push("{changes.len()}")
+    changes.push("({bytes.len() / 5}, false)")
+    return (changes, bytes, firsts)
+}
+
 /// Writes the blocks and the level where the plugin builds them in.
 fn plugin(l: Level, sets: List<Furniture>) ! Error {
-    let laid = lay(l, sets)
+    var laid = lay(l, sets)
+    let bare = usize.wrap(W * D * LAYERS)
+    // before the states are written, as the changes have some that nothing else has
+    let (changes, cells, first_changes) = changes_of(mut laid, sets)
     var out = String()
     out.push_str("// Made by backrooms/tools/build.calx.\n\n/// Blocks across the sheet all the pieces are on, and down it.\npub const W: i32 = {W}\npub const D: i32 = {D}\n/// The carpet's own height.\npub const BOTTOM: i32 = {FLOOR_Y - 1}\npub const LAYERS: i32 = {LAYERS}\n\n")
     let all = blocks()
@@ -132,7 +177,6 @@ fn plugin(l: Level, sets: List<Furniture>) ! Error {
     let when = laid.palette.when.map(|w| "({w.0}, {w.1})")
     out.push_str("]\n\npub const WITH_CHAIR: u8 = {WITH_CHAIR}\npub const WITH_HOLE: u8 = {WITH_HOLE}\n\n/// When each of them is there, if that isn't always, and which is there otherwise.\npub const WHEN: [(u8, u16); {when.len()}] = [{when.join(", ")}]\n")
     // the bare level, of which there's a byte for each block, and then what each set puts in each piece
-    let bare = usize.wrap(W * D * LAYERS)
     var bytes: List<u8> = []
     for c in laid.cells[..bare] {
         assert(c < 256)
@@ -164,6 +208,9 @@ fn plugin(l: Level, sets: List<Furniture>) ! Error {
     firsts.push("{many}")
     out.push_str("\n/// The bare level's blocks, a layer at a time from the carpet up, north to south and west to east. Then the furniture, set by set and piece by piece, three bytes for each block of it: five bits for how far east and three for which layer, five for how far south and three for the state's highest, and the rest of that.\npub const LEVEL: [u8; {bytes.len()}] = embed(\"level.bin\")\n")
     out.push_str("\n/// The first of each piece's blocks of furniture, and one more for where the last ends.\npub const FURNITURE_FIRST: [usize; {firsts.len()}] = [{firsts.join(", ")}]\n")
+    out.push_str("\n/// The blocks of what can turn, five bytes for each: where it is as in the furniture, with the number of the state that's there while all is right, and then the number of the one that comes, its highest bits first.\npub const TURNS: [u8; {cells.len()}] = embed(\"turns.bin\")\n")
+    out.push_str("\n/// Each change: the first of its blocks, and whether it's one more thing and not another instead of one. And one more for where the last ends.\npub const CHANGES: [(usize, bool); {changes.len()}] = [{changes.join(", ")}]\n")
+    out.push_str("\n/// The first change of each piece, set by set, and one more for where the last ends.\npub const CHANGES_FIRST: [usize; {first_changes.len()}] = [{first_changes.join(", ")}]\n")
     var ways: List<String> = []
     var first: List<String> = []
     var buzzing: List<String> = []
@@ -209,6 +256,7 @@ fn plugin(l: Level, sets: List<Furniture>) ! Error {
     out.push_str("\n/// The first of each piece's, set by set, and one more for where the last ends.\npub const NOISY_FIRST: [usize; {first.len()}] = [{first.join(", ")}]\n")
     try write_text("{ROOT}/../plugin/level.calx", out)
     try write("{ROOT}/../plugin/level.bin", bytes)
+    try write("{ROOT}/../plugin/turns.bin", cells)
     // the plugin picks the pieces by the same rule
     try write_text("{ROOT}/../plugin/pieces.calx", (try read_text("{ROOT}/tools/pieces.calx")) ?? panic("pieces.calx is not text"))
 }

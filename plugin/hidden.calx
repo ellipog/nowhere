@@ -1,0 +1,159 @@
+/// Whether anyone could see something in the level, worked out from its walls.
+module hidden
+
+import changes.{Cell}
+import level.{D, LEVEL, STATES, W}
+import pieces.{SIDE, piece_at}
+import plan.{is_wall}
+
+/// How far off something is that turns behind somebody's back, and how far around it has to be: the cosine of 120 degrees.
+const BACK: f64 = 10.0
+const AROUND: f64 = -0.5
+/// How far someone gets while their game hears of a change.
+const STEP: f64 = 1.2
+const HALF: f64 = 0.5
+
+/// What something in the level can be behind, on the ground.
+pub struct Patch {
+    pub x0: f64
+    pub z0: f64
+    pub x1: f64
+    pub z1: f64
+}
+
+impl Patch {
+    pub fn of(cells: List<Cell>) -> Patch {
+        var p = Patch { x0: 1.0e9, z0: 1.0e9, x1: -1.0e9, z1: -1.0e9 }
+        for c in cells {
+            p.x0 = p.x0.min(f64(c.x))
+            p.z0 = p.z0.min(f64(c.z))
+            p.x1 = p.x1.max(f64(c.x + 1))
+            p.z1 = p.z1.max(f64(c.z + 1))
+        }
+        return p
+    }
+
+    /// How far a place is from it.
+    pub fn away(self, x: f64, z: f64) -> f64 {
+        let (dx, dz) = ((self.x0 - x).max(x - self.x1).max(0.0), (self.z0 - z).max(z - self.z1).max(0.0))
+        return (dx * dx + dz * dz).sqrt()
+    }
+}
+
+fn floor(v: f64) -> i32 {
+    return i32.saturate(v.floor())
+}
+
+/// Pieces each way the walls are known of.
+const REACH: i32 = 8
+const ACROSS_ALL: i32 = 2 * REACH + 1
+
+/// The walls around a place. It's the same as `is_wall` in plan.calx, which works out anew for each block which piece it's in.
+pub struct Walls {
+    px: i32
+    pz: i32
+    /// Where on the sheet each of the pieces begins, or -1 as long as nobody asked.
+    pieces: List<(i32, i32)>
+    wall: u8
+}
+
+impl Walls {
+    pub fn around(x: f64, z: f64) -> Walls {
+        var pieces: List<(i32, i32)> = []
+        for _ in 0..ACROSS_ALL * ACROSS_ALL {
+            pieces.push((-1, -1))
+        }
+        var wall = 0u8
+        for (n, state) in STATES.enumerate() {
+            if state == "nowhere:wall" {
+                wall = u8.wrap(n)
+                break
+            }
+        }
+        return Walls { px: floor(x).floor_div(SIDE) - REACH, pz: floor(z).floor_div(SIDE) - REACH, pieces: pieces, wall: wall }
+    }
+
+    pub fn at(mut self, x: i32, z: i32) -> bool {
+        let (px, pz) = (x.floor_div(SIDE), z.floor_div(SIDE))
+        let (i, k) = (px - self.px, pz - self.pz)
+        if i < 0 or k < 0 or i >= ACROSS_ALL or k >= ACROSS_ALL {
+            return is_wall(x, z)
+        }
+        let n = usize.wrap(k * ACROSS_ALL + i)
+        if self.pieces[n].0 < 0 {
+            let (column, row) = piece_at(px, pz)
+            self.pieces[n] = (column * SIDE, row * SIDE)
+        }
+        let (left, top) = self.pieces[n]
+        return LEVEL[usize.wrap((2 * D + top + z - pz * SIDE) * W + left + x - px * SIDE)] == self.wall
+    }
+}
+
+/// Whether there's a wall between two places.
+fn blocked(walls: mut Walls, from: (f64, f64), to: (f64, f64)) -> bool {
+    let (dx, dz) = (to.0 - from.0, to.1 - from.1)
+    var (x, z) = (floor(from.0), floor(from.1))
+    let (each_x, each_z) = (1.0 / dx.abs().max(1.0e-9), 1.0 / dz.abs().max(1.0e-9))
+    var next_x = each_x * (if dx > 0.0 { f64(x) + 1.0 - from.0 } else { from.0 - f64(x) })
+    var next_z = each_z * (if dz > 0.0 { f64(z) + 1.0 - from.1 } else { from.1 - f64(z) })
+    while next_x.min(next_z) < 1.0 {
+        if next_x < next_z {
+            x += if dx > 0.0 { 1 } else { -1 }
+            next_x += each_x
+        } else {
+            z += if dz > 0.0 { 1 } else { -1 }
+            next_z += each_z
+        }
+        if walls.at(x, z) {
+            return true
+        }
+    }
+    return false
+}
+
+/// Whether there's nothing between somebody and the middle of something, which is quick to find out.
+pub fn in_view(walls: mut Walls, x: f64, z: f64, p: Patch) -> bool {
+    return not blocked(mut walls, (x, z), ((p.x0 + p.x1) / 2.0, (p.z0 + p.z1) / 2.0))
+}
+
+/// Whether walls hide something from everywhere somebody can get to in a moment.
+pub fn behind_walls(walls: mut Walls, x: f64, z: f64, p: Patch) -> bool {
+    // a model can reach a little out of its blocks
+    let (x0, z0, x1, z1) = (p.x0 - 0.3, p.z0 - 0.3, p.x1 + 0.3, p.z1 + 0.3)
+    let (across, down) = (i32.saturate(((x1 - x0) / 0.35).ceil()), i32.saturate(((z1 - z0) / 0.35).ceil()))
+    for (ex, ez) in [(x, z), (x + STEP, z), (x - STEP, z), (x, z + STEP), (x, z - STEP), (x + HALF, z + HALF), (x - HALF, z - HALF), (x + HALF, z - HALF), (x - HALF, z + HALF)] {
+        if (ex != x or ez != z) and (walls.at(floor(ex), floor(ez)) or blocked(mut walls, (x, z), (ex, ez))) {
+            continue
+        }
+        for k in 0..down + 1 {
+            for i in 0..across + 1 {
+                if k != 0 and k != down and i != 0 and i != across {
+                    continue
+                }
+                var to = (x0 + (x1 - x0) * f64(i) / f64(across), z0 + (z1 - z0) * f64(k) / f64(down))
+                if walls.at(floor(to.0), floor(to.1)) {
+                    // what's in a wall is only seen from where it comes out of it
+                    to = (to.0.max(p.x0 + 0.05).min(p.x1 - 0.05), to.1.max(p.z0 + 0.05).min(p.z1 - 0.05))
+                }
+                if not blocked(mut walls, (ex, ez), to) {
+                    return false
+                }
+            }
+        }
+    }
+    return true
+}
+
+/// Whether something is well behind somebody who looks a way.
+pub fn behind_back(x: f64, z: f64, ahead: (f64, f64), p: Patch) -> bool {
+    if p.away(x, z) < BACK {
+        return false
+    }
+    for (cx, cz) in [(p.x0 - 0.5, p.z0 - 0.5), (p.x1 + 0.5, p.z0 - 0.5), (p.x0 - 0.5, p.z1 + 0.5), (p.x1 + 0.5, p.z1 + 0.5)] {
+        let (dx, dz) = (cx - x, cz - z)
+        if (dx * ahead.0 + dz * ahead.1) / (dx * dx + dz * dz).sqrt().max(0.01) > AROUND {
+            return false
+        }
+    }
+    return true
+}

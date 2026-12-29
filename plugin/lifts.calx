@@ -10,6 +10,7 @@ import calcite.kit.{TaskOn, from_bytes, to_bytes}
 import around.{missed, those_in}
 import config.{Config}
 import cover.{cover}
+import curses.{GOES, hold, of_guest, settle}
 import load.{spend}
 import mirror.{Guest, Image, Looks, UP_AT, go, go_ahead, leave, look_away, look_in, none_ahead, stand, stand_ahead, visit, wipe}
 import noises.{AHEAD, EYES, Ears, floor, quiet}
@@ -23,7 +24,7 @@ import sounds.{chance, play}
 import std.math.{PI, atan2, cos, sin}
 import std.nbt.{parse_snbt}
 import things.{keeps, reveal}
-import views.{AT_ONCE, Opening, Thing, behind, car_of}
+import views.{AT_ONCE, Opening, Thing, begins, behind, car_of}
 
 /// How long one of the shader's rounds takes, and how much earlier a block changes, so every client has it by then.
 const ROUND: i64 = 64
@@ -172,6 +173,10 @@ pub struct Lifts {
 
 /// Ticks without anything looking after a lift that does something, until it gets somebody new for that.
 const LOST: i64 = 30
+/// Ticks before its doors open that the rooms before a lift that comes in are as they should be, and how long they stay so each time
+/// that's asked for.
+const SETTLES: i64 = 12
+const STAYS_SO: i64 = 40
 
 /// The lift someone rides in, whether they've just been set over to it from another, and whether they've just walked out.
 @session(per: Owner.Player)
@@ -538,6 +543,9 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
     if l.does == NEARS and l.at - now == 90 and (try Config.get(ctx)).figure_minutes > 0.0 and (try chance(ctx)) < 0.3 {
         try somebody(ctx, world, mut l)
     }
+    if l.does == NEARS and l.at - now <= SETTLES {
+        try settle_there(ctx, world, l, now)
+    }
     if l.does == RIDES and l.found and l.at - now < 20 {
         // so their game has it by then
         for r in l.riders {
@@ -572,6 +580,22 @@ fn next(ctx: RegionCtx, world: World, l: mut Lift, now: i64) ! AbiError {
         try show(ctx, world, l.spot, "lift")
         try shut(ctx, world, l.spot)
         l.does = IDLE
+    }
+}
+
+/// Has the rooms before a lift be as they should be for those in its car, just before its doors open, and stay that way.
+fn settle_there(ctx: RegionCtx, world: World, l: Lift, now: i64) ! AbiError {
+    var guest = (0, 0)
+    for r in l.riders {
+        let its = try of_guest(ctx, try ctx.player_by_uuid(r.who))
+        guest = if its.0 > guest.0 { its } else { guest }
+    }
+    let (x, z) = begins(opening(l.spot, 3))
+    try hold(ctx, world, x, z, now, STAYS_SO)
+    let part = i32.wrap(now - l.at + SETTLES)
+    if part < GOES {
+        let (ax, az) = l.spot.ahead()
+        try settle(ctx, world, x, z, (i32.saturate(ax), i32.saturate(az)), part, guest, now)
     }
 }
 
@@ -613,6 +637,8 @@ fn view(ctx: RegionCtx, world: World, l: Lift, now: i64) ! AbiError {
         }
     }
     let o = opening(l.spot, does)
+    let (sx, sz) = begins(o)
+    try hold(ctx, world, sx, sz, now, STAYS_SO)
     // only so many sets at a time. More can be too much for a tick, and then all of it would be lost, again and again
     var gave = 0
     var all: List<Thing>? = none
@@ -622,7 +648,7 @@ fn view(ctx: RegionCtx, world: World, l: Lift, now: i64) ! AbiError {
         for there in [false, true] {
             if not (try keeps(ctx, p, o, there, now, 12)) and gave < AT_ONCE {
                 if all == none {
-                    all = some(behind(o))
+                    all = some(try behind(ctx, world, o))
                 }
                 try reveal(ctx, p, o, all!, there, now, 12)
                 gave += 1

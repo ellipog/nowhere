@@ -9,6 +9,7 @@ import belongings.{give_back, put_away}
 import config.{Admin, Config}
 import copier.{tidy}
 import cover.{Drawn, cover, for_sodium, uncover}
+import curses.{Turns, haunt}
 import doors.{mend}
 import figure.{forget, watch}
 import glasses.{look_around}
@@ -516,6 +517,8 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         if inside.inside {
             // whoever comes near their wall may be about to go, and shouldn't get to see what's behind it while the place out there loads
             let wall = try comes_out(ctx, inside.slip)
+            let far = (at.x - f64(wall.x)).abs().max((at.z - f64(wall.z)).abs())
+            inside.far = inside.far.max(i32.saturate(far))
             if (at.x - f64(wall.x)).abs() < 7.0 and (at.z - f64(wall.z)).abs() < 7.0 {
                 if let ok(there) = ctx.world_by_name(inside.from.world.copy()) {
                     _ = try ready(ctx, there, floor(inside.from.x), floor(inside.from.z))
@@ -537,6 +540,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try clear_away(ctx, p, now, false)
         try wade(ctx, p, at, now)
         try look_around(ctx, p, at)
+        try haunt(ctx, p, world, at, inside, cfg, now)
         try mend(ctx, world, at, now)
         try tidy(ctx, world, at, now)
         if not (try ride_on(ctx, world, p, at, now)) {
@@ -593,6 +597,7 @@ fn look(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try silence(ctx, p)
         try Ears.clear(ctx, p)
         try forget(ctx, p)
+        try Turns.clear(ctx, p)
         try gone(ctx, p)
         try drop(ctx, p)
         try stand_up(ctx, p)

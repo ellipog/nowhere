@@ -19,7 +19,7 @@ pub const WITH_CHAIR: u8 = 1
 pub const WITH_HOLE: u8 = 2
 
 impl Palette {
-    fn of(mut self, state: own String) -> u16 {
+    pub fn of(mut self, state: own String) -> u16 {
         return self.sometimes(state, ALWAYS, 0)
     }
 

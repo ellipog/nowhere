@@ -27,6 +27,7 @@
 //   car=5,9,waiting   the car over the lift whose left block is at that x and z, 136 blocks up, and what it does: shut, waiting,
 //                     leaving, arriving or there
 //   plain     as it looks to those whose game doesn't use the pack's shaders, such as with Sodium
+//   cursed    with all of the furniture turned that can. Looking for some of the cursed furniture has it so too
 //   timing    says how long the graphics card takes, with what's behind the walls drawn too
 //   count     says how many faces each kind of block has around there
 
@@ -42,7 +43,7 @@ import camcorder.{Camcorder}
 import gl.{Gl}
 import faces.{Side, V, applied, shown, sides_of, split}
 import footprint.{Made, all_made}
-import furnish.{furnish_with}
+import furnish.{all_wrong, furnish_with}
 import level.{FLOOR_Y, filled, make}
 import picks.{pick, seed_at}
 import pieces.{SIDE}
@@ -308,6 +309,8 @@ fn main() ! Error {
     // what's left of the arguments without the words that say how
     var given: List<String> = []
     var (cam, count_them, timing, plain) = (false, false, false, false)
+    // whether everything that can be wrong is. Looking for some of the cursed furniture has it so too
+    var cursed = args().any(|a| a.starts_with("cursed_"))
     var seconds = 24.0
     var dark = 0.0
     var zoom = 1.0
@@ -324,6 +327,8 @@ fn main() ! Error {
             timing = true
         } else if a == "plain" {
             plain = true
+        } else if a == "cursed" {
+            cursed = true
         } else if a == "count" {
             count_them = true
         } else if let ("to", s) = a.split_once("=") {
@@ -361,7 +366,8 @@ fn main() ! Error {
     assert(level.width() == WIDE and level.height() == TALL)
     let l = make(1)
     let wrong = all_made()
-    var world = World { laid: lay(l, furnish_with(l, 1, wrong)), more: Map() }
+    let sets = furnish_with(l, 1, wrong)
+    var world = World { laid: lay(l, if cursed { all_wrong(sets) } else { sets }), more: Map() }
     var states = world.laid.palette.states.copy()
     if lifts.len() > 0 {
         states = states.map(|s| s.replace("nowhere:lift[", "nowhere:lift_{lifts}["))

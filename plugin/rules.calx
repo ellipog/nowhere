@@ -11,7 +11,7 @@ pub struct Rule {
 }
 
 /// Those a block can have.
-pub const NAMES: [str; 9] = ["private", "group_seconds", "time_limit", "dying", "items", "back_through_the_wall", "other_peoples_walls", "exits_to_find", "building"]
+pub const NAMES: [str; 11] = ["private", "group_seconds", "time_limit", "dying", "items", "back_through_the_wall", "other_peoples_walls", "exits_to_find", "building", "cursed", "cursed_minutes"]
 /// What to write for one to go by the file again.
 pub const DEFAULT: str = "default"
 
@@ -21,7 +21,8 @@ fn words_of(name: String) -> List<str> {
         "private" => ["nobody", "each", "group"],
         "dying" => ["stay", "leave", "normal"],
         "items" => ["keep", "wait"],
-        "group_seconds" | "time_limit" => [],
+        "cursed" => ["grows", "always", "never"],
+        "group_seconds" | "time_limit" | "cursed_minutes" => [],
         _ => ["true", "false"],
     }
 }
@@ -84,6 +85,8 @@ pub fn over(cfg: own Config, rules: List<Rule>) -> Config {
             "other_peoples_walls" => c.other_peoples_walls = yes,
             "exits_to_find" => c.exits_to_find = yes,
             "building" => c.building = yes,
+            "cursed" => c.cursed = r.value.copy(),
+            "cursed_minutes" => c.cursed_minutes = if let n = number(r.value) { f64(n) } else { c.cursed_minutes },
             _ => {},
         }
     }
