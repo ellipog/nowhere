@@ -42,6 +42,18 @@ vec4 matter = vec4(0.0);
 // How far it is from a floor to what it shows, or 0 if it shows nothing.
 float in_floor = 0.0;
 
+#if defined(ALPHA_CUTOUT) && !defined(ROOMS_ONLY) && !defined(THINGS)
+// What a wet floor shows of a piece of furniture is drawn in two goes: first the piece, and then the floor before it, with that in place of
+// what it would show. So the second is the same as the floor around it.
+#define IN_FLOORS
+const int AS_IT_IS = 0;
+const int SHOWN = 1;
+const int SHOWS = 2;
+int go = AS_IT_IS;
+// What came of the first
+vec3 shown_there = vec3(0.0);
+#endif
+
 #ifdef THINGS
 // How much further off a place is than what shows it, for the mirror in a car.
 float further_in = 0.0;
@@ -79,9 +91,9 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
     // it's that, or something small of the rooms. Those themselves aren't among it
     bool furniture = texel.y >= SHINY.y;
     const bool rooms = false;
-#elif defined(ALPHA_CUTOUT) && !defined(ROOMS_ONLY)
+#elif defined(IN_FLOORS)
     // its pictures are see-through, so the game draws it by itself, with a program that's this one without the rest
-    const bool furniture = true;
+    bool furniture = go != SHOWS;
     const bool rooms = true;
 #else
     const bool furniture = false;
@@ -551,7 +563,11 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         // never into the wall it comes from
         r += n * max(0.004 - dot(r, n), 0.0) * 2.0;
         vec3 faces;
+#ifdef IN_FLOORS
+        vec4 shows = go == SHOWS ? vec4(shown_there, 1.0) : traced(atlas, corner, out_, base, eye, r, look.rough, now, faces);
+#else
         vec4 shows = traced(atlas, corner, out_, base, eye, r, look.rough, now, faces);
+#endif
         c = mix(c, shows.rgb * mix(1.0, corner_dark, 0.6), much);
         in_floor = over && look.gloss > 0.25 ? shows.a : 0.0;
         c += torch * look.gloss * 6.0 * pow(straight, 1.0 / (look.rough * look.rough * 4.0 + 0.0008));
@@ -570,5 +586,10 @@ vec3 draw_level(sampler2D atlas, ivec2 corner, vec2 texcoord, vec3 p, ivec2 base
         c += seen * shine * (0.02 + 0.5 * pow(slant, 5.0)) * 0.55;
     }
 
+#ifdef IN_FLOORS
+    if (go == SHOWN) {
+        return c;
+    }
+#endif
     return glows > 0.5 ? lamp_color : min(expose(through_air(c, dist, light.r, now)), vec3(0.98));
 }

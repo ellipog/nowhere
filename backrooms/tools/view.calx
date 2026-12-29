@@ -442,10 +442,11 @@ fn main() ! Error {
     var both: List<u32> = []
     for after in 0usize..3 {
         var places = try terrain("vsh", after, jar)
+        var surface = try terrain("fsh", after, jar)
         if area.len() > 0 {
             places = places.replace("AREAS[int(pick(nearest, 79u) % 16u)]", area)
+            surface = surface.replace("AREAS[int(pick(nearest, 79u) % 16u)]", area)
         }
-        var surface = try terrain("fsh", after, jar)
         if runs.len() > 0 {
             let which = if runs == "all" { String("int(now.time / 1000.0)") } else { runs.copy() }
             surface = surface.replace("int which = ward ?", "int which = {which}; int unused_ = ward ?")

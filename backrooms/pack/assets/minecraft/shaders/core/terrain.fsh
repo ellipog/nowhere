@@ -9,6 +9,10 @@
 #include <minecraft:texture_sampling.glsl>
 #include <minecraft:oit.glsl>
 #include <backrooms:pieces.glsl>
+#ifdef ALPHA_CUTOUT
+#include <backrooms:cables.glsl>
+#include <backrooms:sparks.glsl>
+#endif
 #include <backrooms:lamps.glsl>
 #include <backrooms:water.glsl>
 #include <backrooms:level.glsl>
@@ -120,8 +124,11 @@ void main() {
     vec2 tx = dFdx(uv);
     vec2 ty = dFdy(uv);
 #ifdef ALPHA_CUTOUT
-    vec2 mirrored_on = on_floor(vec3(camera_place.x, -camera_place.y, camera_place.z), vec3(0.0), float(CameraBlockPos.y - 64) - CameraOffset.y, vec2(CameraBlockPos.xz % 240) - CameraOffset.xz);
-    float mirrored_wide = max(max(length(dFdx(mirrored_on)), length(dFdy(mirrored_on))), 0.0005);
+    // for what a wet floor shows: where on the floor one sees it, from the camera
+    float over_it = float(CameraBlockPos.y - 64) - CameraOffset.y;
+    vec3 on_it = vec3(on_floor(vec3(camera_place.x, -camera_place.y, camera_place.z), vec3(0.0), over_it, vec2(0.0)), -over_it).xzy;
+    vec3 on_x = dFdx(on_it);
+    vec3 on_y = dFdy(on_it);
 #endif
     ivec2 corner;
 #ifdef ALPHA_CUTOUT
@@ -135,14 +142,18 @@ void main() {
             return;
         }
 #ifdef ALPHA_CUTOUT
-        vec3 seen = vec3(camera_place.x, -camera_place.y, camera_place.z);
         vec2 dark = level_dark;
+        // the floor as one sees it there
+        vec3 floor_place = vec3(0.0);
+        ivec2 floor_cell = ivec2(0);
+        vec2 floor_area = vec2(0.0);
         if (dark.x > 1.5) {
             dark.x -= 2.0;
-            // As much of its pixels as the floor there shows of anything. They're spread so that any few next to each other have the right share, as
-            // the camcorder makes one of those
-            float one = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * floor(fract(GameTime * 1200.0) * 60.0), vec2(0.06711056, 0.00583715))));
-            if (one > shown_of(level_area, normalize(seen), mirrored_on, mirrored_wide)) {
+            go = SHOWN;
+            floor_place = vec3(vec2(CameraBlockPos.xz - level_base) - CameraOffset.xz + on_it.xz, 0.0).xzy;
+            floor_cell = ivec2(floor(floor_place.xz));
+            floor_area = area_at(level_base + floor_cell, floor_place.xz - vec2(floor_cell));
+            if (shown_of(floor_area, normalize(on_it), floor_place.xz, max(max(length(on_x), length(on_y)), 0.0005)) <= 0.0) {
                 discard;
             }
         }
@@ -157,7 +168,36 @@ void main() {
         seen_from = level_from;
         matter = level_matter;
 #endif
+#ifdef ALPHA_CUTOUT
+        vec2 on_sheet = uv;
+        vec3 place = level_place;
+        vec3 eye = camera_place;
+        int sets = level_sets;
+        // it's in a loop so that all of this is in the program only once
+        for (int left = go == SHOWN ? 2 : 1; left > 0; left--) {
+            vec3 c = draw_level(Sampler0, corner, on_sheet, place, level_base, eye, level_lit, sets, px, py, tx, ty, now);
+            fragColor = vec4(c, 1.0);
+            if (left == 2) {
+                // the air on the way, as for all that's mirrored
+                float far = max(length(camera_place) - length(on_it), 0.0);
+                shown_there = mix(c, vec3(0.30, 0.26, 0.13) * min(c.r * 2.0, 1.0), 1.0 - exp(-far * 0.02));
+                go = SHOWS;
+                // anywhere in the carpet's part of the texture
+                on_sheet = (vec2(corner) + vec2(1280.0, 256.0)) / vec2(textureSize(Sampler0, 0));
+                place = floor_place;
+                eye = on_it;
+                sets = sets_around(level_base + floor_cell);
+                px = on_x;
+                py = on_y;
+                now = now_at(floor_area, dark, ahead, GameTime * 1200.0);
+                now.flash = sparks_at(level_base + floor_cell, vec3(floor_place.xz - vec2(floor_cell), 0.0).xzy, GameTime * 1200.0);
+                seen_from = vec3(0.0);
+                matter = vec4(0.0);
+            }
+        }
+#else
         fragColor = vec4(draw_level(Sampler0, corner, uv, level_place, level_base, camera_place, level_lit, level_sets, px, py, tx, ty, now), 1.0);
+#endif
 #ifndef ALPHA_CUTOUT
         // Water and polished floors are as deep as what they show, so somebody's image stands before that and only there. See puddles.calx
         float dist = length(camera_place);
