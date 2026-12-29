@@ -146,6 +146,9 @@ public final class Rig {
                 String[] at = rest.split(" ");
                 mc.gameMode.startDestroyBlock(new BlockPos(Integer.parseInt(at[0]), Integer.parseInt(at[1]), Integer.parseInt(at[2])), Direction.UP);
             }
+            // whose eyes it sees with, and what could keep it from moving
+            case "state" -> System.out.println("[rig] eyes " + mc.getCameraEntity() + " self " + mc.player + " same " + (mc.getCameraEntity() == mc.player)
+                + " health " + mc.player.getHealth() + " mode " + mc.gameMode.getPlayerMode() + " screen " + mc.gui.screen() + " riding " + mc.player.getVehicle());
             case "quit" -> mc.stop();
             case "shot" -> {
                 busy = true;
