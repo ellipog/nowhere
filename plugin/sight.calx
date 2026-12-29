@@ -80,16 +80,6 @@ pub fn begin(ctx: RegionCtx, p: Player, from: Sight, ticks: usize) ! AbiError {
     try send(ctx, p, CAMERA, see)
 }
 
-/// How many ticks it takes to get somewhere from now on.
-pub fn quicken(ctx: RegionCtx, p: Player, ticks: usize) ! AbiError {
-    var data: List<u8> = []
-    varint(mut data, NUMBER)
-    data.extend([TICKS, 1])
-    varint(mut data, ticks)
-    data.push(255)
-    try send(ctx, p, DATA, data)
-}
-
 /// Goes on to somewhere else.
 pub fn go_to(ctx: RegionCtx, p: Player, to: Sight) ! AbiError {
     var out: List<u8> = []

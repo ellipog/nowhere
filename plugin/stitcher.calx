@@ -11,12 +11,13 @@ import crawl.{Crawler, Room, Stance, Want}
 import doll.{PARTS, Piece, show as show_doll}
 import glasses.{Glass}
 import hunt.{FREEZES, Hunt, Prey, STRIKES}
+import lens.{Lens}
 import lifts.{CarGlass}
 import load.{room}
 import mirror.{put_text}
 import noises.{EYES, floor}
 import plan.{is_wall}
-import sight.{ADD, DATA, REMOVE, Sight, begin, end, go_to, home, quicken, send, varint}
+import sight.{ADD, DATA, REMOVE, Sight, begin, end, go_to, home, send, varint}
 import sounds.{chance, play}
 import terminal.{Screen}
 import std.bytes.{put_f32_be, put_f64_be, put_i32_be}
@@ -232,6 +233,7 @@ pub struct Eaten {
     pub yaw: f64 = 0.0
     /// Steps since it caught them, up to when they're taken up there.
     pub steps: i32 = 0
+    pub lens: Lens = Lens {}
     /// The camera that gives them their own eyes back, or 0 while it still has them.
     pub camera: u64 = 0
 }
@@ -258,6 +260,8 @@ pub struct Stitcher {
     pub was_x: f64 = 0.0
     pub was_z: f64 = 0.0
     pub breath: i64 = 0
+    /// When its throat goes next.
+    pub croaks: i64 = 0
     pub ran: i64 = 0
 }
 
@@ -447,6 +451,7 @@ fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     }
     let was = s.mind.mood
     let was_sharp = s.body.sharp()
+    let had = s.has
     var pace = 0.0
     if s.has {
         let here = s.body.spot()
@@ -490,7 +495,23 @@ fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     try draw(ctx, mut s, den, around, them)
 
     let head = jaws(s) + corner
-    if s.mind.mood == STRIKES and s.body.sharp() and not was_sharp {
+    if s.has and not had {
+        // all of it at once: it lands, and it lets them know
+        try heard(ctx, s, them, "slam", head, 1.0, 0.9 + 0.15 * try chance(ctx))
+        try heard(ctx, s, them, "shriek", head, 0.9, 0.85 + 0.2 * try chance(ctx))
+        s.breath = now + 14
+    } else if s.has and s.body.swallowed() {
+        try heard(ctx, s, them, "gulp", head, 1.0, 0.85 + 0.15 * try chance(ctx))
+    } else if s.has and s.breath != 0 and now > s.breath and s.body.darkness() < 0.8 {
+        // once is enough of that
+        s.breath = 0
+        try heard(ctx, s, them, "choke", head, 0.75, 0.92 + 0.16 * try chance(ctx))
+    } else if not s.has and now > s.croaks and s.mind.mood != STRIKES {
+        if s.croaks != 0 {
+            try heard(ctx, s, them, "croak", head, 0.55, 0.85 + 0.3 * try chance(ctx))
+        }
+        s.croaks = now + 90 + i64.saturate(170.0 * try chance(ctx))
+    } else if s.mind.mood == STRIKES and s.body.sharp() and not was_sharp {
         try heard(ctx, s, them, "lash", head, 1.0, 0.8 + 0.25 * try chance(ctx))
     } else if s.mind.mood == FREEZES and was != FREEZES and now > s.breath {
         s.breath = now + 100
@@ -498,7 +519,10 @@ fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     } else if s.body.slammed() {
         try heard(ctx, s, them, "slam", head, 1.0, 0.85 + 0.25 * try chance(ctx))
     } else if s.has and s.body.crunched() {
-        try heard(ctx, s, them, "clench", head, 1.0, 0.55 + 0.2 * try chance(ctx))
+        try heard(ctx, s, them, "clench", head, 1.0, 0.88 + 0.24 * try chance(ctx))
+        if (try chance(ctx)) < 0.55 {
+            try heard(ctx, s, them, "tear", head, 0.8, 0.85 + 0.3 * try chance(ctx))
+        }
     }
     let feet = s.body.stepped()
     if not feet.is_empty() {
@@ -532,7 +556,7 @@ fn have(ctx: RegionCtx, s: mut Stitcher, one: Someone, corner: Point) ! AbiError
     s.has = true
     s.mind.eats()
     s.body.catch(one.at, one.yaw)
-    try (Eaten { x: feet.x, y: feet.y, z: feet.z, yaw: one.yaw }).put(ctx, one.player)
+    try (Eaten { x: feet.x, y: feet.y, z: feet.z, yaw: one.yaw, lens: Lens.new(one.eyes(), one.yaw, one.pitch) }).put(ctx, one.player)
     // their game goes on adding the height of their eyes to where the camera is for a moment, so it begins that much lower
     try begin(ctx, one.player, Sight { x: feet.x, y: feet.y, z: feet.z, yaw: one.yaw, pitch: one.pitch }, usize.wrap(EVERY))
     // that halves with every tick, so it goes up as much at once
@@ -559,14 +583,17 @@ fn hold(ctx: RegionCtx, s: mut Stitcher, corner: Point) ! AbiError {
             try ctx.entity_damage(try ctx.player_entity(v), 100000.0f32, kind, none)
         } else if e.y != 0.0 {
             if let (eyes, to) = s.body.view() {
-                let (a, b) = (eyes + corner, to + corner)
-                var sight = Sight.at((a.x, a.y, a.z), (b.x, b.y, b.z))
+                // a bite is felt less than being thrown at a wall
+                e.lens.step(eyes, to, jaws(s), s.body.darkness(), if s.body.slammed() { 1.0 } else if s.body.crunched() { 0.55 } else { 0.0 })
+                try e.put(ctx, v)
+                let (looks, tilts) = e.lens.looks()
+                let a = e.lens.at + corner
+                var sight = Sight { x: a.x, y: a.y, z: a.z, yaw: looks, pitch: tilts }
                 sight.y -= [0.0, 0.10, 0.03, 0.0][usize.wrap(e.steps)]
                 if s.body.swallowed() {
                     e.camera = try end(ctx, v, sight)
                     try e.put(ctx, v)
                 } else {
-                    try quicken(ctx, v, usize(ticks(s)))
                     try go_to(ctx, v, sight)
                 }
             } else if s.body.swallowed() {
@@ -631,9 +658,10 @@ fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, around: Room, them: List<Some
         }
         if not doll.is_empty() {
             if let ok(v) = ctx.player_by_uuid(s.mark) {
+                let lens_at = if one.who == s.mark { (try Eaten.of(ctx, v)).lens.at } else { Point {} }
                 for (i, limb) in doll.enumerate() {
-                    // their own head would be all they see
-                    let shown = limb.shown and (i > 0 or one.who != s.mark)
+                    // their own head would be all they see, or an arm right before it
+                    let shown = limb.shown and (one.who != s.mark or (i > 0 and (limb.at - lens_at).length() > 0.52))
                     let burst = if i == 0 and s.body.crunched() {
                         some((World { raw: s.world }, s.body.jaw + s.body.facing * 0.26 + corner, s.body.facing.cheek(s.body.tilt)))
                     } else { none }

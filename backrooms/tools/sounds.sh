@@ -66,10 +66,77 @@ ff -i "$work/t.wav" -af "afade=t=in:d=2:curve=qsin,afade=t=out:st=22:d=2:curve=q
 
 # ---- what stands in there, near
 (cd "$root" && calx run --release tools/synth.calx)
+# ---- the Stitcher. tools/scuttle.calx makes what's under some of it
 (cd "$root" && calx run --release tools/scuttle.calx)
-for n in scuttle1 scuttle2 scuttle3 draw_breath clench slam1 slam2 slam3 lash; do
-    ff -i "$work/$n.wav" -af "highpass=f=36,aecho=0.8:0.65:28|59|101:0.26|0.15|0.09" $ogg "$room/$n.ogg"
+small="aecho=0.8:0.6:23|41|67:0.22|0.14|0.08"
+bit() { # recording, from, how long, how fast, filter, out: a piece of one, as loud as it goes
+    ff -ss "$2" -t "$3" -i "$src/$1.mp3" -af "aformat=channel_layouts=mono,aresample=44100,asetrate=$(sum "int(44100 * $4)"),aresample=44100,$5" "$work/bit.wav"
+    ff -i "$work/bit.wav" -af "volume=$(sum "-1 - ($(peak "$work/bit.wav"))")dB,afade=t=in:d=0.003" "$work/$6.wav"
+}
+hard="acompressor=threshold=-26dB:ratio=5:attack=1.5:release=90:makeup=24dB,"
+mix() { # out, how long, then a piece and how loud it is in dB, over and over. What `hits` is loud all through
+    local out=$1 long=$2 in=() how="" n=0
+    shift 2
+    while [ $# -gt 0 ]; do
+        in+=(-i "$work/$1.wav")
+        how="$how[$n]volume=$2dB[v$n];"
+        n=$((n + 1))
+        shift 2
+    done
+    ff "${in[@]}" -filter_complex "$how$(for i in $(seq 0 $((n - 1))); do echo -n "[v$i]"; done)amix=inputs=$n:normalize=0,${hits:-}$small,atrim=0:$long,afade=t=out:st=$(sum "$long * 0.7"):d=$(sum "$long * 0.3"),alimiter=limit=0.95:level=0" -ac 1 $ogg "$room/$out.ogg"
+}
+# somebody thrown on the carpet or at a wall
+n=1
+for at in 0.375 7.815 10.75; do
+    bit 455536_1842841 $at 0.62 0.86 "highpass=f=32,equalizer=f=85:t=o:w=1.2:g=7" fall
+    bit 447922_9159316 0 0.39 0.8 "lowpass=f=3400" crack
+    hits=$hard mix slam$n 1.0 fall 0 slam$n -5 crack $([ $n = 2 ] && echo -4 || echo -13)
+    n=$((n + 1))
 done
+# teeth that meet, with what's between them
+bit 680329_13976965 0 0.40 0.88 "highpass=f=45" b1
+bit 784768_10842165 0 0.51 0.84 "highpass=f=45" b2
+bit 641046_11537497 0 0.9 0.9 "highpass=f=45" b3
+bit 574752_6970469 1.35 0.5 0.8 "highpass=f=70" s1
+bit 574752_6970469 4.06 0.55 0.76 "highpass=f=70" s2
+bit 574752_6970469 5.82 0.5 0.84 "highpass=f=70" s3
+hits=$hard mix clench1 0.9 b1 0 s1 -5 clench -9
+hits=$hard mix clench2 1.0 b2 0 s2 -4 clench -9
+hits=$hard mix clench3 1.1 b3 -1 s3 -3 clench -8
+hits=$hard mix clench4 0.9 s2 0 b1 -6 clench -7
+bit 814734_16860678 1.32 0.75 0.8 "highpass=f=60" t1
+bit 814734_16860678 4.25 0.75 0.76 "highpass=f=60" t2
+hits=$hard mix tear1 0.9 t1 0 s1 -12
+hits=$hard mix tear2 0.9 t2 0 s3 -12
+bit 531755_11537497 0 0.5 0.7 "highpass=f=40,equalizer=f=110:t=o:w=1:g=5" g1
+bit 368711_5632532 0 0.9 0.72 "highpass=f=40,equalizer=f=110:t=o:w=1:g=5" g2
+hits=$hard mix gulp1 0.9 g1 0
+hits=$hard mix gulp2 1.3 g2 0
+# all of it lets go at once
+bit 422513_3302499 0 0.3 0.62 "highpass=f=60" w1
+hits=$hard mix lash 0.6 w1 0 lash -10
+bit 496080_9250976 0.12 2.2 0.86 "highpass=f=90" r1
+hits=$hard mix shriek 1.7 r1 0
+# its throat, far off and near
+bit 688417_7724198 1.75 2.9 0.66 "highpass=f=55,lowpass=f=4200" k1
+bit 688417_7724198 6.38 2.4 0.6 "highpass=f=55,lowpass=f=4200" k2
+bit 688417_7724198 10.32 2.0 0.72 "highpass=f=55,lowpass=f=4200" k3
+mix croak1 4.0 k1 -3
+mix croak2 3.6 k2 -3
+mix croak3 2.6 k3 -3
+bit 353151_6534628 0.5 1.9 0.82 "highpass=f=70" a1
+mix draw_breath 2.4 a1 -1
+# nails on the paper and the carpet
+n=1
+for at in 1.38 2.0 3.12; do
+    bit 443475_9034957 $at 0.42 0.82 "highpass=f=120,lowpass=f=4300" n1
+    bit 10405_186 $(sum "$n * 2.7") 0.3 0.9 "highpass=f=250,lowpass=f=3800" n2
+    mix scuttle$n 0.5 n1 -1 n2 -13 scuttle$n -9
+    n=$((n + 1))
+done
+# whoever it has, with something over their mouth
+bit 481740_2524442 5.42 1.25 0.96 "highpass=f=130,lowpass=f=1500" c1
+mix choke 1.4 c1 -2
 near() { # recording, from, how long, filter, how loud its loudest is, how long it fades at its end, out
     ff -ss "$2" -t "$3" -i "$1" -af "aformat=channel_layouts=mono,$4" -ar 44100 "$work/near.wav"
     ff -i "$work/near.wav" -af "volume=$(sum "$5 - ($(peak "$work/near.wav"))")dB,afade=t=in:d=0.003,afade=t=out:st=$(sum "$3 - $6"):d=$6" -ac 1 $ogg "$room/$7.ogg"

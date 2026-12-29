@@ -1,0 +1,85 @@
+/// Where someone the Stitcher has sees from. Their head is thrown about, but it has weight, so it swings and never jumps: a game shows a view
+/// that jumps as if it hung.
+module lens
+
+import calcite.attrs.{nbt}
+import std.math.{PI, asin, atan2, sin}
+import stride.{Point}
+
+/// How soon it follows, a second, for where it is and which way it looks.
+const FOLLOWS: f64 = 15.0
+const TURNS: f64 = 12.0
+/// The most it moves in a second, in blocks and in degrees.
+const FAST: f64 = 9.0
+const SPINS: f64 = 620.0
+/// The furthest up and down it looks. Beyond `flat` in `step` it no longer turns about, as that would take all the way around for next to nothing.
+const STEEP: f64 = 84.0
+/// How near it gets to the middle of the jaws while one still sees them.
+const CLEAR: f64 = 0.82
+
+@nbt
+pub struct Lens {
+    pub at: Point = Point {}
+    pub moves: Point = Point {}
+    pub yaw: f64 = 0.0
+    pub pitch: f64 = 0.0
+    pub turns: f64 = 0.0
+    pub tilts: f64 = 0.0
+    /// What's left of the last blow, and how long ago that was.
+    pub blow: f64 = 0.0
+    pub since: f64 = 0.0
+}
+
+fn wrapped(degrees: f64) -> f64 {
+    return degrees - 360.0 * ((degrees + 180.0) / 360.0).floor()
+}
+
+impl Lens {
+    pub fn new(at: Point, yaw: f64, pitch: f64) -> Lens {
+        return Lens { at: at, yaw: yaw, pitch: pitch }
+    }
+
+    /// Goes on for a tenth of a second. `eyes` is where the head is and `to` what it looks at, `jaws` what it has to keep out of unless it's
+    /// `dark`, and `hit` how hard it was hit in this moment, from 0 to 1.
+    pub fn step(mut self, eyes: Point, to: Point, jaws: Point, dark: f64, hit: f64) {
+        var goal = eyes
+        let off = goal - jaws
+        let far = off.length()
+        if dark < 0.5 and far < CLEAR {
+            goal = jaws + off * (CLEAR / far.max(0.05))
+            goal.y = goal.y.max(0.15).min(2.85)
+        }
+        let way = to - eyes
+        let flat = (way.x * way.x + way.z * way.z).sqrt()
+        // straight up and down there's no telling which way that is
+        let yaw = if flat > 0.28 * way.length() { atan2(-way.x, way.z) * 180.0 / PI } else { self.yaw }
+        let pitch = (-asin((way.y / way.length().max(0.001)).max(-1.0).min(1.0)) * 180.0 / PI).max(-STEEP).min(STEEP)
+        if hit > 0.0 {
+            self.blow = hit
+            self.since = 0.0
+        }
+        let h = 0.0125
+        for _ in 0..8 {
+            self.moves += ((goal - self.at) * (FOLLOWS * FOLLOWS) - self.moves * (1.7 * FOLLOWS)) * h
+            let fast = self.moves.length()
+            if fast > FAST {
+                self.moves = self.moves * (FAST / fast)
+            }
+            self.at += self.moves * h
+            self.turns += (TURNS * TURNS * wrapped(yaw - self.yaw) - 1.6 * TURNS * self.turns) * h
+            self.tilts += (TURNS * TURNS * (pitch - self.pitch) - 1.6 * TURNS * self.tilts) * h
+            self.turns = self.turns.max(-SPINS).min(SPINS)
+            self.tilts = self.tilts.max(-SPINS).min(SPINS)
+            self.yaw = wrapped(self.yaw + self.turns * h)
+            self.pitch = (self.pitch + self.tilts * h).max(-STEEP - 4.0).min(STEEP + 4.0)
+        }
+        self.since += 0.1
+        self.blow *= 0.52
+    }
+
+    /// Which way it looks, with what the blow does to it.
+    pub fn looks(self) -> (f64, f64) {
+        let shakes = self.blow * 9.0
+        return (self.yaw + shakes * sin(self.since * 41.0), self.pitch + shakes * 0.8 * sin(self.since * 33.0 + 0.9))
+    }
+}

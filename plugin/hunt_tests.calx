@@ -5,6 +5,8 @@ import calcite.kit.{from_bytes, to_bytes}
 import crawl.{Crawler, Limb, Part, Room, Spot, Stance, Want}
 import hunt.{FLEES, FREEZES, Hunt, Prey, RUSHES, SCUTTLES, STRIKES, face_of, sees, spot}
 import std.math.{cos, sin}
+import lens.{Lens}
+import sight.{Sight}
 import stride.{Bone, Point}
 
 /// Two rooms with a door between them, a pillar in the first and a corridor out of the second.
@@ -268,6 +270,57 @@ fn the_stitcher_gets_past_furniture_on_all_three_layers() {
         let steps = pursue(room, n * 7919, true)
         assert(steps <= 110, "seed {n} took {steps} steps")
     }
+}
+
+/// The most a view moves and turns within a tenth of a second while it has someone, in blocks and degrees: as their head is thrown about, and
+/// as they get to see it.
+fn thrown(seed: u32) -> ((f64, f64), (f64, f64)) {
+    let room = rooms()
+    let feet = Point { x: 6.5, z: 6.5 }
+    let from = spot(room, face_of(room, Spot { at: Point { x: 8.5, y: 0.0, z: 6.5 }, out: Point { y: 1.0 } }) ?? panic("no floor"))
+    var c = Crawler.start(from, feet - from.at, seed)
+    for _ in 0..6 {
+        c.step(room, Want { stance: Stance.Still, look: feet + Point { y: 1.62 } })
+    }
+    let yaw = f64(seed % 360)
+    c.catch(feet, yaw)
+    var lens = Lens.new(feet + Point { y: 1.62 }, yaw, 0.0)
+    var raw = (0.0, 0.0)
+    var seen = (0.0, 0.0)
+    var was: (Point, f64)? = none
+    for _ in 0..90 {
+        c.step(room, Want { stance: Stance.Still, look: from.at })
+        let (eyes, to) = c.view() else break
+        if c.darkness() > 0.9 {
+            break
+        }
+        let turn = Sight.at((eyes.x, eyes.y, eyes.z), (to.x, to.y, to.z)).yaw
+        if let (at, before) = was {
+            let by = (turn - before) - 360.0 * ((turn - before + 180.0) / 360.0).floor()
+            raw = (raw.0.max((eyes - at).length()), raw.1.max(by.abs()))
+        }
+        was = some((eyes, turn))
+        let (old, old_yaw) = (lens.at, lens.looks().0)
+        let bones = c.bones()
+        lens.step(eyes, to, bones[bones.len() - 1].end, c.darkness(), if c.slammed() { 1.0 } else { 0.0 })
+        let by = (lens.looks().0 - old_yaw) - 360.0 * ((lens.looks().0 - old_yaw + 180.0) / 360.0).floor()
+        seen = (seen.0.max((lens.at - old).length()), seen.1.max(by.abs()))
+        assert(lens.at.y > 0.0 and lens.at.y < 3.0)
+    }
+    return (raw, seen)
+}
+
+@test
+fn whoever_it_has_sees_no_jumps() {
+    var raw = (0.0, 0.0)
+    var seen = (0.0, 0.0)
+    for seed in 1u32..41u32 {
+        let (a, b) = thrown(seed * 7919)
+        raw = (raw.0.max(a.0), raw.1.max(a.1))
+        seen = (seen.0.max(b.0), seen.1.max(b.1))
+    }
+    println("thrown {raw.0:.2} blocks and {raw.1:.0} degrees in 0.1 s, seen {seen.0:.2} and {seen.1:.0}")
+    assert(seen.0 < 0.92 and seen.1 < 80.0, "it jumps {seen.0} blocks or {seen.1} degrees")
 }
 
 @test
