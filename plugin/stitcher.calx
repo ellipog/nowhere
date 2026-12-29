@@ -18,6 +18,7 @@ import mirror.{put_text}
 import noises.{EYES, floor}
 import plan.{is_wall}
 import sight.{ADD, DATA, REMOVE, Sight, begin, end, go_to, home, send, varint}
+import shifts.{own_eyes}
 import sounds.{chance, play}
 import terminal.{Screen}
 import std.bytes.{put_f32_be, put_f64_be, put_i32_be}
@@ -321,6 +322,8 @@ fn let_go(ctx: RegionCtx, v: Player) ! AbiError {
         // there's no such camera since the server started again
         try ctx.player_teleport(v, to)
     }
+    // Calcite doesn't always do that when a camera of its own goes
+    try own_eyes(ctx, v)
     try ctx.entity_remove_effect(try ctx.player_entity(v), try ctx.id_resolve(REGISTRY_MOB_EFFECT, "minecraft:invisibility"))
 }
 

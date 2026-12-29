@@ -268,6 +268,13 @@ impl Part for Numbers {
     }
 }
 
+/// Has their game see with their own eyes. With a camera that isn't there any more it would neither move nor turn.
+pub fn own_eyes(ctx: RegionCtx, p: Player) ! AbiError {
+    if let number = try known(ctx, p) {
+        try see_as(ctx, p, number)
+    }
+}
+
 /// None for somebody who was on the server before the plugin was.
 fn known(ctx: RegionCtx, p: Player) -> usize? ! AbiError {
     let b = try ctx.connection_state_read(try ctx.player_connection(p))

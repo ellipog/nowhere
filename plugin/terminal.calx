@@ -17,6 +17,7 @@ import pieces.{SIDE, pick as by_place}
 import place.{along_with}
 import plan.{is_wall}
 import screens.{SCREENS}
+import shifts.{own_eyes}
 import sight.{Sight, begin, end, go_to, home}
 import slips.{way_out}
 import sounds.{play}
@@ -222,6 +223,7 @@ fn sits_now(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         let (camera, runs) = (s.camera, s.task)
         try Screen.clear(ctx, p)
         try home(ctx, p, camera, to)
+        try own_eyes(ctx, p)
         try ctx.task_cancel(Task { raw: runs })
         return
     }
