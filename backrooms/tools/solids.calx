@@ -7,6 +7,8 @@ module solids
 import faces.{Side, V, applied, has, shown, sides_of, split}
 import footprint.{Cell, Made, turning}
 import furnish.{Furniture}
+import parts.{MIRRORED}
+import patches.{WIDE as PICTURE}
 import level.{D, Level, W, WALL, filled}
 import sheet.{LAYERS, WITH_CHAIR, WITH_HOLE, lay}
 import std.json.{Json}
@@ -309,8 +311,15 @@ pub struct Things {
     pub solids: List<Solid>
     /// The first of its boxes, how many it has, and when it's there.
     pub cells: List<(i32, i32, u8)>
+    /// How many of those are there whether it has turned or not. They're the first.
+    pub kept: List<i32>
     /// The first box of each cursed piece, how many it has, and the block that draws it, from the one it stands in.
     pub cursed: List<(i32, i32, Cell)>
+}
+
+fn is_mirrored(s: Side) -> bool {
+    let across = s.uv[0].0.min(s.uv[2].0) * f64.nearest(PICTURE)
+    return (across - across.floor() - MIRRORED).abs() < 0.02
 }
 
 /// The sides of all of a state's models, without those that only draw its shade.
@@ -320,20 +329,57 @@ fn all_sides(state: String) -> List<Side> ! Error {
     for choices in all {
         let name = (choices[0].get("model") ?? Json.Null).as_str() ?? ""
         if not name.starts_with("backrooms:block/casts") {
-            out.extend(try sides_of(choices[0]))
+            // nor those a wet floor shows, which are where the others are
+            out.extend((try sides_of(choices[0])).filter(|s| not is_mirrored(s)))
         }
     }
     return out
 }
 
+/// Whether at least half of a box is in some of the others.
+fn stays(s: Solid, all: List<Solid>) -> bool {
+    var (many, held) = (0, 0)
+    for i in 0..216 {
+        let p = [i % 6, i / 6 % 6, i / 36].map(|n| (f64(n) + 0.5) / 6.0)
+        let at = [0usize, 1, 2].map(|j| s.low[j] + (s.high[j] - s.low[j]) * p[j])
+        many += 1
+        held += if all.any(|o| [0usize, 1, 2].all(|j| at[j] > o.low[j] - 0.01 and at[j] < o.high[j] + 0.01)) { 1 } else { 0 }
+    }
+    return held * 2 >= many
+}
+
 /// The boxes of all there is.
 pub fn things<P: Fn(f64, f64) -> [f64; 3]>(l: Level, sets: List<Furniture>, wrong: List<Made>, paint: P) -> Things ! Error {
     let laid = lay(l, sets)
-    var out = Things { solids: [], cells: [], cursed: [] }
+    var out = Things { solids: [], cells: [], kept: [], cursed: [] }
     var shapes: Map<String, List<Solid>> = Map()
-    var known: Map<String, (i32, i32)> = Map()
+    var known: Map<String, (i32, i32, i32)> = Map()
+    var lists: Map<String, (i32, i32, i32)> = Map()
     let own_shade = turning(wrong).map(|name| "nowhere:{name}")
+    // each cursed piece where it stands, and not from the block that draws it
+    var placed: List<List<Side>> = []
+    for m in wrong {
+        let by = (f64(m.at.0), f64(m.at.1), f64(m.at.2))
+        placed.push((try all_sides("nowhere:{m.name}")).map(|s| Side { at: s.at.map(|p| (p.0 + by.0, p.1 + by.1, p.2 + by.2)), uv: s.uv, hidden: s.hidden }))
+    }
+    var cursed: List<List<Solid>> = []
+    for _ in wrong {
+        cursed.push([])
+    }
+    parallel for i in 0usize..wrong.len() {
+        cursed[i] = boxes(WIDER, cut(WIDER, placed[i], paint), [(0, -1), (1, 0), (0, 1), (-1, 0)][wrong[i].facing])
+    }
     for set in 0..i32.wrap(u32.wrap(sets.len())) + 1 {
+        // what's in a block once it has turned
+        var turned: Map<(i32, i32), usize> = Map()
+        if set > 0 {
+            for c in sets[usize.wrap(set - 1)].changes {
+                if not c.stray {
+                    let i = wrong.position(|m| c.come[0].state == "nowhere:{m.name}") ?? panic("{c.come[0].state} isn't cursed")
+                    turned.insert((c.come[0].x - wrong[i].at.0, c.come[0].z - wrong[i].at.2), i)
+                }
+            }
+        }
         for z in 0..D {
             for x in 0..W {
                 var key = String()
@@ -375,38 +421,54 @@ pub fn things<P: Fn(f64, f64) -> [f64; 3]>(l: Level, sets: List<Furniture>, wron
                 }
                 if key.is_empty() {
                     out.cells.push((0, 0, 0))
+                    out.kept.push(0)
                     continue
+                }
+                let plain = key.copy()
+                let into = turned.get((x, z))
+                if let i = into {
+                    key.push_str("into {wrong[i].name}")
                 }
                 if not known.contains(key) {
                     let size = |s: Solid| (s.high[0] - s.low[0]) * (s.high[1] - s.low[1] + 0.1) * (s.high[2] - s.low[2])
                     those.sort_by(|a, b| size(b).total_cmp(size(a)))
                     those.truncate(15)
-                    known.insert(key.copy(), (i32.wrap(u32.wrap(out.solids.len())), i32.wrap(u32.wrap(those.len()))))
-                    out.solids.extend(those)
+                    var kept = those.len()
+                    var stayed = those.map(|_| true)
+                    if let i = into {
+                        stayed = those.map(|s| stays(s, cursed[i]))
+                        let stay = those.filter(|s| stays(s, cursed[i]))
+                        kept = stay.len()
+                        let go = those.filter(|s| not stays(s, cursed[i]))
+                        those = stay
+                        those.extend(go)
+                    }
+                    var with = String()
+                    for (j, s) in stayed.enumerate() {
+                        with.push_str(if s { "{j} " } else { "" })
+                    }
+                    // most of what a piece can turn into leaves the same of it, and then it's the same list
+                    let of = "{plain}keeps {with}of {stayed.len()}"
+                    if let had = lists.get(of) {
+                        known.insert(key.copy(), had)
+                    } else {
+                        let its = (i32.wrap(u32.wrap(out.solids.len())), i32.wrap(u32.wrap(those.len())), i32.wrap(u32.wrap(kept)))
+                        lists.insert(of, its)
+                        known.insert(key.copy(), its)
+                        out.solids.extend(those)
+                    }
                 }
-                let (first, count) = known[key]
+                let (first, count, kept) = known[key]
                 out.cells.push((first, count, when))
+                out.kept.push(kept)
             }
         }
     }
     let usual = out.solids.len()
-    // each cursed piece where it stands, and not from the block that draws it
-    var placed: List<List<Side>> = []
-    for m in wrong {
-        let by = (f64(m.at.0), f64(m.at.1), f64(m.at.2))
-        placed.push((try all_sides("nowhere:{m.name}")).map(|s| Side { at: s.at.map(|p| (p.0 + by.0, p.1 + by.1, p.2 + by.2)), uv: s.uv, hidden: s.hidden }))
-    }
-    var cursed: List<List<Solid>> = []
-    for _ in wrong {
-        cursed.push([])
-    }
-    parallel for i in 0usize..wrong.len() {
-        cursed[i] = boxes(WIDER, cut(WIDER, placed[i], paint), [(0, -1), (1, 0), (0, 1), (-1, 0)][wrong[i].facing])
-    }
     for (i, those) in cursed.enumerate() {
         out.cursed.push((i32.wrap(u32.wrap(out.solids.len())), i32.wrap(u32.wrap(those.len())), wrong[i].at))
         out.solids.extend(those.copy())
     }
-    println("{known.len()} different things that stand somewhere, of {usual} boxes, and {out.solids.len() - usual} boxes of what's cursed")
+    println("{lists.len()} different things that stand somewhere, of {usual} boxes, and {out.solids.len() - usual} boxes of what's cursed")
     return out
 }

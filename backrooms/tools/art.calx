@@ -515,12 +515,14 @@ impl Atlas {
             for z in 0..D {
                 for x in 0..W {
                     let (first, count, when) = all.cells[usize.wrap((set * D + z) * W + x)]
+                    let kept = all.kept[usize.wrap((set * D + z) * W + x)]
+                    assert(first < 4096 and kept < 16)
                     var tall = 0.0
                     for b in first..first + count {
                         tall = tall.max(all.solids[usize.wrap(b)].high[1])
                     }
                     let class = if tall <= 0.6 { 0 } else if tall <= 1.2 { 1 } else if tall <= 1.8 { 2 } else { 3 }
-                    self.raw(here.0 + x, here.1 + z, u8.wrap(first), u8.wrap(first >> 8), u8.wrap(count + i32(when) * 16 + class * 64))
+                    self.raw(here.0 + x, here.1 + z, u8.wrap(first), u8.wrap(first >> 8 | kept << 4), u8.wrap(count + i32(when) * 16 + class * 64))
                     // which of the 24 blocks around it have anything, where the next piece can be any of them
                     var bits = 0
                     for n in 0..25 {

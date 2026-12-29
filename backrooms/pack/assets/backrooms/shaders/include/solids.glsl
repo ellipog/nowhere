@@ -25,7 +25,8 @@ ivec3 whole_texel(sampler2D atlas, ivec2 at) {
 }
 
 // What stands in a block of the sheet that is at `world` in the level: its first box, how many it has, and how high they go,
-// in steps of 0.6 blocks after the first. That has 4 more if it draws its own shade, as furniture that can turn does. See casts.glsl.
+// in steps of 0.6 blocks after the first. That has 4 more if it draws its own shade, as furniture that can turn does, see casts.glsl. How many of its boxes
+// are there whether it has turned or not is 8 times in it. Those are the first of them.
 ivec3 thing_at(sampler2D atlas, ivec2 corner, ivec2 cell, int set, ivec2 world) {
     ivec2 c = (cell + SHEET * 4) % SHEET;
     ivec3 t = whole_texel(atlas, corner + things_at(set) + c);
@@ -34,7 +35,19 @@ ivec3 thing_at(sampler2D atlas, ivec2 corner, ivec2 cell, int set, ivec2 world) 
     if (when == 1 && !chair_at(world) || when == 2 && !hole_at(world)) {
         count = 0;
     }
-    return ivec3(t.r + t.g * 256, count, t.b >> 6 | (when & 1) << 2);
+    return ivec3(t.r + (t.g & 15) * 256, count, t.b >> 6 | (when & 1) << 2 | (t.g >> 4) << 3);
+}
+
+// The same with only what's there for sure.
+ivec3 surely_at(sampler2D atlas, ivec2 corner, ivec2 cell, int set, ivec2 world) {
+    ivec3 thing = thing_at(atlas, corner, cell, set, world);
+#if !defined(ROOMS_ONLY) && !defined(THINGS)
+    // rooms that are drawn without their blocks have to go by how they were made
+    if ((thing.z & 4) != 0) {
+        thing.y = min(thing.y, thing.z >> 3);
+    }
+#endif
+    return thing;
 }
 
 // Where a number of the boxes is. There are 1024 in a row, and each box has three.
@@ -153,7 +166,7 @@ vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cel
     ivec2 on_sheet = (cell + to + SHEET * 4) % SHEET;
     ivec3 bits = whole_texel(atlas, corner + around_at(set) + on_sheet);
     int around = bits.r | bits.g << 8 | bits.b << 16;
-    ivec3 here = thing_at(atlas, corner, cell + to, set, base + cell);
+    ivec3 here = surely_at(atlas, corner, cell + to, set, base + cell);
     if (around == 0 && here.y == 0) {
         return vec2(1.0);
     }
@@ -185,19 +198,19 @@ vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cel
             k += k < 12 ? 0 : 1;
             there = cell + ivec2(k % 5, k / 5) - 2;
             if ((base + there + SIDE * 2000000) / SIDE == piece) {
-                thing = thing_at(atlas, corner, there + to, set, base + there);
+                thing = surely_at(atlas, corner, there + to, set, base + there);
             } else {
-                thing = thing_at(atlas, corner, base + there + to_sheet(base + there), set_of(sets, base + there), base + there);
+                thing = surely_at(atlas, corner, base + there + to_sheet(base + there), set_of(sets, base + there), base + there);
             }
             if (n.y > 0.5 && p.y > 0.62 + 0.6 * float(thing.z & 3) && (thing.z & 3) < 3) {
                 thing.y = 0;
             }
         }
-#if !defined(ROOMS_ONLY) && !defined(THINGS)
-        // what's drawn without the blocks has nothing else for it
-        if (!own && thing.z > 3) {
-            thing.y = 0;
-        }
+#if defined(ROOMS_ONLY) || defined(THINGS)
+        const bool apart = false;
+#else
+        // it draws its shade of the lamps on what's flat itself
+        bool apart = !own && (thing.z & 4) != 0;
 #endif
         if (thing.y > 0) {
             vec3 low;
@@ -223,13 +236,13 @@ vec2 shaded(sampler2D atlas, ivec2 corner, vec3 p, vec3 n, ivec2 base, ivec2 cel
             }
             // what lies flat isn't as whole as its box
             float counts = smoothstep(reach, reach * 0.6, near) * mix(0.35, 1.0, smoothstep(0.08, 0.22, h.y));
-            if (high.y > 0.0) {
+            if (high.y > 0.0 && !apart) {
                 stays *= 1.0 - counts * hides(low, high, east, south, up);
             }
             if (shines && (there != beam.cell || high.y + p.y < beam.under)) {
                 past *= 1.0 - counts * in_front(low, high, beam.g, beam.wide);
             }
-            if (h.y > 0.0) {
+            if (h.y > 0.0 && !apart) {
                 open *= 1.0 - 0.92 * counts * covers(l, h);
             }
         }

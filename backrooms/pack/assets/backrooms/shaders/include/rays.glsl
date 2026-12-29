@@ -66,7 +66,13 @@ vec4 found(sampler2D atlas, ivec2 corner, vec3 p, ivec2 base, vec3 eye, vec3 r, 
         float out_ = min(next.x, next.y);
         // under the wall over a passage it isn't as high
         end = ((r.y > 0.0 ? ((b & 32) != 0 ? HEAD : TOP) : 0.0) - p.y) * inv.y;
-        ivec3 thing = things ? thing_at(atlas, corner, cell + to, set, base + cell) : ivec3(0);
+        ivec3 thing = things ? surely_at(atlas, corner, cell + to, set, base + cell) : ivec3(0);
+#if !defined(ROOMS_ONLY) && !defined(THINGS)
+        if ((thing.z & 4) != 0 && r.y > 0.0 && p.y < 0.05) {
+            // from the floor. terrain.vsh has the thing itself in there
+            thing.y = 0;
+        }
+#endif
         if (thing.y > 0) {
             vec3 at = vec3(p.x - float(cell.x), p.y, p.z - float(cell.y));
             float there = 1e6;

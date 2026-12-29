@@ -284,6 +284,9 @@ pub fn furniture_models(models: str, states: str, more: List<(Odd, List<String>)
         }
     }
     var made = making.map(|_| String())
+    // wet floors show what can turn as it is, and with it what's on it
+    var shows = turning(wrong)
+    shows.extend([String("chair_tipped"), "computer", "computer_on"])
     parallel for i in 0usize..making.len() {
         let (_, name, layer, seed, build) = making[i]
         var parts: List<String> = []
@@ -298,9 +301,12 @@ pub fn furniture_models(models: str, states: str, more: List<(Odd, List<String>)
             parts.push(cube(0.0, 0.0))
         }
         var over = 0.0
-        for c in build(seed).finished() {
+        let in_floors = shows.any(|s| s == name)
+        var it = build(seed)
+        it.ends = it.ends or in_floors
+        for c in it.finished() {
             over = over.max(c.over())
-            if let text = c.json() {
+            if let text = c.json(in_floors: in_floors) {
                 parts.push(text)
             }
         }
