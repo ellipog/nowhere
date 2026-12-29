@@ -7,13 +7,14 @@ import config.{Config}
 import calcite.{AbiError, BlockBox, Location, Player, REGISTRY_DAMAGE_TYPE, REGISTRY_MOB_EFFECT, RegionCtx, STATUS_STALE_HANDLE, Task, Uuid, World}
 import calcite.attrs.{Owner, nbt, on, session, task}
 import calcite.kit.{Event, TaskOn, from_bytes, to_bytes}
-import crawl.{Crawler, Room, Stance, Want}
+import crawl.{Crawler, Limb, Room, Stance, Want}
 import doll.{PARTS, Piece, show as show_doll}
 import glasses.{Glass}
+import glide.{Glide, glide}
 import hunt.{FREEZES, Hunt, Prey, STRIKES}
 import lens.{Lens}
 import lifts.{CarGlass}
-import load.{room}
+import load.{room, spend}
 import mirror.{put_text}
 import noises.{EYES, floor}
 import plan.{is_wall}
@@ -21,6 +22,7 @@ import sight.{ADD, DATA, REMOVE, Sight, begin, go_to, home, no_camera, send, var
 import shifts.{last_sight, own_eyes}
 import sounds.{chance, play}
 import terminal.{Screen}
+import weight.{Weight}
 import std.bytes.{put_f32_be, put_f64_be, put_i32_be}
 import std.math.{PI, cos, sin}
 import stride.{Bone, Point}
@@ -266,6 +268,13 @@ pub struct Stitcher {
     /// When its throat goes next.
     pub croaks: i64 = 0
     pub ran: i64 = 0
+    /// When it last took a step, and how many ticks the second part of that takes, or 0 if there's none to send.
+    pub stepped: i64 = 0
+    pub later: i32 = 0
+    /// How it and whoever it has are drawn while it leaps and eats.
+    pub weight: Weight = Weight {}
+    /// The corner of what it knows, as all of that takes long to read.
+    pub corner: Point = Point {}
 }
 
 pub fn visit(ctx: RegionCtx, p: Player, at: Location, now: i64, minutes: f64) ! AbiError {
@@ -296,7 +305,7 @@ pub fn visit(ctx: RegionCtx, p: Player, at: Location, now: i64, minutes: f64) ! 
     s.was_z = at.z
     s.ran = now
     try Den.around(at).put(ctx, p)
-    s.task = (try Climb.after(ctx, TaskOn.Player(p), 1, u32.wrap(EVERY), to_bytes((try ctx.player_uuid(p)).to_nbt()))).raw
+    s.task = (try Climb.after(ctx, TaskOn.Player(p), 1, 1, to_bytes((try ctx.player_uuid(p)).to_nbt()))).raw
     try s.put(ctx, p)
 }
 
@@ -458,9 +467,28 @@ fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     if s.task == 0 {
         return
     }
-    let at = try ctx.player_location(p)
     let now = try ctx.server_tick()
+    if now - s.stepped < i64(EVERY) {
+        if s.later > 0 or s.weight.on() {
+            try spend(ctx, 250)
+            try follow(ctx, mut s)
+            s.later = 0
+            try s.put(ctx, p)
+        }
+        // it doesn't go far while it eats
+        if s.here and not s.has and now % 10 < i64(EVERY) and (try room(ctx, 400)) {
+            var den = try Den.of(ctx, p)
+            if den.cells.len() == usize.wrap(WIDE * WIDE * 3) and den.light.len() == usize.wrap(WIDE * WIDE) {
+                try den.look(ctx, World { raw: s.world })
+                try den.put(ctx, p)
+            }
+        }
+        return
+    }
+    let at = try ctx.player_location(p)
     s.ran = now
+    s.stepped = now
+    s.later = 0
     if at.world != s.world or (not s.has and (at.y < 63.0 or at.y > 67.5)) {
         try remove(ctx, p, s)
         return
@@ -477,8 +505,8 @@ fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
         try remove(ctx, p, s)
         return
     }
-    // it doesn't go far while it eats
-    if den.got < CHUNKS * CHUNKS or (now % 10 < i64(EVERY) and not s.has) {
+    // after that it looks again in the ticks between its steps
+    if den.got < CHUNKS * CHUNKS {
         try den.look(ctx, world)
         try den.put(ctx, p)
         if den.got < CHUNKS * CHUNKS {
@@ -488,6 +516,7 @@ fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     }
     let around = den.room()
     let corner = den.corner()
+    s.corner = corner
     let about = if s.here { s.body.spot().at } else { Point { x: at.x, y: at.y, z: at.z } - corner }
     let them = try people(ctx, world, corner, about)
     if not s.has and s.mind.age % 15 == 0 {
@@ -506,6 +535,8 @@ fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
     let was = s.mind.mood
     let was_sharp = s.body.sharp()
     let had = s.has
+    let before = s.body.copy()
+    let was_here = s.here
     var pace = 0.0
     if s.has {
         let here = s.body.spot()
@@ -546,13 +577,22 @@ fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
             try have(ctx, mut s, prey_at, corner)
         }
     }
-    try draw(ctx, mut s, den, around, them)
+    if was_here and not s.weight.on() and Weight.needed(s.body) {
+        s.weight = Weight.begin(before)
+    }
+    let part = if s.weight.on() {
+        let it = s.weight.step(s.body)
+        Glide { bones: it.bones(), doll: it.doll(), ticks: 2, later: 0 }
+    } else {
+        glide(s.body, if was_here { before.bones() } else { [] })
+    }
+    s.later = i32(part.later)
+    s.body.midway = []
+    try draw(ctx, mut s, den, around, them, part)
 
     let head = jaws(s) + corner
     if s.has and not had {
-        // all of it at once: it lands, and it lets them know
         try heard(ctx, s, them, "slam", head, 1.0, 0.9 + 0.15 * try chance(ctx))
-        try heard(ctx, s, them, "shriek", head, 0.9, 0.85 + 0.2 * try chance(ctx))
         s.breath = now + 14
     } else if s.has and s.body.swallowed() {
         try heard(ctx, s, them, "gulp", head, 1.0, 0.85 + 0.15 * try chance(ctx))
@@ -588,11 +628,6 @@ fn climb_on(ctx: RegionCtx, captures: List<u8>) ! AbiError {
 fn jaws(s: Stitcher) -> Point {
     let bones = s.body.bones()
     return bones[bones.len() - 1].end
-}
-
-/// How many ticks a game takes to get it to where it is now. What hits hard is there at once, as it would look soft otherwise.
-fn ticks(s: Stitcher) -> u8 {
-    return if s.body.sharp() or s.body.crunched() or s.body.slammed() { 1 } else { u8.wrap(EVERY) }
 }
 
 /// Has everyone near it hear something. Whoever is being eaten hears it from where they see.
@@ -679,12 +714,46 @@ fn mirror_of(ctx: RegionCtx, to: Player, it: Point) -> i32 ! AbiError {
     return 0
 }
 
+/// What all of it is placed from, by the corner of what it knows.
+const ANCHOR: Point = Point { x: f64(WIDE) * 0.5, y: 1.5, z: f64(WIDE) * 0.5 }
+
+/// Whether someone sees a part of whoever it has. Their own head would be all they see, or an arm right before it.
+fn sees(limb: Limb, i: usize, theirs: bool, lens: Point) -> bool {
+    return limb.shown and (not theirs or (i > 0 and (limb.at - lens).length() > 0.52))
+}
+
+/// The second part of a step: all of it goes on to where it is by now.
+fn follow(ctx: RegionCtx, s: mut Stitcher) ! AbiError {
+    let corner = s.corner
+    let heavy = s.weight.on()
+    let it = if heavy { s.weight.step(s.body) } else { s.body.copy() }
+    let bones = it.bones()
+    let doll = it.doll()
+    let soon = if heavy { 2u8 } else { u8.wrap(s.later) }
+    let first_of = usize.wrap(s.number)
+    for w in s.watchers {
+        let ok(to) = ctx.player_by_uuid(w.who) else continue
+        for (i, bone) in bones.enumerate() {
+            try show(ctx, to, ANCHOR, corner, first_of + i, bone, none, false, 0, false, soon)
+        }
+        if not w.doll or doll.is_empty() {
+            continue
+        }
+        if let ok(v) = ctx.player_by_uuid(s.mark) {
+            let lens = if w.who == s.mark { (try Eaten.of(ctx, v)).lens.at } else { Point {} }
+            for (i, limb) in doll.enumerate() {
+                try show_doll(ctx, to, v, false, Piece { part: i, at: limb.at + corner, turn: limb.turn, shown: sees(limb, i, w.who == s.mark, lens), cut: limb.cut }, corner + ANCHOR, FIRST + first_of + DOLL + i, none, false, soon)
+            }
+        }
+    }
+}
+
 /// Sends everyone near it where everything of it is now.
-fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, around: Room, them: List<Someone>) ! AbiError {
-    let bones = s.body.bones()
+fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, around: Room, them: List<Someone>, part: Glide) ! AbiError {
+    let bones = part.bones.copy()
     let corner = den.corner()
     var shades: List<(Bone, i32)> = []
-    for bone in bones {
+    for bone in if s.weight.on() { bones.copy() } else { s.body.bones() } {
         if bone.model == "shin" {
             shades.push(shade(around, bone.end, 0.42, 0.66))
         } else if bone.model == "rib" {
@@ -692,8 +761,7 @@ fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, around: Room, them: List<Some
         }
     }
     let lights = bones.map(|bone| den.lit((bone.start + bone.end) * 0.5))
-    let doll = s.body.doll()
-    let anchor = Point { x: f64(WIDE) * 0.5, y: 1.5, z: f64(WIDE) * 0.5 }
+    let doll = part.doll.copy()
     let first_of = usize.wrap(s.number)
     var watchers: List<Watcher> = []
     for one in them {
@@ -702,22 +770,21 @@ fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, around: Room, them: List<Some
         let old = was ?? Watcher { who: one.who }
         let glass = try mirror_of(ctx, one.player, s.body.spot().at + corner)
         for (i, bone) in bones.enumerate() {
-            try show(ctx, one.player, anchor, corner, first_of + i, bone, lights[i], first, glass, first or glass != old.glass, ticks(s))
+            try show(ctx, one.player, ANCHOR, corner, first_of + i, bone, some(lights[i]), first, glass, first or glass != old.glass, part.ticks)
         }
         for (i, (bone, dark)) in shades.enumerate() {
             let tint = 43 << 16 | (dark * 17) << 8
-            try show(ctx, one.player, anchor, corner, first_of + bones.len() + i, bone, 8, first, tint, first or s.shades.len() <= i or s.shades[i] != dark, ticks(s))
+            try show(ctx, one.player, ANCHOR, corner, first_of + bones.len() + i, bone, some(8), first, tint, first or s.shades.len() <= i or s.shades[i] != dark, u8.wrap(EVERY))
         }
         if not doll.is_empty() {
             if let ok(v) = ctx.player_by_uuid(s.mark) {
                 let lens_at = if one.who == s.mark { (try Eaten.of(ctx, v)).lens.at } else { Point {} }
                 for (i, limb) in doll.enumerate() {
-                    // their own head would be all they see, or an arm right before it
-                    let shown = limb.shown and (one.who != s.mark or (i > 0 and (limb.at - lens_at).length() > 0.52))
+                    let shown = sees(limb, i, one.who == s.mark, lens_at)
                     let burst = if i == 0 and s.body.crunched() {
                         some((World { raw: s.world }, s.body.jaw + s.body.facing * 0.26 + corner, s.body.facing.cheek(s.body.tilt)))
                     } else { none }
-                    try show_doll(ctx, one.player, v, false, Piece { part: i, at: limb.at + corner, turn: limb.turn, shown: shown, cut: limb.cut, burst: burst }, corner + anchor, FIRST + first_of + DOLL + i, den.lit(limb.at), not old.doll, ticks(s))
+                    try show_doll(ctx, one.player, v, false, Piece { part: i, at: limb.at + corner, turn: limb.turn, shown: shown, cut: limb.cut, burst: burst }, corner + ANCHOR, FIRST + first_of + DOLL + i, some(den.lit(limb.at)), not old.doll, part.ticks)
                 }
             }
         } else if old.doll {
@@ -732,7 +799,7 @@ fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, around: Room, them: List<Some
             dark = i32.saturate(15.0 * s.body.darkness() + 0.5).max(0).min(15)
             if dark != old.dark {
                 let lid = Bone { model: "shade", start: s.body.spot().at, end: s.body.spot().at + Point { y: 1.0 }, width: 0.1 }
-                try show(ctx, one.player, anchor, corner, first_of + LID, lid, 8, old.dark < 0, 44 << 16 | (dark * 17) << 8, true, 1)
+                try show(ctx, one.player, ANCHOR, corner, first_of + LID, lid, some(8), old.dark < 0, 44 << 16 | (dark * 17) << 8, true, 1)
             }
         } else if old.dark >= 0 and old.dark < STAYS + 4 {
             // until they're where they wake up, or they'd see it all once more for a moment
@@ -756,7 +823,7 @@ fn draw(ctx: RegionCtx, s: mut Stitcher, den: Den, around: Room, them: List<Some
 }
 
 /// Protocol 779, like cover.calx. The items are only sent again when their tint changes: the mirror, or how dark a shadow is.
-fn show(ctx: RegionCtx, p: Player, anchor: Point, corner: Point, index: usize, bone: Bone, light: usize, first: bool, tint: i32, item: bool, soon: u8) ! AbiError {
+fn show(ctx: RegionCtx, p: Player, anchor: Point, corner: Point, index: usize, bone: Bone, light: usize?, first: bool, tint: i32, item: bool, soon: u8) ! AbiError {
     if first {
         let o = corner + anchor
         var add: List<u8> = []
@@ -788,8 +855,10 @@ fn show(ctx: RegionCtx, p: Player, anchor: Point, corner: Point, index: usize, b
         put_f32_be(mut data, f32.nearest(v))
     }
     // Sky level 14 tags these models for item.vsh. Block light follows each bone, not the anchor.
-    data.extend([16u8, 1])
-    varint(mut data, (14 << 20) | (light << 4))
+    if let lit = light {
+        data.extend([16u8, 1])
+        varint(mut data, (14 << 20) | (lit << 4))
+    }
     if item {
         data.extend([23u8, 7, 1])
         varint(mut data, PAPER)

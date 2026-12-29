@@ -115,8 +115,6 @@ hits=$hard mix gulp2 1.3 g2 0
 # all of it lets go at once
 bit 422513_3302499 0 0.3 0.62 "highpass=f=60" w1
 hits=$hard mix lash 0.6 w1 0 lash -10
-bit 496080_9250976 0.12 2.2 0.86 "highpass=f=90" r1
-hits=$hard mix shriek 1.7 r1 0
 # its throat, far off and near
 bit 688417_7724198 1.75 2.9 0.66 "highpass=f=55,lowpass=f=4200" k1
 bit 688417_7724198 6.38 2.4 0.6 "highpass=f=55,lowpass=f=4200" k2

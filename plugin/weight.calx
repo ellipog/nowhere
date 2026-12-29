@@ -1,0 +1,352 @@
+/// Gives the Stitcher and whoever it has their weight, for as long as it leaps and eats.
+///
+/// crawl.calx only knows how they are at each moment of that: caught, upside down, thrown aside. Drawn as they are, they'd be in one place and
+/// then in another, which looks as if the game hung. Here everything has a speed, a tick at a time. It has to get going, it swings on, and
+/// what comes next takes it from there. The bones keep their length, and a claw that holds on to something stays right there.
+module weight
+
+import calcite.attrs.{nbt}
+import crawl.{Crawler, LEGS, Meal, hip_at, orientation, side_of}
+import std.math.{atan2, cos, sin}
+import stride.{Point}
+
+/// How long a tick is, how soon everything follows, a second, and what's left of a distance after a tick of that: e to the power of -W * T.
+const T: f64 = 0.05
+const W: f64 = 18.0
+const LEFT: f64 = 0.40656966
+/// Jaws close sooner.
+const JAWS: f64 = 40.0
+const JAWS_LEFT: f64 = 0.13533528
+/// The most a knee swings around its leg in a tick. It would flip right over as the leg folds the other way.
+const SWINGS: f64 = 0.6
+/// How many ticks it goes on after all four of its ends are back on something.
+const SETTLES: i32 = 8
+
+const UP: Point = Point { y: 1.0 }
+const Z: Point = Point { z: 1.0 }
+const RIB: f64 = 0.26
+const TAIL: f64 = 0.18
+const FINGERS: [f64; 4] = [0.15, 0.263, 0.32, 0.224]
+
+// Where each of them is in the list.
+const RIBS: usize = 0
+const TAILS: usize = 6
+const NECK: usize = 8
+const JAW: usize = 14
+const WRISTS: usize = 15
+const POINTS: usize = 17
+const TIPS: usize = 19
+const TOES: usize = 27
+const KNEES: usize = 37
+const ELBOWS: usize = 47
+const FACING: usize = 49
+const NORMAL: usize = 50
+const AHEAD: usize = 51
+/// The gape and the tilt.
+const MOUTH: usize = 52
+const ALL: usize = 53
+
+// And of whoever it has: their chest, how far they and their head are turned from how they should be, then the arms and legs, and how bent those are.
+const CHEST: usize = 0
+const BODY: usize = 1
+const HEAD: usize = 2
+const LIMBS: usize = 3
+const BENDS: usize = 7
+
+@nbt
+pub struct Weight {
+    /// How many ticks it still goes on for, or 0 while none of this is needed.
+    pub left: i32 = 0
+    pub at: List<Point> = []
+    pub speed: List<Point> = []
+    /// What each claw holds on to, to notice when it lets go: the part of them and where on it. Then where that was a tick ago.
+    pub holds: List<Point> = []
+    pub near: List<Point> = []
+    /// Which side of its leg or arm each knee and elbow is on.
+    pub sides: List<Point> = []
+    pub theirs: List<Point> = []
+    pub theirs_speed: List<Point> = []
+    /// How they and their head are turned, as the direction up and the one ahead of each.
+    pub turned: List<Point> = []
+}
+
+fn times(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    return [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ]
+}
+
+fn back(q: [f64; 4]) -> [f64; 4] {
+    return [-q[0], -q[1], -q[2], q[3]]
+}
+
+fn turn(q: [f64; 4], v: Point) -> Point {
+    let u = Point { x: q[0], y: q[1], z: q[2] }
+    let t = u.cross(v) * 2.0
+    return v + t * q[3] + u.cross(t)
+}
+
+/// The axis of a turn, as long as its angle, the short way round.
+fn angle(q: [f64; 4]) -> Point {
+    let v = Point { x: q[0], y: q[1], z: q[2] } * (if q[3] < 0.0 { -1.0 } else { 1.0 })
+    let long = v.length()
+    if long < 0.0000001 {
+        return v * 2.0
+    }
+    return v * (2.0 * atan2(long, q[3].abs()) / long)
+}
+
+fn of_angle(v: Point) -> [f64; 4] {
+    let a = v.length()
+    let s = if a < 0.0000001 { 0.5 } else { sin(a * 0.5) / a }
+    return [v.x * s, v.y * s, v.z * s, cos(a * 0.5)]
+}
+
+/// How far off something is after a tick, and how fast it goes by then. It never swings past, and starts as fast as it was.
+fn follow(off: Point, speed: Point, how: f64, left: f64) -> (Point, Point) {
+    let c = speed + off * how
+    return ((off + c * T) * left, (speed - c * (how * T)) * left)
+}
+
+fn direction(v: Point, fallback: Point) -> Point {
+    return if v.dot(v) < 0.0001 { fallback } else { v.unit() }
+}
+
+fn aside(v: Point, axis: Point) -> Point {
+    return v - axis * v.dot(axis)
+}
+
+/// The joint between two bones of these lengths from `a` to `b`, and where the second ends if it can't get to `b`. It's towards the side `near`
+/// is on, from the one it was on, `was`, which is where it is by now after this.
+fn bend(a: Point, b: Point, upper: f64, lower: f64, near: Point, was: mut Point) -> (Point, Point) {
+    let axis = direction(b - a, near - a)
+    let span = (b - a).length().max((upper - lower).abs() + 0.003).min(upper + lower - 0.002)
+    let d = (upper * upper - lower * lower + span * span) / (2.0 * span)
+    let to = direction(aside(near - a, axis), direction(aside(UP, axis), Z))
+    let from = direction(aside(was, axis), to)
+    let around = atan2(from.cross(to).dot(axis), from.dot(to)).max(-SWINGS).min(SWINGS)
+    let out = from * cos(around) + axis.cross(from) * sin(around)
+    was = out
+    return (a + axis * d + out * (upper * upper - d * d).max(0.0).sqrt(), a + axis * span)
+}
+
+/// A direction by which way a body faces, and back from that.
+fn inside(v: Point, up: Point, front: Point) -> Point {
+    return Point { x: v.dot(up.cross(front)), y: v.dot(up), z: v.dot(front) }
+}
+
+fn outside(v: Point, up: Point, front: Point) -> Point {
+    return up.cross(front) * v.x + up * v.y + front * v.z
+}
+
+/// Where everything of it is, in the order above.
+fn all_of(c: Crawler) -> List<Point> {
+    var out: List<Point> = []
+    out.reserve(ALL)
+    out.extend(c.ribs)
+    out.extend(c.tail)
+    out.extend(c.neck)
+    out.push(c.jaw)
+    for arm in c.arms {
+        out.push(arm.wrist)
+    }
+    for arm in c.arms {
+        out.push(arm.fingers)
+    }
+    for i in 0usize..8usize {
+        let (root, _) = c.arms[i / 4].knuckle(c.facing, i / 4, i % 4)
+        out.push(c.tips[i] - root)
+    }
+    for foot in c.feet {
+        out.push(foot.toe.at)
+    }
+    for foot in c.feet {
+        out.push(foot.knee)
+    }
+    for arm in c.arms {
+        out.push(arm.elbow)
+    }
+    out.push(c.facing)
+    out.push(c.normal)
+    out.push(c.forward)
+    out.push(Point { x: c.gape, y: c.tilt })
+    return out
+}
+
+fn holds_of(c: Crawler) -> List<Point> {
+    return c.feet.map(|foot| if foot.part >= 0 { Point { x: f64(foot.part), y: foot.local.x * 100.0 + foot.local.y, z: foot.local.z } } else { Point { x: -1.0 } })
+}
+
+impl Weight {
+    pub fn on(self) -> bool {
+        return self.left > 0
+    }
+
+    /// Whether this is a moment it needs its weight for.
+    pub fn needed(c: Crawler) -> bool {
+        return c.airborne or c.meal.stage != 0
+    }
+
+    /// Begins with how it was before it leapt.
+    pub fn begin(was: Crawler) -> Weight {
+        let at = all_of(was)
+        let side = was.normal.cross(was.forward)
+        var sides: List<Point> = []
+        for (i, foot) in was.feet.enumerate() {
+            let hip = hip_at(was.ribs, i, side)
+            sides.push(aside(foot.knee - hip, direction(foot.toe.at - hip, UP)))
+        }
+        for (i, arm) in was.arms.enumerate() {
+            let shoulder = was.ribs[5] + side * (side_of(i) * 0.045)
+            sides.push(aside(arm.elbow - shoulder, direction(arm.wrist - shoulder, UP)))
+        }
+        return Weight { left: SETTLES, speed: at.map(|_| Point {}), at: at, holds: holds_of(was), near: was.feet.map(|foot| foot.toe.at), sides: sides }
+    }
+
+    /// Whoever it has, a tick later.
+    fn them(mut self, to: Meal) -> Meal {
+        var m = to.copy()
+        if self.theirs.is_empty() {
+            self.theirs.push(to.chest)
+            self.theirs.push(Point {})
+            self.theirs.push(Point {})
+            for axis in to.axes {
+                self.theirs.push(inside(axis, to.up, to.front))
+            }
+            for much in to.flex {
+                self.theirs.push(Point { x: much })
+            }
+            self.theirs_speed = self.theirs.map(|_| Point {})
+            self.turned = [to.up, to.front, to.head, to.face]
+            return m
+        }
+        let (chest, moves) = follow(self.theirs[CHEST] - to.chest, self.theirs_speed[CHEST], W, LEFT)
+        m.chest = to.chest + chest
+        self.theirs[CHEST] = m.chest
+        self.theirs_speed[CHEST] = moves
+        for (i, up, front) in [(BODY, to.up, to.front), (HEAD, to.head, to.face)] {
+            let n = (i - BODY) * 2
+            let goal = orientation(up, front)
+            let off = angle(times(orientation(self.turned[n], self.turned[n + 1]), back(goal)))
+            let (rest, spins) = follow(off, self.theirs_speed[i], W, LEFT)
+            let q = times(of_angle(rest), goal)
+            self.turned[n] = turn(q, UP).unit()
+            self.turned[n + 1] = turn(q, Z).unit()
+            self.theirs_speed[i] = spins
+        }
+        m.up = self.turned[0]
+        m.front = self.turned[1]
+        m.head = self.turned[2]
+        m.face = self.turned[3]
+        for i in 0usize..4usize {
+            let goal = inside(to.axes[i], to.up, to.front)
+            let (off, swings) = follow(self.theirs[LIMBS + i] - goal, self.theirs_speed[LIMBS + i], W, LEFT)
+            self.theirs[LIMBS + i] = goal + off
+            self.theirs_speed[LIMBS + i] = swings
+            m.axes[i] = outside(direction(goal + off, goal), m.up, m.front).unit()
+            let (bent, bends) = follow(self.theirs[BENDS + i] - Point { x: to.flex[i] }, self.theirs_speed[BENDS + i], W, LEFT)
+            self.theirs[BENDS + i] = Point { x: to.flex[i] } + bent
+            self.theirs_speed[BENDS + i] = bends
+            m.flex[i] = to.flex[i] + bent.x
+        }
+        return m
+    }
+
+    /// A tick later, on its way to how it is by now. Returns how it's drawn.
+    pub fn step(mut self, to: Crawler) -> Crawler {
+        self.left = if Weight.needed(to) { SETTLES } else { self.left - 1 }
+        var c = to.copy()
+        let has = to.meal.stage != 0
+        let held = has and not self.theirs.is_empty()
+        let chest = if held { self.theirs[CHEST] } else { Point {} }
+        if has {
+            c.meal = self.them(to.meal)
+        } else {
+            self.theirs = []
+        }
+        // It goes where they go, and only makes up for how far it is from where it should be on them.
+        let along = if has { c.meal.chest - to.meal.chest } else { Point {} }
+        let carried = if held { c.meal.chest - chest } else { Point {} }
+        let goals = all_of(to)
+        let holds = holds_of(to)
+        for i in 0usize..ALL {
+            var goal = goals[i]
+            var from = self.at[i]
+            if i < POINTS or (i >= KNEES and i < FACING) {
+                goal += along
+                from += carried
+            } else if i >= TOES and i < KNEES {
+                let n = i - TOES
+                let foot = to.feet[n]
+                if has and foot.part >= 0 {
+                    goal = c.meal.contact(usize.wrap(foot.part), foot.local).at
+                    if holds[n] == self.holds[n] {
+                        // still on the same spot of them, wherever that went
+                        from += goal - self.near[n]
+                    }
+                }
+                self.near[n] = goal
+            }
+            let (how, left) = if i == MOUTH { (JAWS, JAWS_LEFT) } else { (W, LEFT) }
+            let (off, speed) = follow(from - goal, self.speed[i], how, left)
+            self.at[i] = goal + off
+            self.speed[i] = speed
+        }
+        self.holds = holds
+        self.build(mut c, to)
+        return c
+    }
+
+    /// Puts it together from where everything of it is by now, with every bone as long as it is.
+    fn build(mut self, c: mut Crawler, to: Crawler) {
+        c.forward = direction(self.at[AHEAD], to.forward)
+        c.normal = direction(aside(self.at[NORMAL], c.forward), direction(aside(to.normal, c.forward), UP))
+        c.facing = direction(self.at[FACING], to.facing)
+        c.gape = self.at[MOUTH].x
+        c.tilt = self.at[MOUTH].y
+        let side = c.normal.cross(c.forward)
+        c.ribs[5] = self.at[RIBS + 5]
+        for j in 0usize..5usize {
+            let last = c.ribs[5 - j]
+            c.ribs[4 - j] = last + direction(self.at[RIBS + 4 - j] - last, c.forward * -1.0) * RIB
+        }
+        var last = c.ribs[0]
+        for j in 0usize..2usize {
+            last += direction(self.at[TAILS + j] - last, c.forward * -1.0) * TAIL
+            c.tail[j] = last
+        }
+        let base = c.ribs[5]
+        let reach = self.at[JAW] - base
+        let chord = reach * (0.82 / reach.length().max(0.82))
+        c.jaw = base + chord
+        let axis = direction(chord, c.forward)
+        let bow = (0.24 * 0.24 - chord.dot(chord) / 36.0).max(0.0).sqrt()
+        for j in 0usize..3usize {
+            let middle = base + chord * ((2.0 * f64.nearest(j) + 1.0) / 6.0)
+            let out = direction(aside(self.at[NECK + 2 * j] - middle, axis), direction(aside(side, axis), c.normal))
+            c.neck[2 * j] = middle + out * bow
+            c.neck[2 * j + 1] = base + chord * (f64.nearest(j + 1) / 3.0)
+        }
+        for i in 0usize..10usize {
+            let (thigh, shin, _) = LEGS[i]
+            let (knee, toe) = bend(hip_at(c.ribs, i, side), self.at[TOES + i], thigh, shin, self.at[KNEES + i], mut self.sides[i])
+            c.feet[i].knee = knee
+            c.feet[i].toe.at = toe
+        }
+        for i in 0usize..2usize {
+            let shoulder = base + side * (side_of(i) * 0.045)
+            let (elbow, wrist) = bend(shoulder, self.at[WRISTS + i], 0.6, 0.6, self.at[ELBOWS + i], mut self.sides[10 + i])
+            c.arms[i].elbow = elbow
+            c.arms[i].wrist = wrist
+            c.arms[i].fingers = direction(self.at[POINTS + i], to.arms[i].fingers)
+            for j in 0usize..4usize {
+                let n = i * 4 + j
+                let (root, _) = c.arms[i].knuckle(c.facing, i, j)
+                c.tips[n] = root + direction(self.at[TIPS + n], c.arms[i].fingers) * FINGERS[j]
+            }
+        }
+    }
+}

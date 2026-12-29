@@ -9,7 +9,7 @@ const UP: Point = Point { y: 1.0 }
 const X: Point = Point { x: 1.0 }
 const Z: Point = Point { z: 1.0 }
 const AXES: [Point; 6] = [UP, Point { y: -1.0 }, X, Point { x: -1.0 }, Z, Point { z: -1.0 }]
-const LEGS: [(f64, f64, f64); 10] = [
+pub const LEGS: [(f64, f64, f64); 10] = [
     (0.82, 0.82, -1.23), (0.83, 0.86, -1.32),
     (0.70, 0.98, -0.39), (0.84, 0.82, -0.73),
     (0.84, 0.83, 0.26), (0.72, 0.96, -0.16),
@@ -332,7 +332,7 @@ impl Foot {
     }
 }
 
-fn side_of(i: usize) -> f64 {
+pub fn side_of(i: usize) -> f64 {
     return if i % 2 == 0 { -1.0 } else { 1.0 }
 }
 
@@ -340,7 +340,7 @@ fn rib_width(i: usize, breath: f64) -> f64 {
     return [0.16, 0.32, 0.41, 0.24, 0.31][i] + 0.027 * breath
 }
 
-fn hip_at(ribs: List<Point>, i: usize, side: Point) -> Point {
+pub fn hip_at(ribs: List<Point>, i: usize, side: Point) -> Point {
     return (ribs[i / 2] + ribs[i / 2 + 1]) * 0.5 + side * (side_of(i) * 0.21 * rib_width(i / 2, 0.0))
 }
 
@@ -354,7 +354,7 @@ pub struct Arm {
 }
 
 impl Arm {
-    fn knuckle(self, facing: Point, i: usize, j: usize) -> (Point, Point) {
+    pub fn knuckle(self, facing: Point, i: usize, j: usize) -> (Point, Point) {
         let fan = direction(facing.cross(self.fingers), perpendicular(self.fingers))
         let spread = (f64.nearest(j) - 1.5) * side_of(i)
         let offset = if j == 0 { 0.067 } else { 0.121 }
@@ -414,7 +414,7 @@ fn abs_point(p: Point) -> Point {
 }
 
 /// Swing local Y to the bone, then twist its local Z toward the front.
-fn orientation(up: Point, front: Point) -> [f64; 4] {
+pub fn orientation(up: Point, front: Point) -> [f64; 4] {
     // The ceiling hold passes through the antipode of +Y. Use the actual
     // rotation axis even when the angle is too close to pi for Point.turn.
     let axis = UP.cross(up)
@@ -598,7 +598,7 @@ impl Meal {
         }
     }
 
-    fn contact(self, part: usize, local: Point) -> Spot {
+    pub fn contact(self, part: usize, local: Point) -> Spot {
         let (p, axis, face) = self.frame(part)
         return Spot { at: p + axis.cross(face) * local.x + axis * local.y + face * local.z, out: face }
     }
@@ -822,6 +822,8 @@ pub struct Crawler {
     pub lunge: f64 = 0.0
     pub ready: bool = false
     pub landed: List<Point> = []
+    /// Where each bone starts and ends halfway through a step, while it runs.
+    pub midway: List<Point> = []
 }
 
 impl Crawler {
@@ -862,7 +864,9 @@ impl Crawler {
     pub fn darkness(self) -> f64 { return self.meal.dark }
     pub fn swallowed(self) -> bool { return self.meal.died }
     pub fn crunched(self) -> bool { return self.meal.bite }
-    /// Use one tick of client interpolation on a ballistic move, two otherwise.
+    /// How many steps it still pulls back for before it jumps.
+    pub fn winds_up(self) -> i32 { return if self.airborne { 0 } else { self.coil.max(0) } }
+    /// Whether it moved further than one goes smoothly in a step.
     pub fn sharp(self) -> bool { return self.snap }
     /// Contact with a surface, not a shake in open air.
     pub fn slammed(self) -> bool { return self.impact }
@@ -1566,6 +1570,11 @@ impl Crawler {
                 self.meal.locked = false
             }
         } else {
+            if self.meal.stage == STARE {
+                // it takes its time to look at them, but it isn't frozen
+                self.gape += (0.62 - self.gape) * 0.24
+                self.tilt += self.meal.twist * 0.085
+            }
             // Keep the load-bearing pieces still through an impact stop.
             // Wrists, knees and elbows not under a claw can still flail.
             for foot in self.feet {
@@ -1592,6 +1601,7 @@ impl Crawler {
 
     pub fn step(mut self, room: Room, want: Want) {
         self.landed = []
+        self.midway = []
         self.snap = false
         self.impact = false
         if self.meal.stage != 0 {
@@ -1627,27 +1637,46 @@ impl Crawler {
         } else {
             self.coil = 0
             if want.stance == Stance.Walk and want.pace >= 5.0 and not want.way.is_empty() {
-                if self.burst < 0 {
-                    self.velocity = Point {}
-                    self.burst += 1
-                    return
+                // Between two bursts it slows down. Standing still for that long looks as if the game hung.
+                let slack = self.burst < 0
+                if not slack {
+                    if self.burst == 0 { self.burst = 5 + i32.saturate(random(mut self.seed) * 5.0) }
+                    self.burst -= 1
+                    if self.burst == 0 { self.burst = -1 }
                 }
-                if self.burst == 0 { self.burst = 5 + i32.saturate(random(mut self.seed) * 5.0) }
-                self.burst -= 1
-                if self.burst == 0 { self.burst = -1 }
                 self.snap = true
                 // Several contact solves in a single display step. At eight
                 // blocks/s a planted foot can unload and land between packets.
                 // With fewer, the body gets out of a foot's reach before the
                 // one beside it is down, and it stumbles instead of running.
                 var stride = want.copy()
-                stride.pace = want.pace.min(8.0) / f64(SOLVES)
+                stride.pace = want.pace.min(8.0) * (if slack { 0.5 } else { 1.0 }) / f64(SOLVES)
                 let start = self.centre
                 var all: List<Point> = []
+                var early: List<Bone> = []
+                var stuck = 0
                 for n in 0..SOLVES {
-                    if not self.advance(room, stride) and n == 0 { return }
+                    let went = self.advance(room, stride)
+                    stuck = if went { 0 } else { stuck + 1 }
+                    if stuck == 3 and n == 2 {
+                        // a leg that's caught comes loose in one or two
+                        if slack { self.burst = 0 }
+                        self.midway = []
+                        return
+                    }
                     all.extend(self.landed)
+                    if n == SOLVES / 2 - 1 {
+                        early = self.bones()
+                    } else if n == SOLVES / 2 {
+                        // an odd number of them has its middle within one
+                        let late = self.bones()
+                        for (a, b) in early.zip(late) {
+                            self.midway.push((a.start + b.start) * 0.5)
+                            self.midway.push((a.end + b.end) * 0.5)
+                        }
+                    }
                 }
+                if slack { self.burst = 0 }
                 self.landed = all
                 for i in 0usize..10usize {
                     if self.landed.contains(self.feet[i].toe.at) { self.feet[i].rest = 0.0 }

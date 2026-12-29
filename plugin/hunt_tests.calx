@@ -2,6 +2,8 @@
 //
 //   calx test --release plugin/hunt_tests.calx
 import calcite.kit.{from_bytes, to_bytes}
+import glide.{glide}
+import weight.{Weight}
 import crawl.{Crawler, Limb, Part, Room, Spot, Stance, Want}
 import hunt.{FLEES, FREEZES, Hunt, Prey, RUSHES, SCUTTLES, STRIKES, face_of, sees, spot}
 import std.math.{cos, sin}
@@ -561,7 +563,7 @@ fn check_doll(room: Room, parts: List<Limb>, before: List<Limb>, sharp: bool) {
 }
 
 @test
-fn the_stitcher_bursts_then_stops_dead() {
+fn the_stitcher_bursts_then_slackens() {
     var room = Room { w: 12, d: 48 }
     for _ in 0..1728 { room.cells.push(0) }
     let up = Point { y: 1.0 }
@@ -578,13 +580,151 @@ fn the_stitcher_bursts_then_stops_dead() {
         c.step(room, Want { stance: Stance.Walk, way: [goal], pace: 8.0, look: goal.at + up })
         check_crawl(room, c, rest, old, i)
         peak = peak.max((c.centre - centre).length())
-        if not c.sharp() {
-            assert(old == c.bones() and c.stepped().is_empty())
+        let went = (c.centre - centre).length()
+        assert(i == 0 or went > 0.3, "it stood still at {i}")
+        if went < 0.6 {
             stops += 1
         }
         if not c.stepped().is_empty() { steps += 1 }
     }
     assert(peak >= 0.799 and peak <= 0.801 and stops >= 2 and steps >= 8)
+}
+
+/// What a player's game shows of a bone: it goes evenly from where it was to where it was last told.
+struct Shown {
+    from: Point
+    to: Point
+    ticks: f64
+    since: f64 = 0.0
+}
+
+impl Shown {
+    fn now(self) -> Point {
+        return self.from + (self.to - self.from) * (self.since / self.ticks).min(1.0)
+    }
+
+    fn told(mut self, to: Point, ticks: u8) {
+        self = Shown { from: self.now(), to: to, ticks: f64(ticks) }
+    }
+
+    /// A tick goes by. Returns how far it went.
+    fn tick(mut self) -> f64 {
+        let old = self.now()
+        self.since += 1.0
+        return (self.now() - old).length()
+    }
+}
+
+/// Every other tick used to go by without it moving, which looks as if the game hung.
+@test
+fn the_stitcher_never_hangs_as_it_runs() {
+    var room = Room { w: 12, d: 48 }
+    for _ in 0..1728 { room.cells.push(0) }
+    let up = Point { y: 1.0 }
+    let start = Spot { at: Point { x: 6.5, z: 2.5 }, out: up }
+    let goal = Spot { at: Point { x: 6.5, z: 45.5 }, out: up }
+    var least = 9.0
+    var most = 0.0
+    for seed in 1u32..21u32 {
+        var c = Crawler.start(start, goal.at - start.at, seed * 7919)
+        // the middle of its back
+        var back = Shown { from: c.bones()[10].start, to: c.bones()[10].start, ticks: 1.0 }
+        for i in 0..40 {
+            let bones = c.bones()
+            c.step(room, Want { stance: Stance.Walk, way: [goal], pace: 8.0, look: goal.at + up })
+            let part = glide(c, bones)
+            assert(part.later > 0)
+            back.told(part.bones[10].start, part.ticks)
+            let a = back.tick()
+            back.told(c.bones()[10].start, part.later)
+            let b = back.tick()
+            if i > 2 {
+                least = least.min(a).min(b)
+                most = most.max(a).max(b)
+            }
+        }
+    }
+    println("it goes {least:.2} to {most:.2} blocks in a tick as it runs")
+    assert(least > 0.1 and most < 0.6, "{least} to {most}")
+}
+
+/// It leaps at someone and eats them, as a game shows it. Nothing may be in one place and then in another, nor get longer or let go on the way.
+@test
+fn the_stitcher_has_weight_as_it_eats() {
+    let room = rooms()
+    let feet = Point { x: 6.5, z: 6.5 }
+    var most = 0.0
+    var theirs = 0.0
+    var jerk = 0.0
+    var still = 0
+    for seed in 1u32..61u32 {
+        let high = seed % 2 == 0
+        let place = Spot { at: Point { x: 8.5, y: if high { 3.0 } else { 0.0 }, z: 6.5 }, out: Point { y: if high { -1.0 } else { 1.0 } } }
+        let start = spot(room, face_of(room, place) ?? panic("nothing there"))
+        var c = Crawler.start(start, feet - start.at, seed * 7919)
+        let eyes = feet + Point { y: 1.62 }
+        for _ in 0..6 {
+            c.step(room, Want { stance: Stance.Still, look: eyes })
+        }
+        var weight = Weight {}
+        var old: List<Bone> = []
+        var old_doll: List<Limb> = []
+        var went: List<Point> = []
+        var quiet = 0
+        for i in 0..110 {
+            let before = c.copy()
+            let stance = if c.meal.stage == 0 and i < 12 { Stance.Strike } else { Stance.Still }
+            c.step(room, Want { stance: stance, look: eyes })
+            if c.airborne and c.meal.stage == 0 and i < 12 {
+                c.catch(feet, f64(seed * 37 % 360))
+            }
+            if not weight.on() and Weight.needed(c) {
+                weight = Weight.begin(before)
+                old = before.bones()
+            }
+            for _ in 0..2 {
+                if not weight.on() {
+                    continue
+                }
+                let it = weight.step(c)
+                let bones = it.bones()
+                var moved = 0.0
+                var speeds: List<Point> = []
+                for (n, b) in bones.enumerate() {
+                    let by = b.end - old[n].end
+                    moved = moved.max(by.length())
+                    if n % 5 == 0 and n < 25 and not went.is_empty() {
+                        jerk = jerk.max((by - went[n]).length())
+                    }
+                    speeds.push(by)
+                    let long = (b.end - b.start).length()
+                    if b.model != "neck" and b.model != "claw" {
+                        let rest = c.bones()[n]
+                        assert((long - (rest.end - rest.start).length()).abs() < 0.002, "{b.model} {n} is {long} long at {i}")
+                    }
+                }
+                went = speeds
+                most = most.max(moved)
+                let doll = it.doll()
+                for (n, limb) in doll.enumerate() {
+                    if n < old_doll.len() {
+                        theirs = theirs.max((limb.at - old_doll[n].at).length())
+                        moved = moved.max((limb.at - old_doll[n].at).length())
+                    }
+                }
+                if c.airborne and c.darkness() < 0.9 {
+                    quiet = if moved < 0.006 { quiet + 1 } else { 0 }
+                    still = still.max(quiet)
+                }
+                old = bones
+                old_doll = doll
+            }
+        }
+        assert(c.meal.stage == 0 and not weight.on(), "it isn't done")
+    }
+    println("at most {most:.2} blocks in a tick, {theirs:.2} for whoever it has, its back speeds up by {jerk:.2}, still for {still}")
+    // drawn as they are, a foot goes up to 5 blocks in one tick, and none of it moves in the next
+    assert(most < 1.9 and theirs < 1.0 and still <= 2)
 }
 
 /// Someone who runs has to be caught up with, wherever it is.

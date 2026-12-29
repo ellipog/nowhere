@@ -21,7 +21,6 @@
     "clench": { "sounds": ["nowhere:clench1", "nowhere:clench2", "nowhere:clench3", "nowhere:clench4"] },
     "tear": { "sounds": ["nowhere:tear1", "nowhere:tear2"] },
     "gulp": { "sounds": ["nowhere:gulp1", "nowhere:gulp2"] },
-    "shriek": { "sounds": ["nowhere:shriek"] },
     "croak": { "sounds": ["nowhere:croak1", "nowhere:croak2", "nowhere:croak3"] },
     "choke": { "sounds": ["nowhere:choke"] },
     "slam": { "sounds": ["nowhere:slam1", "nowhere:slam2", "nowhere:slam3"] },

@@ -1,0 +1,48 @@
+/// How the Stitcher gets from one step to the next in a player's game. It only moves every other tick, and whatever is there after one tick
+/// stands still for the other: ten times a second, which looks as if the game hung. So a big move is sent in two parts, one each tick.
+/// While it leaps and eats that's up to weight.calx.
+module glide
+
+import crawl.{Crawler, Limb}
+import stride.{Bone, Point}
+
+/// How much of a jerk is there in the first tick. The rest follows through in the second.
+const HITS: f64 = 0.75
+
+/// How it's drawn in the first tick of a step, and how many ticks a game takes to get it there.
+pub struct Glide {
+    pub bones: List<Bone>
+    pub doll: List<Limb>
+    pub ticks: u8
+    /// How many ticks the second part takes, which is how it is by then, or 0 if there's none.
+    pub later: u8
+}
+
+/// How many ticks the second part takes as it runs. It's one more than there are until the next, so one that comes late isn't noticed.
+const LATER: u8 = 2
+
+fn between(a: Point, b: Point) -> Point {
+    return a + (b - a) * HITS
+}
+
+/// `bones` are how it was before this step.
+pub fn glide(it: Crawler, bones: List<Bone>) -> Glide {
+    let now = it.bones()
+    if it.midway.len() == now.len() * 2 {
+        var out: List<Bone> = []
+        for (i, b) in now.enumerate() {
+            out.push(Bone { model: b.model, start: it.midway[2 * i], end: it.midway[2 * i + 1], width: b.width, tilt: b.tilt })
+        }
+        return Glide { bones: out, doll: [], ticks: LATER, later: LATER }
+    }
+    if it.sharp() and bones.len() == now.len() {
+        var out: List<Bone> = []
+        for (a, b) in bones.zip(now) {
+            out.push(Bone { model: b.model, start: between(a.start, b.start), end: between(a.end, b.end), width: b.width, tilt: b.tilt })
+        }
+        return Glide { bones: out, doll: [], ticks: 1, later: LATER }
+    }
+    // it pulls back for all of the time it has until it jumps
+    let ticks = if it.winds_up() > 0 { 2 * it.winds_up() } else { 3 }
+    return Glide { bones: now, doll: [], ticks: u8.wrap(ticks), later: 0 }
+}

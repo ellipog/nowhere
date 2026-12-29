@@ -38,8 +38,8 @@ fn turned(q: [f64; 4], v: Point) -> Point {
 }
 
 /// Shows somebody one part. `anchor` is where all of them are kept, `number` which of the client's own things it is, and `light` how lit it
-/// is, from 0 to 15.
-pub fn show(ctx: RegionCtx, to: Player, whose: Player, slim: bool, piece: Piece, anchor: Point, number: usize, light: usize, first: bool, ticks: u8) ! AbiError {
+/// is, from 0 to 15, or none for as it was.
+pub fn show(ctx: RegionCtx, to: Player, whose: Player, slim: bool, piece: Piece, anchor: Point, number: usize, light: usize?, first: bool, ticks: u8) ! AbiError {
     if first {
         var add: List<u8> = []
         varint(mut add, number)
@@ -76,11 +76,13 @@ pub fn show(ctx: RegionCtx, to: Player, whose: Player, slim: bool, piece: Piece,
     for v in [-q[2], q[3], q[0], -q[1]] {
         put_f32_be(mut data, f32.nearest(v))
     }
-    data.extend([16u8, 1])
-    // Brightness is unpacked into two whole light levels by the client.
-    // Changing the height instead would interpolate through unrelated skins.
-    let sky = 14usize - piece.cut.min(12)
-    varint(mut data, (sky << 20) | (light << 4))
+    if let lit = light {
+        data.extend([16u8, 1])
+        // Brightness is unpacked into two whole light levels by the client.
+        // Changing the height instead would interpolate through unrelated skins.
+        let sky = 14usize - piece.cut.min(12)
+        varint(mut data, (sky << 20) | (lit << 4))
+    }
     if first {
         data.extend([23u8, 7, 1])
         varint(mut data, usize.wrap((try ctx.id_resolve(REGISTRY_ITEM, "minecraft:player_head")).raw & 0xFFFFFFFF))
