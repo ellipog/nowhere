@@ -40,7 +40,9 @@ impl Camcorder {
         let targets = chain.get("targets") ?? Json.Null
         for name in targets.keys() {
             let t = targets.get(name) ?? Json.Null
-            pictures.insert(name.copy(), g.target(whole(t, "width"), whole(t, "height")))
+            // one without a size is as big as the screen
+            let (wide, tall) = (whole(t, "width"), whole(t, "height"))
+            pictures.insert(name.copy(), g.target(if wide > 0 { wide } else { g.wide }, if tall > 0 { tall } else { g.tall }))
         }
         var passes: List<Pass> = []
         let all = chain.get("passes") ?? Json.Null
