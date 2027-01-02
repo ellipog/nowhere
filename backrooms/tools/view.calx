@@ -28,6 +28,7 @@
 //                     leaving, arriving or there
 //   plain     as it looks to those whose game doesn't use the pack's shaders, such as with Sodium
 //   cursed    with all of the furniture turned that can. Looking for some of the cursed furniture has it so too
+//   turned    the same, but without what comes where nothing was
 //   timing    says how long the graphics card takes, with what's behind the walls drawn too
 //   count     says how many faces each kind of block has around there
 
@@ -44,7 +45,7 @@ import camcorder.{Camcorder}
 import gl.{Gl}
 import faces.{Side, V, applied, shown, sides_of, split}
 import footprint.{Made, all_made}
-import furnish.{all_wrong, furnish_with}
+import furnish.{Furniture, all_wrong, furnish_with}
 import level.{FLOOR_Y, filled, make}
 import picks.{pick, seed_at}
 import pieces.{SIDE}
@@ -318,6 +319,7 @@ fn main() ! Error {
     var (cam, count_them, timing, plain) = (false, false, false, false)
     // whether everything that can be wrong is. Looking for some of the cursed furniture has it so too
     var cursed = args().any(|a| a.starts_with("cursed_"))
+    var strays = true
     var seconds = 24.0
     var dark = 0.0
     var zoom = 1.0
@@ -336,6 +338,9 @@ fn main() ! Error {
             plain = true
         } else if a == "cursed" {
             cursed = true
+        } else if a == "turned" {
+            cursed = true
+            strays = false
         } else if a == "count" {
             count_them = true
         } else if let ("to", s) = a.split_once("=") {
@@ -373,7 +378,7 @@ fn main() ! Error {
     assert(level.width() == WIDE and level.height() == TALL)
     let l = make(1)
     let wrong = all_made()
-    let sets = furnish_with(l, 1, wrong)
+    let sets = furnish_with(l, 1, wrong).map(|set| Furniture { things: set.things.copy(), changes: set.changes.filter(|c| strays or not c.stray) })
     var world = World { laid: lay(l, if cursed { all_wrong(sets) } else { sets }), more: Map() }
     var states = world.laid.palette.states.copy()
     if lifts.len() > 0 {
